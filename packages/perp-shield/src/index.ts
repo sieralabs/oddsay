@@ -113,6 +113,20 @@ function assertTicketCount(value: unknown, name = "tickets"): number {
   return value;
 }
 
+/**
+ * A token amount (e.g. a swap's minimum accepted output): a non-negative
+ * number with at most 6 decimals. Unlike a ticket count, it need not be an
+ * integer - 3.96 is a valid minimum output for a four-ticket quote.
+ */
+function assertTokenAmount(value: unknown, name: string): number {
+  const amount = assertFiniteNumber(value, name);
+  if (amount < 0) throw new ShieldInputError(`${name} must be >= 0, got ${amount}`);
+  if (Math.abs(toMUsdc(toMicros(amount)) - amount) > 1e-9) {
+    throw new ShieldInputError(`${name} must have at most 6 decimals, got ${amount}`);
+  }
+  return amount;
+}
+
 function assertFeeBps(feeBps: number): bigint {
   if (typeof feeBps !== "number" || !Number.isInteger(feeBps) || feeBps < 0 || feeBps >= 10_000) {
     throw new ShieldInputError(`feeBps must be an integer 0..9999, got ${String(feeBps)}`);
@@ -276,6 +290,8 @@ export function sizeProtection(input: SizeProtectionInput): ShieldResult {
       tickets = guaranteedTickets;
     }
     grossMicros = BigInt(tickets) * priceMicros;
+    // The guarantee is what the final debit funds, not the unused budget.
+    guaranteedTickets = Number(grossMicros / priceMicros);
   } else {
     // Pre-fee: the ticket price is the curve price, so gross must cover price * tickets plus the floored fee.
     const neededGross = grossForNet(BigInt(requestedTickets) * priceMicros, feeBps);
@@ -296,6 +312,8 @@ export function sizeProtection(input: SizeProtectionInput): ShieldResult {
     }
 
     grossMicros = grossForNet(BigInt(tickets) * priceMicros, feeBps);
+    // The guarantee is what the final debit funds, not the unused budget.
+    guaranteedTickets = Number(netFromGross(grossMicros, feeBps) / priceMicros);
   }
 
   const payoutMicros = BigInt(tickets) * TICKET_PAYOUT_MICROS;
@@ -316,7 +334,7 @@ export function sizeProtection(input: SizeProtectionInput): ShieldResult {
     );
   }
   if (quote.minTokensAccepted !== undefined) {
-    const minimum = assertTicketCount(quote.minTokensAccepted, "quote.minTokensAccepted");
+    const minimum = assertTokenAmount(quote.minTokensAccepted, "quote.minTokensAccepted");
     if (minimum < tickets) {
       warnings.push(
         warn(
@@ -568,10 +586,10 @@ const UNSUPPORTED_CLAIMS: ReadonlyArray<{ pattern: RegExp; why: string }> = [
   },
   { pattern: /liquidation[-\s]proof/i, why: "Perp Shield is not liquidation proof." },
   {
-    pattern: /reads?\s+(?:your|the)\s+(?:real\s+)?(?:perp\s+)?position/i,
+    pattern: /reads?\s+(?:(?:your|the)\s+)?(?:real\s+)?(?:perp\s+)?positions?/i,
     why: "Perp Shield never reads a real perp position.",
   },
-  { pattern: /opens?\s+a\s+real\s+hedge/i, why: "Perp Shield does not open a real hedge." },
+  { pattern: /opens?\s+(?:a\s+)?real\s+hedges?/i, why: "Perp Shield does not open a real hedge." },
   { pattern: /guaranteed\s+(?:profit|return|payout|win)/i, why: "No payout is guaranteed." },
   { pattern: /risk[-\s]free/i, why: "No shield is risk free." },
 ];
@@ -592,7 +610,16 @@ export function findUnsupportedClaims(text: string): UnsupportedClaim[] {
     );
     for (const match of text.matchAll(global)) {
       const start = match.index ?? 0;
-      const prefix = text.slice(Math.max(0, start - 40), start);
+      // Only a negation in the same clause excuses the claim. A negation in
+      // an earlier sentence ("Not a stop-loss. It prevents liquidation.")
+      // must not suppress the positive claim that follows it.
+      const clauseStart =
+        Math.max(
+          text.lastIndexOf(".", start - 1),
+          text.lastIndexOf("!", start - 1),
+          text.lastIndexOf("?", start - 1),
+        ) + 1;
+      const prefix = text.slice(clauseStart, start);
       if (NEGATION.test(prefix)) continue;
       found.push({ claim: match[0], why });
     }
