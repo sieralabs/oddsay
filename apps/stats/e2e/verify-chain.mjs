@@ -58,6 +58,27 @@ async function rpc(method, params, tries = 8) {
   }
 }
 
+async function allSignatures(pda) {
+  const signatures = [];
+  for (;;) {
+    const before = signatures.length > 0 ? signatures[signatures.length - 1].signature : undefined;
+    const batch = await rpc("getSignaturesForAddress", [
+      pda,
+      { limit: 1000, commitment: "confirmed", ...(before ? { before } : {}) },
+    ]);
+    if (!batch || batch.length === 0) break;
+    signatures.push(...batch);
+    if (batch.length < 1000) break;
+  }
+  return signatures;
+}
+
+function splTransferAmount(info) {
+  const raw = info.amount ?? info.tokenAmount?.amount;
+  if (typeof raw === "string" || typeof raw === "number") return BigInt(raw);
+  return null;
+}
+
 async function main() {
   const connection = new Connection(RPC_URL, "confirmed");
   const client = PmAmmClient.readOnly(connection, new PublicKey(PROG), new PublicKey(USDC));
@@ -66,6 +87,7 @@ async function main() {
   const swapAccountNames = swapDef.accounts.map((a) => a.name);
   const depositDef = program.idl.instructions.find((ix) => ix.name === "depositLiquidity");
   const depositSignerIndex = depositDef.accounts.findIndex((a) => a.name === "signer");
+  const depositMarketIndex = depositDef.accounts.findIndex((a) => a.name === "market");
 
   const all = await client.fetchAllMarkets(443);
   const oddsayMarkets = all.filter(({ account }) => {
@@ -85,7 +107,7 @@ async function main() {
 
   for (const { publicKey, account } of oddsayMarkets) {
     const pda = publicKey.toBase58();
-    const sigs = (await rpc("getSignaturesForAddress", [pda, { limit: 1000 }])) ?? [];
+    const sigs = await allSignatures(pda);
     let marketSwaps = 0;
     for (const { signature } of sigs) {
       const tx = await rpc("getTransaction", [
@@ -108,12 +130,13 @@ async function main() {
           if (pidOf(inst) === PROG) swapInstructions.push({ inst, index: group.index });
         }
       }
-      for (const { inst } of swapInstructions) {
+      for (const { inst, index } of swapInstructions) {
         const decoded = program.coder.instruction.decode(Buffer.from(base58.decode(inst.data)));
         if (!decoded) continue;
         const accounts = inst.accounts.map((a) => (typeof a === "number" ? keys[a] : a));
         // Liquidity depositors count as participating wallets (no swap metrics).
         if (decoded.name === "depositLiquidity") {
+          if (accounts[depositMarketIndex] !== pda) continue;
           const depositor = accounts[depositSignerIndex];
           if (depositor) {
             wallets.add(depositor);
@@ -131,6 +154,7 @@ async function main() {
         accounts.forEach((account, i) => {
           if (swapAccountNames[i]) named[swapAccountNames[i]] = account;
         });
+        if (named.market !== pda) continue; // a shared tx may carry swaps on other markets
         const direction =
           typeof decoded.data.direction === "string"
             ? decoded.data.direction
@@ -143,22 +167,24 @@ async function main() {
         let toDao = 0n;
         let toCreator = 0n;
         let netToUser = 0n;
-        for (const group of tx.meta.innerInstructions ?? []) {
-          for (const t of group.instructions) {
-            if (!t.parsed) continue;
-            const info = t.parsed.info ?? {};
-            const amount = info.amount ? BigInt(info.amount) : null;
-            if (amount === null) continue;
-            if (dao && info.destination === dao) toDao += amount;
-            if (creator && info.destination === creator) toCreator += amount;
-            if (
-              named.vault &&
-              named.userCollateral &&
-              info.source === named.vault &&
-              info.destination === named.userCollateral
-            ) {
-              netToUser += amount;
-            }
+        const transferGroup = (tx.meta.innerInstructions ?? []).find(
+          (group) => group.index === index,
+        );
+        for (const t of transferGroup?.instructions ?? []) {
+          if (pidOf(t) !== TOKEN_PROGRAM) continue;
+          if (t.parsed?.type !== "transfer" && t.parsed?.type !== "transferChecked") continue;
+          const info = t.parsed.info ?? {};
+          const amount = splTransferAmount(info);
+          if (amount === null) continue;
+          if (dao && info.destination === dao) toDao += amount;
+          if (creator && info.destination === creator) toCreator += amount;
+          if (
+            named.vault &&
+            named.userCollateral &&
+            info.source === named.vault &&
+            info.destination === named.userCollateral
+          ) {
+            netToUser += amount;
           }
         }
         const fee = toDao + toCreator;
@@ -172,7 +198,6 @@ async function main() {
         protocolFeeRaw += toDao;
         creatorFeeRaw += toCreator;
         const wallet = named.signer;
-        if (named.market !== pda) continue; // a shared tx may carry swaps on other markets
         if (wallet) {
           wallets.add(wallet);
           const cohort = BUILDER_WALLETS.includes(wallet)

@@ -85,6 +85,7 @@ function RoundTable({ rounds }: { rounds: RoundView[] }) {
             <th>Swaps</th>
             <th>Volume (mUSDC)</th>
             <th className="left">Resolve tx</th>
+            <th className="left">Claim tx</th>
             <th className="left">Market</th>
           </tr>
         </thead>
@@ -124,9 +125,16 @@ function RoundTable({ rounds }: { rounds: RoundView[] }) {
                     {short(round.resolveTx)}
                   </a>
                 ) : round.status === "pending" ? (
-                  <span title="Oracle data stale or missing: the round stays pending and is voided, never resolved from bad data">
-                    pending
-                  </span>
+                  <span title="Round ended; on-chain resolution is pending">pending</span>
+                ) : (
+                  "—"
+                )}
+              </td>
+              <td className="left">
+                {round.claimTx ? (
+                  <a href={SOLSCAN_TX(round.claimTx)} target="_blank" rel="noreferrer">
+                    {short(round.claimTx)}
+                  </a>
                 ) : (
                   "—"
                 )}

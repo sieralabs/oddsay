@@ -93,12 +93,13 @@ async function main() {
 
   // One real ODDSAY round, aligned to the next 900 s UTC boundary.
   const roundSeconds = 900;
+  let roundId = "";
   if (!process.env.ODDSAY_SEED_MARKET) {
     const nowSec = Math.floor(Date.now() / 1000);
     let openTs = Math.ceil(nowSec / roundSeconds) * roundSeconds;
     if (openTs - nowSec < 120) openTs += roundSeconds; // never a sub-2-minute round
     const waitMs = (openTs - nowSec) * 1000;
-    const roundId = new Date(openTs * 1000).toISOString().replace(".000Z", "Z");
+    roundId = new Date(openTs * 1000).toISOString().replace(".000Z", "Z");
     console.log(`[seed] round ${roundId} opens in ${Math.round(waitMs / 1000)} s - waiting...`);
     await sleep(waitMs + 2000);
   }

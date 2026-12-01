@@ -49,15 +49,15 @@ signature cursors) and only fetches new ones.
 
 All figures are devnet test activity (ODDSAY markets only):
 
-| Figure (devnet)          | Value                                     |
-| ------------------------ | ----------------------------------------- |
-| Rounds tracked           | 12                                        |
-| Rounds resolved on chain | 4                                         |
-| Swaps                    | 9                                         |
-| Participating wallets    | 10                                        |
-| mUSDC volume             | 41.00                                     |
-| Fees generated           | 0.81 mUSDC (protocol 0.41 / creator 0.40) |
-| Cohorts (wallets)        | builder 1 · agent 0 · external 9          |
+| Figure (devnet)          | Value                                                 |
+| ------------------------ | ----------------------------------------------------- |
+| Rounds tracked           | 18                                                    |
+| Rounds resolved on chain | 8                                                     |
+| Swaps                    | 19                                                    |
+| Participating wallets    | 15                                                    |
+| mUSDC volume             | 92.028869                                             |
+| Fees generated           | 1.810577 mUSDC (protocol 0.920288 / creator 0.890289) |
+| Cohorts (wallets)        | builder 1 · agent 0 · external 14                     |
 
 These numbers move live — other ODDSAY jobs are creating and trading markets
 on the same devnet program while this branch was being built, and the page
@@ -69,15 +69,15 @@ it; the keypair is never committed.
 
 ## E2E acceptance
 
-| Requirement                                                           | Result                                                                                                                                           |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `npm test` (one command) passes                                       | PASS — `node e2e/run-e2e.mjs`: "ALL CHECKS PASSED"                                                                                               |
-| Page renders real devnet data matching an independent direct RPC read | PASS — page {swaps=9, volume=41 mUSDC, fees=0.81 mUSDC, wallets=10, rounds=12} equals `e2e/verify-chain.mjs` (own decoding path) in the same run |
-| Page loads in under 3 s on a cold hit                                 | PASS — 124–133 ms server-rendered after sync (dynamic page, disk-cached snapshot on cold boot)                                                   |
-| `npm run build` passes in `apps/stats`                                | PASS — `next build`, all routes dynamic                                                                                                          |
-| `npm run typecheck` passes at root                                    | PASS — root tsc + `tsc --noEmit` in apps/stats                                                                                                   |
-| Honest labelling present                                              | PASS — asserted in e2e: banner text "Devnet demo data — test trades, not paying demand"                                                          |
-| RPC poll cadence                                                      | PASS — collector 60 s; browser → app only                                                                                                        |
+| Requirement                                                           | Result                                                                                                                                                       |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm test` (one command) passes                                       | PASS — `node e2e/run-e2e.mjs`: "ALL CHECKS PASSED"                                                                                                           |
+| Page renders real devnet data matching an independent direct RPC read | PASS — page {swaps=19, volume=92.028869 mUSDC, fees=1.810577 mUSDC, wallets=15, rounds=18} equals `e2e/verify-chain.mjs` (own decoding path) in the same run |
+| Page loads in under 3 s on a cold hit                                 | PASS — 132 ms server-rendered after sync (dynamic page, disk-cached snapshot on cold boot)                                                                   |
+| `npm run build` passes in `apps/stats`                                | PASS — `next build`, all routes dynamic                                                                                                                      |
+| `npm run typecheck` passes at root                                    | PASS — root tsc + `tsc --noEmit` in apps/stats                                                                                                               |
+| Honest labelling present                                              | PASS — asserted in e2e: banner text "Devnet demo data — test trades, not paying demand"                                                                      |
+| RPC poll cadence                                                      | PASS — collector 60 s; browser → app only                                                                                                                    |
 
 The e2e is committed under `apps/stats/e2e/` and documented in `README.md`
 (`npm test` inside `apps/stats`). It is also what the root `npm run test` runs

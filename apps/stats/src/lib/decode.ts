@@ -84,11 +84,17 @@ function transferOf(instruction: RawInstruction): TokenTransfer | null {
   const parsed = instruction.parsed;
   if (!parsed) return null;
   const info = parsed.info as Record<string, unknown>;
+  const tokenAmount = info.tokenAmount;
+  const checkedAmount =
+    tokenAmount && typeof tokenAmount === "object"
+      ? (tokenAmount as Record<string, unknown>).amount
+      : undefined;
+  const rawAmount = parsed.type === "transferChecked" ? checkedAmount : info.amount;
   const amount =
-    typeof info.amount === "string"
-      ? BigInt(info.amount)
-      : typeof info.amount === "number"
-        ? BigInt(info.amount)
+    typeof rawAmount === "string"
+      ? BigInt(rawAmount)
+      : typeof rawAmount === "number"
+        ? BigInt(rawAmount)
         : null;
   switch (parsed.type) {
     case "transfer":

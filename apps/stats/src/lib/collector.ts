@@ -8,9 +8,10 @@
  * the page labels everything devnet and never presents test trades as paying
  * demand.
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { PmAmmClient } from "@pm-amm/sdk";
+import { Connection, PublicKey } from "@solana/web3.js";
+import { PmAmmClient } from "@pm-amm/sdk";
 import {
   CACHE_DIR,
   MUSDC_MINT,
@@ -34,10 +35,11 @@ import type {
   SwapRecord,
 } from "./types";
 import { loadProofs, type ProofIndex } from "./proofStore";
-import { createPmAmmClient } from "./pmAmmClient";
 
 const CACHE_FILENAME = "oddsay-stats-cache.json";
-const MAX_SIGNATURES_PER_MARKET = 1000;
+const SIGNATURES_PER_PAGE = 1000;
+/** After this many sync cycles a still-null transaction is given up on. */
+const MAX_NULL_TX_RETRIES = 3;
 const TX_FETCH_CONCURRENCY = 4;
 
 interface CacheShape {
@@ -68,12 +70,16 @@ function accountNamesOf(client: PmAmmClient, instructionName: string): string[] 
 class StatsCollector {
   private readonly client: PmAmmClient;
   private readonly cacheDir: string;
+  private readonly cacheReady: Promise<void>;
   private readonly swapAccountNames: string[];
   private readonly claimAccountNames: string[];
   private readonly depositAccountNames: string[];
+  private readonly resolveAccountNames: string[];
 
   private markets = new Map<string, RoundMarket>();
   private processed = new Map<string, Set<string>>();
+  /** Transactions that returned null from getTransaction, by attempt count. */
+  private unavailable = new Map<string, number>();
   private swaps: SwapRecord[] = [];
   private liquidity: LpRecord[] = [];
   private resolves = new Map<string, ResolveRecord>();
@@ -86,15 +92,26 @@ class StatsCollector {
   private syncError: string | null = null;
   private proofIndex: ProofIndex | null = null;
   private persistQueued = false;
+  private persistSerial = 0;
 
   constructor() {
-    this.client = createPmAmmClient(RPC_URL, PM_AMM_PROGRAM_ID, MUSDC_MINT);
+    // next.config.ts sets experimental.esmExternals=false so this static
+    // import resolves to the SDK's CJS build (dist/index.cjs) in the built
+    // server - its ESM build does a named BN import from CommonJS
+    // @anchor-lang/core, which Node 22 rejects.
+    const connection = new Connection(RPC_URL, { commitment: "confirmed" });
+    this.client = PmAmmClient.readOnly(
+      connection,
+      new PublicKey(PM_AMM_PROGRAM_ID),
+      new PublicKey(MUSDC_MINT),
+    );
     bindCoder(this.client);
     this.swapAccountNames = accountNamesOf(this.client, "swap");
     this.claimAccountNames = accountNamesOf(this.client, "claimWinnings");
     this.depositAccountNames = accountNamesOf(this.client, "depositLiquidity");
+    this.resolveAccountNames = accountNamesOf(this.client, "resolveMarket");
     this.cacheDir = CACHE_DIR || path.join(process.cwd(), ".cache");
-    void this.loadCache();
+    this.cacheReady = this.loadCache();
   }
 
   /** Start the background refresh loop (polls the RPC no more often than REFRESH_MS). */
@@ -125,6 +142,7 @@ class StatsCollector {
     if (this.syncing) return;
     this.syncing = true;
     try {
+      await this.cacheReady;
       await this.syncOnce();
       this.lastSyncAt = new Date();
       this.syncedOnce = true;
@@ -142,14 +160,14 @@ class StatsCollector {
     const config = getCohortConfig();
     const creators = new Set(config.creatorWallets.map((w) => w));
     const all = await this.client.fetchAllMarkets(443);
-    let oddsayCount = 0;
+    const eligiblePdas = new Set<string>();
     for (const { publicKey, account } of all) {
       const authority = account.authority.toBase58();
       const name = Buffer.from(account.name).toString("utf8").replace(/\0+$/u, "");
       const isOddsay = creators.has(authority) || /^oddsay/iu.test(name);
       if (!isOddsay) continue;
-      oddsayCount += 1;
       const pda = publicKey.toBase58();
+      eligiblePdas.add(pda);
       const market: RoundMarket = {
         marketPda: pda,
         marketId: account.marketId.toString(),
@@ -165,18 +183,32 @@ class StatsCollector {
       else this.markets.set(pda, market); // always take fresh on-chain state
       if (!this.processed.has(pda)) this.processed.set(pda, new Set());
     }
-    if (oddsayCount === 0) {
+    this.reconcileMarkets(eligiblePdas);
+    if (eligiblePdas.size === 0) {
       // No ODDSAY markets on chain yet - nothing else to index.
       return;
     }
 
-    const pdas = [...this.markets.keys()];
+    const pdas = [...eligiblePdas];
     const sigLists = await mapWithConcurrency(pdas, 3, async (pda) => {
-      const sigs = await rpc<Array<{ signature: string }>>("getSignaturesForAddress", [
-        pda,
-        { limit: MAX_SIGNATURES_PER_MARKET, commitment: "confirmed" },
-      ]);
-      return { pda, sigs: sigs ?? [] };
+      // Page through the market's whole retained signature history (newest
+      // first), following the `before` cursor until the RPC reports no more.
+      const sigs: Array<{ signature: string }> = [];
+      for (;;) {
+        const before = sigs.length > 0 ? sigs[sigs.length - 1].signature : undefined;
+        const batch = await rpc<Array<{ signature: string }>>("getSignaturesForAddress", [
+          pda,
+          {
+            limit: SIGNATURES_PER_PAGE,
+            commitment: "confirmed",
+            ...(before ? { before } : {}),
+          },
+        ]);
+        if (!batch || batch.length === 0) break;
+        sigs.push(...batch);
+        if (batch.length < SIGNATURES_PER_PAGE) break;
+      }
+      return { pda, sigs };
     });
 
     const pending: Array<{ pda: string; signature: string }> = [];
@@ -187,6 +219,7 @@ class StatsCollector {
       }
     }
 
+    let fetchFailures = 0;
     await mapWithConcurrency(pending, TX_FETCH_CONCURRENCY, async ({ pda, signature }) => {
       const done = this.processed.get(pda) ?? new Set();
       let tx: unknown = null;
@@ -197,16 +230,41 @@ class StatsCollector {
         ]);
       } catch {
         // Transient RPC failure: leave unprocessed so the next cycle retries.
+        fetchFailures += 1;
         return;
       }
-      done.add(signature);
       if (!tx) {
-        // Pruned from the node's history - nothing to decode, never retry.
+        // Not found at this commitment - not necessarily pruned. Retry on
+        // the next sync cycles; after several misses, give up for good.
+        const unavailableKey = `${pda}:${signature}`;
+        const misses = (this.unavailable.get(unavailableKey) ?? 0) + 1;
+        this.unavailable.set(unavailableKey, misses);
+        if (misses >= MAX_NULL_TX_RETRIES) done.add(signature);
         return;
       }
+      this.unavailable.delete(`${pda}:${signature}`);
+      done.add(signature);
       this.recordTx(pda, signature, tx);
     });
     for (const { pda } of sigLists) this.processed.set(pda, this.processed.get(pda) ?? new Set());
+    if (fetchFailures > 0) {
+      // A partial scan must not be reported as a successful sync: keep the
+      // previous lastSyncAt and surface the failure in the snapshot.
+      throw new Error(`incomplete sync: ${fetchFailures} transaction fetches failed`);
+    }
+  }
+
+  /** Drop cached/indexed state for markets that no longer meet the current eligibility rule. */
+  private reconcileMarkets(eligiblePdas: Set<string>): void {
+    for (const pda of [...this.markets.keys()]) {
+      if (eligiblePdas.has(pda)) continue;
+      this.markets.delete(pda);
+      this.processed.delete(pda);
+      this.resolves.delete(pda);
+      this.claims.delete(pda);
+    }
+    this.swaps = this.swaps.filter((swap) => eligiblePdas.has(swap.marketPda));
+    this.liquidity = this.liquidity.filter((deposit) => eligiblePdas.has(deposit.marketPda));
   }
 
   /** Decode one transaction and record swap / liquidity / resolve / claim events. */
@@ -236,6 +294,9 @@ class StatsCollector {
             const name = this.depositAccountNames[index];
             if (name) named.set(name, account);
           });
+          // A shared transaction may deposit into a different market than
+          // the one whose history it appeared in - record only the match.
+          if (named.get("market") !== pda) break;
           const wallet = named.get("signer");
           const amount = instruction.data.amount;
           if (wallet) {
@@ -250,6 +311,12 @@ class StatsCollector {
           break;
         }
         case "resolveMarket": {
+          const named = new Map<string, string>();
+          instruction.accounts.forEach((account, index) => {
+            const name = this.resolveAccountNames[index];
+            if (name) named.set(name, account);
+          });
+          if (named.get("market") !== pda) break;
           const winningSide = instruction.data.winningSide as Record<string, unknown> | undefined;
           const winner = winningSide && "yes" in winningSide ? "UP" : "DOWN";
           this.resolves.set(pda, { signature, blockTime: decoded.blockTime, winner });
@@ -261,6 +328,7 @@ class StatsCollector {
             const name = this.claimAccountNames[index];
             if (name) named.set(name, account);
           });
+          if (named.get("market") !== pda) break;
           const wallet = named.get("signer");
           if (wallet) this.claims.set(pda, { signature, blockTime: decoded.blockTime, wallet });
           break;
@@ -469,19 +537,18 @@ class StatsCollector {
         savedAt: new Date().toISOString(),
         markets: [...this.markets.values()],
         processed: [...this.processed.entries()].map(([pda, set]) => [pda, [...set]]),
-        swaps: this.swaps,
-        liquidity: this.liquidity,
+        swaps: [...this.swaps],
+        liquidity: [...this.liquidity],
         resolves: [...this.resolves.entries()],
         claims: [...this.claims.entries()],
       };
       void (async () => {
         try {
           await mkdir(this.cacheDir, { recursive: true });
-          await writeFile(
-            path.join(this.cacheDir, CACHE_FILENAME),
-            JSON.stringify(payload),
-            "utf8",
-          );
+          const file = path.join(this.cacheDir, CACHE_FILENAME);
+          const temporary = `${file}.${process.pid}.${(this.persistSerial += 1)}.tmp`;
+          await writeFile(temporary, JSON.stringify(payload), "utf8");
+          await rename(temporary, file);
         } catch {
           // Cache write failures are non-fatal; the next cycle retries.
         }

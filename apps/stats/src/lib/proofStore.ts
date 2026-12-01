@@ -104,7 +104,7 @@ export async function loadProofs(): Promise<ProofIndex> {
     const index: ProofIndex = {
       configured: true,
       rounds: byCloseTs.size,
-      note: `Decision-proof store: ${PROOF_STORE_PATH}`,
+      note: "Decision-proof store loaded.",
       byCloseTs,
     };
     cache = { mtimeMs: stats.mtimeMs, index };

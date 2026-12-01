@@ -13,12 +13,14 @@ export interface RpcStats {
 
 export const rpcStats: RpcStats = { calls: 0, retries: 0, errors: 0 };
 
+const ATTEMPT_TIMEOUT_MS = 20_000;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export class RpcError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    readonly retryable = false,
   ) {
     super(message);
     this.name = "RpcError";
@@ -35,37 +37,42 @@ export async function rpc<T = unknown>(method: string, params: unknown[], tries 
       rpcStats.retries += 1;
       await sleep(Math.min(15_000, 1_000 * 2 ** attempt));
     }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort(new Error(`${method}: RPC attempt timed out after ${ATTEMPT_TIMEOUT_MS}ms`));
+    }, ATTEMPT_TIMEOUT_MS);
     try {
       const response = await fetch(RPC_URL, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: (idCounter += 1), method, params }),
         cache: "no-store",
+        signal: controller.signal,
       });
       if (response.status === 429 || response.status === 503) {
-        lastError = new RpcError(`${method}: HTTP ${response.status}`, response.status);
+        lastError = new RpcError(`${method}: HTTP ${response.status}`, response.status, true);
+        continue;
+      }
+      if (response.status >= 500) {
+        lastError = new RpcError(`${method}: HTTP ${response.status}`, response.status, true);
         continue;
       }
       if (!response.ok) {
-        throw new RpcError(`${method}: HTTP ${response.status}`, response.status);
+        throw new RpcError(`${method}: HTTP ${response.status}`, response.status, false);
       }
       const body = (await response.json()) as { result?: T; error?: { message: string } };
       if (body.error) {
-        throw new RpcError(`${method}: ${body.error.message}`);
+        throw new RpcError(`${method}: ${body.error.message}`, undefined, false);
       }
       return body.result as T;
     } catch (error) {
       lastError = error;
       rpcStats.errors += 1;
-      // Network-level failures are retried; JSON-RPC errors are not.
-      if (
-        error instanceof RpcError &&
-        error.status !== undefined &&
-        error.status !== 429 &&
-        error.status !== 503
-      ) {
-        throw error;
-      }
+      // Network failures, timeouts and retryable HTTP responses use backoff;
+      // permanent client/JSON-RPC errors do not.
+      if (error instanceof RpcError && !error.retryable) throw error;
+    } finally {
+      clearTimeout(timeout);
     }
   }
   throw lastError instanceof Error ? lastError : new RpcError(`${method}: exhausted retries`);

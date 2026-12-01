@@ -8,12 +8,13 @@ and nothing is estimated.
   humans), swap count, mUSDC volume (USDC leg of every swap), the 2% fees with
   the 50% protocol / 50% market-creator split, and rounds by state
   (live / pending / resolved / claimed).
-- Cohorts: every figure is split three ways — builder wallets / agent wallets
-  / external testers — from the explicit wallet lists in
-  [`config/cohorts.json`](../config/cohorts.json). **job8 (agent-lane) must add
+- Cohorts: participating-wallet count, swap count, mUSDC volume, and combined
+  fees are split three ways — builder wallets / agent wallets / external testers —
+  from the explicit wallet lists in
+  [`config/cohorts.json`](./config/cohorts.json). **job8 (agent-lane) must add
   its wallet list to `agentWallets` there** — agent wallets are never guessed.
 - Round list: status, Pyth open/close prices (from the decision-proof store
-  when published), winner, resolve tx (Solscan devnet link).
+  when published), winner, resolve tx and claim tx (Solscan devnet links).
 - Honest labelling: the page states plainly that this is devnet demo data and
   that test trades are not paying demand.
 

@@ -3,7 +3,7 @@
  * End-to-end test for the ODDSAY stats app.
  *
  * 1. builds the Next.js app,
- * 2. starts it on a local port,
+ * 2. starts it on an isolated local port,
  * 3. waits for the collector to finish a sync cycle,
  * 4. asserts the page loads in under 3 seconds and shows the honest devnet
  *    labelling,
@@ -18,20 +18,40 @@
  * Usage: node e2e/run-e2e.mjs   (or `npm test` in apps/stats)
  */
 import { spawn, spawnSync } from "node:child_process";
+import net from "node:net";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
+const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.join(here, "..");
-const PORT = process.env.ODDSAY_STATS_PORT || "3213";
-const BASE = `http://127.0.0.1:${PORT}`;
+const nextBin = require.resolve("next/dist/bin/next");
 const PAGE_BUDGET_MS = 3000;
+
+let PORT = "";
+let BASE = "";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function fail(message) {
   console.error(`E2E FAIL: ${message}`);
   process.exitCode = 1;
+}
+
+async function allocatePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address();
+      const port = address && typeof address === "object" ? address.port : null;
+      probe.close(() => {
+        if (port) resolve(String(port));
+        else reject(new Error("could not allocate a local test port"));
+      });
+    });
+  });
 }
 
 async function fetchJson(pathname, timeoutMs = 30_000, tries = 3) {
@@ -64,12 +84,89 @@ function runVerifier() {
   return JSON.parse(result.stdout);
 }
 
-async function waitForServer() {
+function startServer() {
+  const server = spawn(process.execPath, [nextBin, "start", "-p", PORT], {
+    cwd: appDir,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform !== "win32",
+  });
+  let output = "";
+  let exitState = null;
+  let settleExit;
+  const exitPromise = new Promise((resolve) => {
+    settleExit = resolve;
+  });
+  const capture = (chunk) => {
+    output = `${output}${chunk}`.slice(-4000);
+  };
+  server.stdout.on("data", capture);
+  server.stderr.on("data", capture);
+  server.once("error", (error) => {
+    exitState = { error };
+    settleExit(true);
+  });
+  server.once("exit", (code, signal) => {
+    exitState = { code, signal };
+    settleExit(true);
+  });
+  return {
+    server,
+    exitPromise,
+    exitState: () => exitState,
+    output: () => output,
+  };
+}
+
+function describeExit(handle) {
+  const state = handle.exitState();
+  if (!state) return "unknown exit";
+  if (state.error) return state.error.message;
+  return `code ${state.code ?? "null"} signal ${state.signal ?? "null"}`;
+}
+
+function terminateServer(handle, signal) {
+  const pid = handle.server.pid;
+  if (process.platform !== "win32" && pid) {
+    try {
+      process.kill(-pid, signal);
+      return;
+    } catch {
+      // Fall back to the direct child if the process group is already gone.
+    }
+  }
+  try {
+    handle.server.kill(signal);
+  } catch {
+    // Already gone.
+  }
+}
+
+async function stopServer(handle) {
+  terminateServer(handle, "SIGTERM");
+  const finished = await Promise.race([
+    handle.exitPromise.then(() => true),
+    sleep(1000).then(() => false),
+  ]);
+  if (!finished) {
+    terminateServer(handle, "SIGKILL");
+    await Promise.race([handle.exitPromise.then(() => true), sleep(1000).then(() => false)]);
+  }
+}
+
+async function waitForServer(handle) {
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
+    if (handle.exitState()) {
+      throw new Error(
+        `stats server exited before becoming ready (${describeExit(handle)}): ${handle.output()}`,
+      );
+    }
     try {
-      const response = await fetch(`${BASE}/api/stats`);
-      if (response.ok) return true;
+      const response = await fetch(`${BASE}/api/stats`, { cache: "no-store" });
+      if (response.ok) {
+        const body = await response.json();
+        if (body && typeof body === "object" && "collector" in body) return true;
+      }
     } catch {
       // not up yet
     }
@@ -90,6 +187,9 @@ async function waitForSync() {
 }
 
 async function main() {
+  PORT = process.env.ODDSAY_STATS_PORT || (await allocatePort());
+  BASE = `http://127.0.0.1:${PORT}`;
+
   if (process.env.ODDSAY_E2E_SKIP_BUILD !== "1") {
     console.log("[e2e] building the app...");
     const build = spawnSync("npx", ["next", "build"], {
@@ -103,21 +203,14 @@ async function main() {
     }
   }
 
-  console.log(`[e2e] starting server on port ${PORT}...`);
-  const server = spawn("npx", ["next", "start", "-p", PORT], {
-    cwd: appDir,
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-  server.stderr.on("data", (chunk) => {
-    const text = String(chunk);
-    if (/error/i.test(text)) console.error("[server]", text.trim());
-  });
+  console.log(`[e2e] starting server on isolated port ${PORT}...`);
+  const handle = startServer();
 
   let pageLoadMs = null;
   let pageBody = null;
   let apiBody = null;
   try {
-    if (!(await waitForServer())) {
+    if (!(await waitForServer(handle))) {
       fail("server did not come up within 2 minutes");
       return;
     }
@@ -190,9 +283,7 @@ async function main() {
   } catch (error) {
     fail(error instanceof Error ? error.message : String(error));
   } finally {
-    server.kill("SIGTERM");
-    await sleep(1000);
-    if (!server.killed) server.kill("SIGKILL");
+    await stopServer(handle);
   }
 }
 
