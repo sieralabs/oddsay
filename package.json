@@ -9,12 +9,13 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && node scripts/workspace-run.mjs typecheck",
-    "lint": "node scripts/workspace-run.mjs lint",
+    "lint": "echo lint: per-package, see .github/workflows/ci.yml",
     "build": "node scripts/workspace-run.mjs build",
     "test": "node scripts/workspace-run.mjs test",
     "format": "prettier --check ."
   },
   "devDependencies": {
+    "@types/node": "^24.19.4",
     "typescript": "^5.6.0",
     "prettier": "^3.3.0"
   },
