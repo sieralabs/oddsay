@@ -38,14 +38,16 @@ function createTimeoutFetch(timeoutMs: number): typeof fetch {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signals = init?.signal ? [init.signal, timeoutSignal] : [timeoutSignal];
     const signal = AbortSignal.any(signals);
-    return fetch(input, { ...init, signal });
+    return fetch(input, { ...init, signal, redirect: "manual" });
   };
 }
 
 /**
  * Creates a Solana Connection for the best available devnet RPC.
  *
- * The timeout applies to each HTTP fetch attempt. web3.js may retry
+ * RPC redirects are not followed, so OrbitFlare credentials cannot be
+ * forwarded to a different origin by a redirect. The timeout applies to each
+ * HTTP fetch attempt. web3.js may retry
  * rate-limited RPC calls, so the total elapsed time can exceed this value.
  * The timeout is also passed to web3.js as confirmTransactionInitialTimeout,
  * which only applies to legacy signature-only transaction confirmation. For

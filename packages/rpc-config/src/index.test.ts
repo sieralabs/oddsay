@@ -126,6 +126,30 @@ test("configures an authenticated Orbitflare WebSocket endpoint when a key is se
   }
 });
 
+test("does not follow RPC redirects that could forward credentials cross-origin", async () => {
+  const originalFetch = globalThis.fetch;
+  let observedRedirect: RequestRedirect | undefined;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    observedRedirect = init?.redirect;
+    const request = JSON.parse(String(init?.body)) as { id?: number | string };
+    return new Response(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: { "solana-core": "1.18.0" },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    assert.deepEqual(await createRpcConnection().getVersion(), { "solana-core": "1.18.0" });
+    assert.equal(observedRedirect, "manual");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("public devnet RPC reports healthy", { timeout: 20_000 }, async () => {
   assert.equal(await getHealthWithRetry(PUBLIC_DEVNET_RPC), "ok");
 });
