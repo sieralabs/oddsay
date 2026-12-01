@@ -128,8 +128,8 @@ async function main() {
   const copy = mkdtempSync(join(tmpdir(), "lane-tamper-"));
   cpSync(dir, copy, { recursive: true });
   const tampered = join(copy, "commitments.json");
-  const body = JSON.parse(readFileSync(tampered, "utf8")) as { plans: { A: { pUp: number } } };
-  body.plans.A.pUp = 0.99;
+  const body = JSON.parse(readFileSync(tampered, "utf8")) as { plans: { B: { pUp: number } } };
+  body.plans.B.pUp = 0.99;
   writeCanonical(tampered, body);
   const tamperChecks = verifyRound(copy);
   assert.ok(
