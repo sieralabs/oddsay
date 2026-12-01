@@ -1,9 +1,10 @@
 // Copies src/ to dist/ as a zero-dependency static build.
 import { cpSync, existsSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 
-const root = new URL(".", import.meta.url).pathname;
+const root = fileURLToPath(new URL(".", import.meta.url));
 const src = join(root, "src");
 const dist = join(root, "dist");
 

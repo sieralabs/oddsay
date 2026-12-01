@@ -14,8 +14,9 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const here = new URL(".", import.meta.url).pathname;
+const here = fileURLToPath(new URL(".", import.meta.url));
 const dist = join(here, "..", "dist");
 
 const pending = JSON.parse(readFileSync(join(here, "pending-links.json"), "utf8"));
@@ -68,6 +69,10 @@ async function fetchOk(url, { external = false } = {}) {
   } catch (err) {
     return `${err.name}: ${err.message}`;
   }
+}
+
+function is2xx(status) {
+  return typeof status === "number" && status >= 200 && status < 300;
 }
 
 // 1. The page itself must load.
@@ -126,7 +131,7 @@ for (const raw of refs) {
   // External: must be reachable, unless it is a listed deployment-pending route.
   const status = await fetchOk(url.href, { external: true });
   if (pendingUrls.has(url.href)) {
-    if (status === 200) {
+    if (is2xx(status)) {
       results.live += 1;
       console.log(`  ok   external ${url.href} (now LIVE - remove from pending-links.json)`);
     } else {
@@ -135,7 +140,7 @@ for (const raw of refs) {
         `  PENDING ${url.href} -> ${status} (listed in pending-links.json, expected live before submission)`,
       );
     }
-  } else if (status === 200) {
+  } else if (is2xx(status)) {
     results.external += 1;
     console.log(`  ok   external ${url.href}`);
   } else {

@@ -18,6 +18,15 @@
 
 html {
   scroll-behavior: smooth;
+  scroll-padding-top: 4.5rem;
+}
+
+/* The sticky header wraps to extra rows on narrow screens, so fragment
+   navigation needs a larger offset there to clear the destination heading. */
+@media (max-width: 40rem) {
+  html {
+    scroll-padding-top: 8rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

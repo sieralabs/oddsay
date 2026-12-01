@@ -78,7 +78,8 @@ root typecheck passes.
   stats URLs, so I used same-domain paths `https://oddsay.sieralabs.com/app` and
   `https://oddsay.sieralabs.com/stats`. If job1 routes them differently, change
   `apps/landing/src/site.routes.ts`, `src/index.html` and `e2e/pending-links.json`
-  together (the link check will catch a missed one). Nothing here requires a shared
+  together, then rebuild (`npm run build`) so `dist/` picks up the new links
+  (the link check will catch a missed one). Nothing here requires a shared
   contract change.
 - **Root `tsconfig.json` has no `include`** (shared file, not edited by me): `tsc`
   currently compiles `**/*`. The TS18003 failure on the bare skeleton is masked by any

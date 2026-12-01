@@ -34,7 +34,7 @@ The page links to the live demo and the stats page on the same domain:
 - Stats page: `https://oddsay.sieralabs.com/stats`
 
 Routing of `/app` and `/stats` is owned by the deploy service (job1). If those routes
-change, update the URLs in `src/index.html` and `e2e/pending-links.json` together.
+change, update the URLs in `src/site.routes.ts`, `src/index.html` and `e2e/pending-links.json` together.
 
 ## E2E link check
 

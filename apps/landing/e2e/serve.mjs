@@ -1,7 +1,8 @@
 // Local static file server for manual preview (npm run preview) and the link check.
 import { createServer } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
-import { extname, join, normalize } from "node:path";
+import { extname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -51,7 +52,11 @@ export function serveStatic(root, port = 0, host = "127.0.0.1") {
 
 // Run standalone: node e2e/serve.mjs [dist] [port]
 if (process.argv[1] && process.argv[1].endsWith("serve.mjs")) {
-  const root = join(new URL(".", import.meta.url).pathname, process.argv[2] || "dist");
+  // Default build output is apps/landing/dist (one level up from e2e/).
+  // An explicit directory is resolved from the invocation directory.
+  const root = process.argv[2]
+    ? resolve(process.argv[2])
+    : join(fileURLToPath(new URL(".", import.meta.url)), "..", "dist");
   const port = Number(process.argv[3] || 4173);
   const server = await serveStatic(root, port);
   const addr = server.address();
