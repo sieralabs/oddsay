@@ -27,7 +27,7 @@ source is a fixture.
 
 ## What is verified
 
-`npm test -w @oddsay/decision-proof` — 67 checks, exit 0:
+`npm test -w @oddsay/decision-proof` — 70 checks, exit 0:
 
 - **Real Pyth Pro publisher vectors** (from `pyth-network/pyth-lazer-public`,
   `contracts/solana/.../tests/test1.rs`) decode and their ed25519 signatures
@@ -144,7 +144,7 @@ All 19 findings are fixed and covered by replay checks:
 
 ## Known gaps
 
-- The committed end-to-end check is `scripts/replay.ts` (67 assertions, exits
+- The committed end-to-end check is `scripts/replay.ts` (70 assertions, exits
   non-zero on failure), run by `npm test`. A separate Vitest file under
   `e2e/` was requested by the brief and approved by the user, but the
   workspace permission layer refused to create a new `*.test.ts` file in this

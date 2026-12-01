@@ -294,6 +294,43 @@ function checkHardening(): void {
     feedResult.reasons.some((reason) => reason.code === "EVIDENCE_TAMPERED"),
   );
 
+  const countTamper = cloneRecord();
+  countTamper.evidence.open!.publisherCount = null;
+  countTamper.proofHash = computeProofHash(countTamper);
+  const countResult = verifyProofRecord(countTamper, { mode: "replay" }) as VerifyFail;
+  check(
+    "a null publisherCount cannot slip past the signed count",
+    countResult.reasons.some(
+      (reason) => reason.code === "EVIDENCE_TAMPERED" && reason.field.includes("publisherCount"),
+    ),
+  );
+
+  const closedWithOpen = cloneRecord();
+  closedWithOpen.status = "closed";
+  closedWithOpen.evidence.close = null;
+  closedWithOpen.resolution = {
+    keeperWinner: null,
+    resolveTx: null,
+    claimTx: null,
+    resolvedAt: null,
+  };
+  closedWithOpen.proofHash = computeProofHash(closedWithOpen);
+  const closedOpenResult = verifyProofRecord(closedWithOpen, { mode: "replay" }) as VerifyFail;
+  check(
+    "a closed record rejects open-side evidence",
+    closedOpenResult.reasons.some((reason) => reason.code === "STATUS_CHAIN_INVALID"),
+  );
+
+  const closedWithClose = JSON.parse(JSON.stringify(closedWithOpen)) as typeof closedWithOpen;
+  closedWithClose.evidence.open = null;
+  closedWithClose.evidence.close = cloneRecord().evidence.close;
+  closedWithClose.proofHash = computeProofHash(closedWithClose);
+  const closedCloseResult = verifyProofRecord(closedWithClose, { mode: "replay" }) as VerifyFail;
+  check(
+    "a closed record rejects close-side evidence",
+    closedCloseResult.reasons.some((reason) => reason.code === "STATUS_CHAIN_INVALID"),
+  );
+
   const liveShaped = cloneRecord();
   liveShaped.provenance = {
     kind: "live",
