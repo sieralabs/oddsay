@@ -6,7 +6,8 @@
   "workspaces": [
     "apps/*",
     "packages/*",
-    "packages/phoenix-price"
+    "packages/phoenix-price",
+    "packages/solflare-wallet"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && node scripts/workspace-run.mjs typecheck",
