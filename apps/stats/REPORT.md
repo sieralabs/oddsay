@@ -51,12 +51,12 @@ All figures are devnet test activity (ODDSAY markets only):
 
 | Figure (devnet)          | Value                                                 |
 | ------------------------ | ----------------------------------------------------- |
-| Rounds tracked           | 18                                                    |
-| Rounds resolved on chain | 8                                                     |
-| Swaps                    | 19                                                    |
+| Rounds tracked           | 19                                                    |
+| Rounds resolved on chain | 9                                                     |
+| Swaps                    | 21                                                    |
 | Participating wallets    | 15                                                    |
-| mUSDC volume             | 92.028869                                             |
-| Fees generated           | 1.810577 mUSDC (protocol 0.920288 / creator 0.890289) |
+| mUSDC volume             | 94.028869                                             |
+| Fees generated           | 1.830577 mUSDC (protocol 0.940288 / creator 0.890289) |
 | Cohorts (wallets)        | builder 1 · agent 0 · external 14                     |
 
 These numbers move live — other ODDSAY jobs are creating and trading markets
@@ -72,8 +72,8 @@ it; the keypair is never committed.
 | Requirement                                                           | Result                                                                                                                                                       |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `npm test` (one command) passes                                       | PASS — `node e2e/run-e2e.mjs`: "ALL CHECKS PASSED"                                                                                                           |
-| Page renders real devnet data matching an independent direct RPC read | PASS — page {swaps=19, volume=92.028869 mUSDC, fees=1.810577 mUSDC, wallets=15, rounds=18} equals `e2e/verify-chain.mjs` (own decoding path) in the same run |
-| Page loads in under 3 s on a cold hit                                 | PASS — 132 ms server-rendered after sync (dynamic page, disk-cached snapshot on cold boot)                                                                   |
+| Page renders real devnet data matching an independent direct RPC read | PASS — page {swaps=21, volume=94.028869 mUSDC, fees=1.830577 mUSDC, wallets=15, rounds=19} equals `e2e/verify-chain.mjs` (own decoding path) in the same run |
+| Page loads in under 3 s on a cold hit                                 | PASS — 133 ms server-rendered after sync (dynamic page, disk-cached snapshot on cold boot)                                                                   |
 | `npm run build` passes in `apps/stats`                                | PASS — `next build`, all routes dynamic                                                                                                                      |
 | `npm run typecheck` passes at root                                    | PASS — root tsc + `tsc --noEmit` in apps/stats                                                                                                               |
 | Honest labelling present                                              | PASS — asserted in e2e: banner text "Devnet demo data — test trades, not paying demand"                                                                      |

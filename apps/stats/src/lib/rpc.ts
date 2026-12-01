@@ -73,6 +73,7 @@ export async function rpc<T = unknown>(method: string, params: unknown[], tries 
       if (error instanceof RpcError && !error.retryable) throw error;
     } finally {
       clearTimeout(timeout);
+      controller.abort();
     }
   }
   throw lastError instanceof Error ? lastError : new RpcError(`${method}: exhausted retries`);
