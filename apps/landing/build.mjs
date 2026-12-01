@@ -33,6 +33,4 @@ function walk(dir) {
 walk(dist);
 
 const elapsed = (performance.now() - started).toFixed(0);
-console.log(
-  `build: ${files} file(s), ${(bytes / 1024).toFixed(1)} KiB -> dist/ in ${elapsed} ms`,
-);
+console.log(`build: ${files} file(s), ${(bytes / 1024).toFixed(1)} KiB -> dist/ in ${elapsed} ms`);

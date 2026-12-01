@@ -21,9 +21,7 @@ export function serveStatic(root, port = 0, host = "127.0.0.1") {
   const server = createServer((req, res) => {
     let urlPath;
     try {
-      urlPath = decodeURIComponent(
-        new URL(req.url, "http://localhost").pathname,
-      );
+      urlPath = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
     } catch {
       res.writeHead(400).end("bad request");
       return;
@@ -53,14 +51,9 @@ export function serveStatic(root, port = 0, host = "127.0.0.1") {
 
 // Run standalone: node e2e/serve.mjs [dist] [port]
 if (process.argv[1] && process.argv[1].endsWith("serve.mjs")) {
-  const root = join(
-    new URL(".", import.meta.url).pathname,
-    process.argv[2] || "dist",
-  );
+  const root = join(new URL(".", import.meta.url).pathname, process.argv[2] || "dist");
   const port = Number(process.argv[3] || 4173);
   const server = await serveStatic(root, port);
   const addr = server.address();
-  console.log(
-    `serving ${root} at http://127.0.0.1:${addr.port}/ (ctrl+c to stop)`,
-  );
+  console.log(`serving ${root} at http://127.0.0.1:${addr.port}/ (ctrl+c to stop)`);
 }

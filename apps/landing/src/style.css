@@ -110,17 +110,8 @@ body {
 .hero {
   padding: 4.5rem 0 3.5rem;
   background:
-    radial-gradient(
-      60rem 30rem at 85% -10%,
-      rgba(153, 69, 255, 0.16),
-      transparent 60%
-    ),
-    radial-gradient(
-      50rem 25rem at 10% 110%,
-      rgba(20, 241, 149, 0.08),
-      transparent 60%
-    ),
-    var(--bg);
+    radial-gradient(60rem 30rem at 85% -10%, rgba(153, 69, 255, 0.16), transparent 60%),
+    radial-gradient(50rem 25rem at 10% 110%, rgba(20, 241, 149, 0.08), transparent 60%), var(--bg);
 }
 
 .eyebrow {

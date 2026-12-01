@@ -18,21 +18,14 @@ import { join } from "node:path";
 const here = new URL(".", import.meta.url).pathname;
 const dist = join(here, "..", "dist");
 
-const pending = JSON.parse(
-  readFileSync(join(here, "pending-links.json"), "utf8"),
-);
+const pending = JSON.parse(readFileSync(join(here, "pending-links.json"), "utf8"));
 const pendingUrls = new Set(pending.map((p) => p.url));
 
 // Canonical routes from src/site.routes.ts (kept plain so it can be read
 // without a TS runtime; the root typecheck still typechecks the file).
-const routesSource = readFileSync(
-  join(here, "..", "src", "site.routes.ts"),
-  "utf8",
-);
+const routesSource = readFileSync(join(here, "..", "src", "site.routes.ts"), "utf8");
 const routes = {};
-for (const m of routesSource.matchAll(
-  /export const (\w+)[^=\n]*=\s*(?:\n\s*)?(['"])([^'"]+)\2/g,
-)) {
+for (const m of routesSource.matchAll(/export const (\w+)[^=\n]*=\s*(?:\n\s*)?(['"])([^'"]+)\2/g)) {
   routes[m[1]] = m[3];
 }
 const routeListMatch = routesSource.match(/ODDSAY_ROUTES[^=]*=\s*\[([^\]]*)\]/);
@@ -84,19 +77,15 @@ const pageBody = pageStatus === 200 ? await pageRes.text() : "";
 console.log(`page GET ${base} -> ${pageStatus}`);
 if (pageStatus !== 200) fail(`page did not return 200 (got ${pageStatus})`);
 if (!pageRes.headers.get("content-type")?.includes("text/html")) {
-  fail(
-    `page content-type is not text/html (got ${pageRes.headers.get("content-type")})`,
-  );
+  fail(`page content-type is not text/html (got ${pageRes.headers.get("content-type")})`);
 }
 
 // 2. Collect every href/src reference on the page (HTML comments excluded,
 //    so commented-out embed examples are not checked as live links).
 const refBody = pageBody.replace(/<!--[\s\S]*?-->/g, "");
 const refs = new Set();
-for (const m of refBody.matchAll(/\b(?:href|src)\s*=\s*"([^"]+)"/g))
-  refs.add(m[1]);
-for (const m of refBody.matchAll(/\b(?:href|src)\s*=\s*'([^']+)'/g))
-  refs.add(m[1]);
+for (const m of refBody.matchAll(/\b(?:href|src)\s*=\s*"([^"]+)"/g)) refs.add(m[1]);
+for (const m of refBody.matchAll(/\b(?:href|src)\s*=\s*'([^']+)'/g)) refs.add(m[1]);
 refs.delete("");
 
 // 3. Check each reference.
@@ -104,9 +93,7 @@ for (const raw of refs) {
   if (raw.startsWith("#")) {
     // Same-document anchor: must match an id in the page.
     const id = raw.slice(1);
-    const re = new RegExp(
-      `\\bid\\s*=\\s*(["'])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\1`,
-    );
+    const re = new RegExp(`\\bid\\s*=\\s*(["'])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\1`);
     if (re.test(pageBody)) {
       results.anchors += 1;
       console.log(`  ok   anchor ${raw}`);
@@ -141,9 +128,7 @@ for (const raw of refs) {
   if (pendingUrls.has(url.href)) {
     if (status === 200) {
       results.live += 1;
-      console.log(
-        `  ok   external ${url.href} (now LIVE - remove from pending-links.json)`,
-      );
+      console.log(`  ok   external ${url.href} (now LIVE - remove from pending-links.json)`);
     } else {
       results.pending += 1;
       console.log(
@@ -163,27 +148,18 @@ for (const raw of refs) {
 //    b. the demo and stats routes must actually appear on the page;
 //    c. every pending link must be a canonical route and appear on the page.
 for (const raw of refs) {
-  if (
-    raw.startsWith("https://oddsay.sieralabs.com") &&
-    !oddsayRoutes.has(raw)
-  ) {
-    fail(
-      `page links to ${raw} which is not in ODDSAY_ROUTES (src/site.routes.ts)`,
-    );
+  if (raw.startsWith("https://oddsay.sieralabs.com") && !oddsayRoutes.has(raw)) {
+    fail(`page links to ${raw} which is not in ODDSAY_ROUTES (src/site.routes.ts)`);
   }
 }
 for (const route of [routes.DEMO_URL, routes.STATS_URL]) {
   if (!route || !refs.has(route)) {
-    fail(
-      `canonical route ${route} (src/site.routes.ts) is not linked on the page`,
-    );
+    fail(`canonical route ${route} (src/site.routes.ts) is not linked on the page`);
   }
 }
 for (const p of pending) {
   if (!oddsayRoutes.has(p.url)) {
-    fail(
-      `pending-links.json lists ${p.url} which is not in ODDSAY_ROUTES (src/site.routes.ts)`,
-    );
+    fail(`pending-links.json lists ${p.url} which is not in ODDSAY_ROUTES (src/site.routes.ts)`);
   }
   if (!refs.has(p.url)) {
     fail(`pending-links.json lists ${p.url} but the page does not link to it`);

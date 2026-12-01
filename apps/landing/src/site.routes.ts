@@ -22,8 +22,4 @@ export const HACKATHON_URL =
   "https://hackathons.solana.com/hackathons/perps-and-prediction-markets";
 
 /** Every route on the ODDSAY domain that the landing page may link to. */
-export const ODDSAY_ROUTES: readonly string[] = [
-  LANDING_URL,
-  DEMO_URL,
-  STATS_URL,
-];
+export const ODDSAY_ROUTES: readonly string[] = [LANDING_URL, DEMO_URL, STATS_URL];
