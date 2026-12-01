@@ -93,22 +93,33 @@ async function main() {
 
   // One real ODDSAY round, aligned to the next 900 s UTC boundary.
   const roundSeconds = 900;
-  const nowSec = Math.floor(Date.now() / 1000);
-  let openTs = Math.ceil(nowSec / roundSeconds) * roundSeconds;
-  if (openTs - nowSec < 120) openTs += roundSeconds; // never a sub-2-minute round
-  const waitMs = (openTs - nowSec) * 1000;
-  const roundId = new Date(openTs * 1000).toISOString().replace(".000Z", "Z");
-  console.log(`[seed] round ${roundId} opens in ${Math.round(waitMs / 1000)} s - waiting...`);
-  await sleep(waitMs + 2000);
+  if (!process.env.ODDSAY_SEED_MARKET) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    let openTs = Math.ceil(nowSec / roundSeconds) * roundSeconds;
+    if (openTs - nowSec < 120) openTs += roundSeconds; // never a sub-2-minute round
+    const waitMs = (openTs - nowSec) * 1000;
+    const roundId = new Date(openTs * 1000).toISOString().replace(".000Z", "Z");
+    console.log(`[seed] round ${roundId} opens in ${Math.round(waitMs / 1000)} s - waiting...`);
+    await sleep(waitMs + 2000);
+  }
 
-  const name = `ODDSAY SOL/USD 15m ${roundId}`;
-  const created = await client.send.createMarket({ name, durationSecs: roundSeconds });
-  console.log(
-    `[seed] market created: ${created.marketPda} (id ${created.marketId}), tx ${created.signature}`,
-  );
+  const SEED_MARKET = process.env.ODDSAY_SEED_MARKET || "";
+  let market;
+  if (SEED_MARKET) {
+    // Trade on an existing live market (no create, no LP deposit).
+    market = new PublicKey(SEED_MARKET);
+    console.log(`[seed] trading on existing market ${SEED_MARKET}`);
+  } else {
+    const name = `ODDSAY SOL/USD 15m ${roundId}`;
+    const created = await client.send.createMarket({ name, durationSecs: roundSeconds });
+    console.log(
+      `[seed] market created: ${created.marketPda} (id ${created.marketId}), tx ${created.signature}`,
+    );
 
-  const deposit = await client.send.depositLiquidity(new PublicKey(created.marketPda), 20);
-  console.log(`[seed] builder LP deposit 20 mUSDC: ${deposit}`);
+    const deposit = await client.send.depositLiquidity(new PublicKey(created.marketPda), 20);
+    console.log(`[seed] builder LP deposit 20 mUSDC: ${deposit}`);
+    market = new PublicKey(created.marketPda);
+  }
 
   // Fresh burner wallet as the external tester.
   const burner = Keypair.generate();
@@ -144,7 +155,6 @@ async function main() {
     commitment: "confirmed",
   });
   const burnerClient = PmAmmClient.fromProvider(burnerProvider, new PublicKey(PROG), USDC);
-  const market = new PublicKey(created.marketPda);
 
   const buyYes = await burnerClient.send.swap(market, "usdcToYes", 10_000_000, 0);
   console.log(`[seed] burner bought UP (YES) for 10 mUSDC: ${buyYes}`);
@@ -155,7 +165,7 @@ async function main() {
   const yesMint = client.yesMint(market);
   const yesAta = await getAssociatedTokenAddress(yesMint, burner.publicKey, true, TOKEN_PROGRAM_ID);
   const yesAccount = await getAccount(connection, yesAta, "confirmed", TOKEN_PROGRAM_ID);
-  const yesBalance = BigInt(yesAta.amount.toString());
+  const yesBalance = BigInt(yesAccount.amount.toString());
   const sellAmount = yesBalance / 2n;
   if (sellAmount > 0n) {
     const sell = await burnerClient.send.swap(market, "yesToUsdc", sellAmount, 0);
