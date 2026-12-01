@@ -15,12 +15,12 @@ Date: 2026-12-01 · Branch: `job7/perp-shield` · Scope: sizing math only (UI sc
 
 **Reference example reproduced exactly** — 1 SOL long from 100, round open 100, DOWN at 0.40 all-in → 4 tickets, debit 1.60, payout 4.00, break-even P(DOWN) = 40%:
 
-| close | skip | payout | shield |
-|------:|-----:|-------:|-------:|
-| 95 | −5.00 | 4.00 | **−2.60** |
-| 101 | +1.00 | 0.00 | **−0.60** |
-| 100 | 0.00 | 0.00 | **−1.60** |
-| 90 | −10.00 | 4.00 | **−7.60** |
+| close |   skip | payout |    shield |
+| ----: | -----: | -----: | --------: |
+|    95 |  −5.00 |   4.00 | **−2.60** |
+|   101 |  +1.00 |   0.00 | **−0.60** |
+|   100 |   0.00 |   0.00 | **−1.60** |
+|    90 | −10.00 |   4.00 | **−7.60** |
 
 - Loss offsets: **48%** of the loss removed at 95, **24%** at 90.
 - Tie at the open goes to UP: DOWN earns nothing at close 100, UP earns the full payout.

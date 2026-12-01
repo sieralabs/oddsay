@@ -34,20 +34,20 @@ import { sizeProtection, receiptFromDeltas, claimValue, HONESTY } from "@oddsay/
 
 const shield = sizeProtection({
   side: "DOWN",
-  sizeSol: 1,          // simulated perp size
-  entryPrice: 100,     // simulated entry
-  openPrice: 100,      // optional, defaults to entryPrice
+  sizeSol: 1, // simulated perp size
+  entryPrice: 100, // simulated entry
+  openPrice: 100, // optional, defaults to entryPrice
   quote: { ticketPrice: 0.4, feeMode: "all-in", grossBudget: 2, minTokensAccepted: 4 },
 });
 
-shield.tickets;            // 4 (3 if the budget can only fund 3 — never silently rounded up)
-shield.totalDebit;         // 1.6 mUSDC, fee included
-shield.maxPayout;          // 4.0 mUSDC if the side wins
-shield.hedgedPnl(95);      // -2.6
-shield.objectives.bot;     // EV = maxPayout * P(win) - totalDebit, breakEvenProbability
-shield.objectives.hedger;  // premium, payoutIfProtected, protectedFloorPrice (97.60), protectedFloorDropPct (2.4%)
-shield.table([90, 95, 100, 101]);  // rows + fixed-width text + markdown
-shield.honesty;            // the labels the panel must render
+shield.tickets; // 4 (3 if the budget can only fund 3 — never silently rounded up)
+shield.totalDebit; // 1.6 mUSDC, fee included
+shield.maxPayout; // 4.0 mUSDC if the side wins
+shield.hedgedPnl(95); // -2.6
+shield.objectives.bot; // EV = maxPayout * P(win) - totalDebit, breakEvenProbability
+shield.objectives.hedger; // premium, payoutIfProtected, protectedFloorPrice (97.60), protectedFloorDropPct (2.4%)
+shield.table([90, 95, 100, 101]); // rows + fixed-width text + markdown
+shield.honesty; // the labels the panel must render
 ```
 
 Other exports: `shieldTable`, `grossForNet` / `feeOnGross` / `netFromGross` (fee-aware quote helpers), `isWin`, `toMicros` / `toMUsdc` / `round6`, `receiptFromDeltas` (post-swap reconciliation from wallet and token deltas), `claimValue` (1 mUSDC per winning ticket, zero fee), `findUnsupportedClaims` (copy guard), `MARKET_RULE`, `HONESTY`.

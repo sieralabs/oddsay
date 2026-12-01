@@ -122,7 +122,9 @@ function assertFeeBps(feeBps: number): bigint {
 
 function assertMicros(value: unknown, name: string): bigint {
   if (typeof value !== "bigint" || value < 0n) {
-    throw new ShieldInputError(`${name} must be a non-negative bigint of 6-decimal mUSDC, got ${String(value)}`);
+    throw new ShieldInputError(
+      `${name} must be a non-negative bigint of 6-decimal mUSDC, got ${String(value)}`,
+    );
   }
   return value;
 }
@@ -137,7 +139,8 @@ export function round6(value: number): number {
 /** mUSDC decimal amount to 6-decimal integer micros. */
 export function toMicros(amount: number): bigint {
   const value = assertFiniteNumber(amount, "amount");
-  if (Math.abs(value) > 1e12) throw new ShieldInputError(`amount ${value} is outside the 6-decimal range`);
+  if (Math.abs(value) > 1e12)
+    throw new ShieldInputError(`amount ${value} is outside the 6-decimal range`);
   return BigInt(Math.round(value * Number(MICRO_PER_MUSDC)));
 }
 
@@ -213,20 +216,24 @@ export function sizeProtection(input: SizeProtectionInput): ShieldResult {
   const side = assertSide(input.side);
   const sizeSol = assertPositive(input.sizeSol, "sizeSol");
   const entryPrice = assertPositive(input.entryPrice, "entryPrice");
-  const openPrice = input.openPrice === undefined ? entryPrice : assertPositive(input.openPrice, "openPrice");
+  const openPrice =
+    input.openPrice === undefined ? entryPrice : assertPositive(input.openPrice, "openPrice");
 
   const quote: ShieldQuote = input.quote;
   if (!quote || typeof quote !== "object") throw new ShieldInputError("quote is required");
   const feeMode: FeeMode = quote.feeMode ?? "all-in";
   if (feeMode !== "all-in" && feeMode !== "pre-fee") {
-    throw new ShieldInputError(`quote.feeMode must be "all-in" or "pre-fee", got ${String(quote.feeMode)}`);
+    throw new ShieldInputError(
+      `quote.feeMode must be "all-in" or "pre-fee", got ${String(quote.feeMode)}`,
+    );
   }
   const feeBps = quote.feeBps ?? DEFAULT_FEE_BPS;
   assertFeeBps(feeBps);
 
   const quotedPrice = assertPositive(quote.ticketPrice, "quote.ticketPrice");
   const priceMicros = toMicros(quotedPrice);
-  if (priceMicros <= 0n) throw new ShieldInputError("quote.ticketPrice rounds to zero at 6 decimals");
+  if (priceMicros <= 0n)
+    throw new ShieldInputError("quote.ticketPrice rounds to zero at 6 decimals");
   if (priceMicros >= TICKET_PAYOUT_MICROS) {
     throw new ShieldInputError(
       `quote.ticketPrice must be below the 1.000000 mUSDC ticket payout, got ${quotedPrice}`,
@@ -235,7 +242,9 @@ export function sizeProtection(input: SizeProtectionInput): ShieldResult {
   }
 
   const coverageRatio =
-    input.coverageRatio === undefined ? DEFAULT_COVERAGE_RATIO : assertPositive(input.coverageRatio, "coverageRatio");
+    input.coverageRatio === undefined
+      ? DEFAULT_COVERAGE_RATIO
+      : assertPositive(input.coverageRatio, "coverageRatio");
   const notional = round6(sizeSol * entryPrice);
   const requestedTickets =
     input.tickets === undefined
@@ -254,7 +263,8 @@ export function sizeProtection(input: SizeProtectionInput): ShieldResult {
 
   if (feeMode === "all-in") {
     // The quote already carries the fee, so the budget buys floor(budget / price) tickets.
-    guaranteedTickets = budgetMicros === null ? requestedTickets : Number(budgetMicros / priceMicros);
+    guaranteedTickets =
+      budgetMicros === null ? requestedTickets : Number(budgetMicros / priceMicros);
     if (budgetMicros !== null && guaranteedTickets < requestedTickets) {
       warnings.push(
         warn(
@@ -298,7 +308,11 @@ export function sizeProtection(input: SizeProtectionInput): ShieldResult {
 
   if (tickets === 0) {
     warnings.push(
-      warn("ZERO_TICKETS", "warning", `This size and budget fund zero tickets: the shield adds no payout.`),
+      warn(
+        "ZERO_TICKETS",
+        "warning",
+        `This size and budget fund zero tickets: the shield adds no payout.`,
+      ),
     );
   }
   if (quote.minTokensAccepted !== undefined) {
@@ -337,7 +351,8 @@ export function sizeProtection(input: SizeProtectionInput): ShieldResult {
     const mark = assertFiniteNumber(close, "close");
     return round6(sizeSol * (mark - entryPrice));
   };
-  const hedgedPnl = (close: number): number => round6(unhedgedPnl(close) + payoutAt(close) - totalDebit);
+  const hedgedPnl = (close: number): number =>
+    round6(unhedgedPnl(close) + payoutAt(close) - totalDebit);
   const improvementAt = (close: number): number => round6(payoutAt(close) - totalDebit);
   const lossReductionAt = (close: number): number | null => {
     const unhedged = unhedgedPnl(close);
@@ -345,7 +360,8 @@ export function sizeProtection(input: SizeProtectionInput): ShieldResult {
     return round6((hedgedPnl(close) - unhedged) / Math.abs(unhedged));
   };
 
-  const breakEvenProbability = payoutMicros > 0n ? Number(grossMicros) / Number(payoutMicros) : null;
+  const breakEvenProbability =
+    payoutMicros > 0n ? Number(grossMicros) / Number(payoutMicros) : null;
   const protectedFloorPrice = round6(entryPrice - (maxPayout - totalDebit) / sizeSol);
 
   const objectives: ShieldObjectives = {
@@ -365,8 +381,7 @@ export function sizeProtection(input: SizeProtectionInput): ShieldResult {
       netIfProtected: netIfWin,
       protectedFloorPrice,
       protectedFloorDropPct: round6(((entryPrice - protectedFloorPrice) / entryPrice) * 100),
-      note:
-        "The premium is paid win or lose. A hedge can be worth buying below the bot's break-even because it removes risk; show this column separately from EV.",
+      note: "The premium is paid win or lose. A hedge can be worth buying below the bot's break-even because it removes risk; show this column separately from EV.",
     },
   };
 
@@ -426,7 +441,9 @@ export function shieldTable(
   }
   const decimals = options.decimals ?? 2;
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > MUSDC_DECIMALS) {
-    throw new ShieldInputError(`options.decimals must be an integer 0..${MUSDC_DECIMALS}, got ${String(options.decimals)}`);
+    throw new ShieldInputError(
+      `options.decimals must be an integer 0..${MUSDC_DECIMALS}, got ${String(options.decimals)}`,
+    );
   }
 
   const rows: ShieldTableRow[] = closePrices.map((close) => {
@@ -482,7 +499,8 @@ export function receiptFromDeltas(input: ReceiptInput): ShieldReceipt {
   const before = assertMicros(input.mUsdcBefore, "mUsdcBefore");
   const after = assertMicros(input.mUsdcAfter, "mUsdcAfter");
   const debitMicros = before - after;
-  if (debitMicros < 0n) throw new ShieldInputError("mUsdcAfter exceeds mUsdcBefore: this is not a debit");
+  if (debitMicros < 0n)
+    throw new ShieldInputError("mUsdcAfter exceeds mUsdcBefore: this is not a debit");
 
   const feeMicros = feeOnGross(debitMicros, input.feeBps ?? DEFAULT_FEE_BPS);
   const netMicros = debitMicros - feeMicros;
@@ -494,8 +512,10 @@ export function receiptFromDeltas(input: ReceiptInput): ShieldReceipt {
       throw new ShieldInputError("tokensBefore and tokensAfter must be supplied together");
     }
     const tokenDelta =
-      assertMicros(input.tokensAfter, "tokensAfter") - assertMicros(input.tokensBefore, "tokensBefore");
-    if (tokenDelta < 0n) throw new ShieldInputError("tokensAfter is below tokensBefore: no tokens were received");
+      assertMicros(input.tokensAfter, "tokensAfter") -
+      assertMicros(input.tokensBefore, "tokensBefore");
+    if (tokenDelta < 0n)
+      throw new ShieldInputError("tokensAfter is below tokensBefore: no tokens were received");
     actualTokens = toMUsdc(tokenDelta);
     if (tokenDelta > 0n) pricePerTicket = round6(toMUsdc(netMicros) / actualTokens);
   }
@@ -538,7 +558,10 @@ interface UnsupportedClaim {
 }
 
 const UNSUPPORTED_CLAIMS: ReadonlyArray<{ pattern: RegExp; why: string }> = [
-  { pattern: /prevents?\s+(?:a\s+|your\s+|the\s+)?liquidation/i, why: "Perp Shield cannot prevent liquidation." },
+  {
+    pattern: /prevents?\s+(?:a\s+|your\s+|the\s+)?liquidation/i,
+    why: "Perp Shield cannot prevent liquidation.",
+  },
   {
     pattern: /protect(?:s|ed|ing)?(?:\s+\w+){0,3}?\s+from\s+liquidation/i,
     why: "Perp Shield cannot protect a position from liquidation.",
@@ -563,7 +586,10 @@ export function findUnsupportedClaims(text: string): UnsupportedClaim[] {
   if (typeof text !== "string") throw new ShieldInputError("text must be a string");
   const found: UnsupportedClaim[] = [];
   for (const { pattern, why } of UNSUPPORTED_CLAIMS) {
-    const global = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
+    const global = new RegExp(
+      pattern.source,
+      pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`,
+    );
     for (const match of text.matchAll(global)) {
       const start = match.index ?? 0;
       const prefix = text.slice(Math.max(0, start - 40), start);
