@@ -1,0 +1,32 @@
+{
+  "name": "@oddsay/solflare-wallet",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Solflare browser wallet connector for ODDSAY on Solana devnet.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "prettier --check \"src/**/*.ts\" \"*.md\" package.json tsconfig.json",
+    "test": "npm run build && node --test dist/index.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0"
+  }
+}
