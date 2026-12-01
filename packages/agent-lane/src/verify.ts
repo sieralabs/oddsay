@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { basename, isAbsolute } from "node:path";
 import { canonicalJson, readCanonicalHash, sha256Hex } from "./canonical";
 import type { Receipt } from "./ledger";
 
@@ -6,6 +7,18 @@ export interface Check {
   name: string;
   ok: boolean;
   detail: string;
+}
+
+/**
+ * Receipts cite their inputs package-relative (`receipts/<market>/...`), which
+ * breaks when the verifier runs from another directory. Prefer the cited path
+ * and fall back to the file sitting next to the receipt.
+ */
+function resolveRef(cited: string, dir: string): string | null {
+  if (isAbsolute(cited)) return existsSync(cited) ? cited : null;
+  if (existsSync(cited)) return cited;
+  const local = `${dir}/${basename(cited)}`;
+  return existsSync(local) ? local : null;
 }
 
 /**
@@ -35,22 +48,25 @@ export function verifyRound(dir: string): Check[] {
     commitments: { file: string; sha256: string };
     decisions: { file: string; sha256: string } | null;
   };
-  const cfile = commits?.commitments?.file;
-  if (cfile && existsSync(cfile)) {
+  const cfile = commits?.commitments?.file ? resolveRef(commits.commitments.file, dir) : null;
+  if (cfile) {
     checks.push({
       name: "commitments unchanged since precommit",
       ok: readCanonicalHash(cfile) === commits.commitments.sha256,
       detail: commits.commitments.sha256.slice(0, 16),
     });
   } else {
-    checks.push({ name: "commitments file", ok: false, detail: `${cfile} missing` });
+    checks.push({
+      name: "commitments file",
+      ok: false,
+      detail: `${commits?.commitments?.file} missing`,
+    });
   }
   if (commits?.decisions) {
+    const dfile = resolveRef(commits.decisions.file, dir);
     checks.push({
       name: "decisions unchanged",
-      ok:
-        existsSync(commits.decisions.file) &&
-        readCanonicalHash(commits.decisions.file) === commits.decisions.sha256,
+      ok: dfile !== null && readCanonicalHash(dfile) === commits.decisions.sha256,
       detail: commits.decisions.sha256.slice(0, 16),
     });
   }
