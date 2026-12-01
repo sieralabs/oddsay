@@ -53,4 +53,4 @@ Date: 2026-12-01 · Branch: `job7/perp-shield` · Scope: sizing math only (UI sc
 
 ## PR
 
-Branch `job7/perp-shield` → `main`. PR link: _added after opening_.
+Branch `job7/perp-shield` → `main`. PR: [#2 — Perp Shield sizing math](https://github.com/sieralabs/oddsay/pull/2).
