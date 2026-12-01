@@ -612,13 +612,14 @@ export function findUnsupportedClaims(text: string): UnsupportedClaim[] {
       const start = match.index ?? 0;
       // Only a negation in the same clause excuses the claim. A negation in
       // an earlier sentence ("Not a stop-loss. It prevents liquidation.")
-      // must not suppress the positive claim that follows it.
-      const clauseStart =
-        Math.max(
-          text.lastIndexOf(".", start - 1),
-          text.lastIndexOf("!", start - 1),
-          text.lastIndexOf("?", start - 1),
-        ) + 1;
+      // must not suppress the positive claim that follows it. A sentence
+      // boundary is a terminator followed by whitespace + a capital letter,
+      // so abbreviations like "e.g." and "i.e." stay inside the clause and
+      // keep their negation ("does not, e.g., prevent liquidation").
+      let clauseStart = 0;
+      for (const m of text.slice(0, start).matchAll(/[.!?](?=\s+[A-Z]|\s*$)/g)) {
+        clauseStart = (m.index ?? 0) + 1;
+      }
       const prefix = text.slice(clauseStart, start);
       if (NEGATION.test(prefix)) continue;
       found.push({ claim: match[0], why });
