@@ -176,12 +176,18 @@ export async function spotEvidence(window: EvidenceWindow = {}): Promise<SpotEvi
       };
     }
   }
-  const live = await fetchCoinbaseSpot();
-  const point = inEvidenceWindow(live, window)
-    ? live
-    : strictWindow
-      ? await coinbaseHistoricalEvidence(strictWindow)
-      : live;
+  let live: PricePoint | null = null;
+  try {
+    live = await fetchCoinbaseSpot();
+  } catch (err) {
+    if (!strictWindow) throw err;
+  }
+  const point =
+    live && inEvidenceWindow(live, window)
+      ? live
+      : strictWindow
+        ? await coinbaseHistoricalEvidence(strictWindow)
+        : live!;
   const historical = point !== live;
   if (!inEvidenceWindow(point, window)) {
     throw new Error(
