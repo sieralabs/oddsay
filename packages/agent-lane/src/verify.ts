@@ -158,14 +158,17 @@ export function verifyRound(dir: string): Check[] {
   }
   const settlementOutcome = (receipt.settlement as { outcome?: string } | null | undefined)
     ?.outcome;
-  if (
-    !scores ||
-    !Array.isArray(scores.agents) ||
-    scores.agents.length === 0 ||
-    !committed?.forecasts
-  ) {
+  const forecastsValid =
+    Array.isArray(committed?.forecasts) &&
+    committed.forecasts.every(
+      (f) => f && typeof f === "object" && typeof f.agent === "string" && typeof f.pUp === "number",
+    );
+  if (!scores || !Array.isArray(scores.agents) || scores.agents.length === 0 || !forecastsValid) {
     checks.push(
-      fail("brier recomputes", "required score block, agent list, or committed forecasts missing"),
+      fail(
+        "brier recomputes",
+        "required score block, agent list, or valid committed forecasts missing",
+      ),
     );
   } else {
     const y = settlementOutcome === "UP" ? 1 : 0;

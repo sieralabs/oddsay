@@ -113,11 +113,34 @@ function inEvidenceWindow(point: PricePoint, window: EvidenceWindow): boolean {
   return Number.isFinite(point.ts) && Math.abs(point.ts - window.expectedTs) <= tolerance;
 }
 
-async function coinbaseHistoricalEvidence(expectedTs: number): Promise<PricePoint> {
-  const candles = await fetchCoinbaseCandles(60, expectedTs - 300, expectedTs + 300);
-  const candle = candles.find((c) => c.t < expectedTs && c.t + 60 >= expectedTs) ?? candles.at(-1);
-  if (!candle) throw new Error(`no historical Coinbase candle around ${expectedTs}`);
+async function coinbaseHistoricalEvidence(window: Required<EvidenceWindow>): Promise<PricePoint> {
+  const candles = await fetchCoinbaseCandles(60, window.expectedTs - 300, window.expectedTs + 300);
+  const candle = candles.find((c) => {
+    const closeTs = c.t + 60;
+    return Math.abs(closeTs - window.expectedTs) <= window.toleranceSec;
+  });
+  if (!candle)
+    throw new Error(
+      `no historical Coinbase candle inside ${window.expectedTs}±${window.toleranceSec}s`,
+    );
   return { price: candle.close, ts: candle.t + 60, source: "coinbase", raw: candle };
+}
+
+async function krakenHistoricalEvidence(window: Required<EvidenceWindow>): Promise<PricePoint> {
+  const body = (await getJson(
+    `${KRAKEN}/0/public/OHLC?pair=SOLUSD&interval=1&since=${window.expectedTs - 300}`,
+    "kraken historical",
+  )) as { result?: Record<string, unknown> };
+  const rows = Object.values(body.result ?? {}).find(Array.isArray) as unknown[][] | undefined;
+  const row = rows?.find((r) => {
+    const closeTs = Number(r[0]) + 60;
+    return Math.abs(closeTs - window.expectedTs) <= window.toleranceSec;
+  });
+  if (!row)
+    throw new Error(
+      `no historical Kraken candle inside ${window.expectedTs}±${window.toleranceSec}s`,
+    );
+  return { price: Number(row[4]), ts: Number(row[0]) + 60, source: "kraken", raw: row };
 }
 
 /** Spot with an independent cross-check; settlement callers pass an expiry-aligned window. */
@@ -138,11 +161,16 @@ export async function spotEvidence(window: EvidenceWindow = {}): Promise<SpotEvi
       `pyth evidence timestamp ${pyth.ts} outside settlement window; exchange evidence used`,
     );
   const live = await fetchCoinbaseSpot();
+  const strictWindow =
+    window.expectedTs === undefined
+      ? null
+      : { expectedTs: window.expectedTs, toleranceSec: window.toleranceSec ?? 120 };
   const point = inEvidenceWindow(live, window)
     ? live
-    : strict && window.expectedTs !== undefined
-      ? await coinbaseHistoricalEvidence(window.expectedTs)
+    : strictWindow
+      ? await coinbaseHistoricalEvidence(strictWindow)
       : live;
+  const historical = point !== live;
   if (!inEvidenceWindow(point, window)) {
     throw new Error(
       `${point.source} evidence timestamp ${point.ts} is outside the settlement window`,
@@ -150,10 +178,17 @@ export async function spotEvidence(window: EvidenceWindow = {}): Promise<SpotEvi
   }
   let crossCheck: SpotEvidence["crossCheck"] = null;
   try {
-    const kraken = await fetchKrakenSpot();
+    let kraken = await fetchKrakenSpot();
     if (!inEvidenceWindow(kraken, window)) {
-      warnings.push(`kraken cross-check timestamp ${kraken.ts} outside settlement window`);
-    } else {
+      if (strict && historical && strictWindow) {
+        kraken = await krakenHistoricalEvidence(strictWindow);
+      } else if (strict) {
+        throw new Error(`kraken cross-check timestamp ${kraken.ts} outside settlement window`);
+      } else {
+        warnings.push(`kraken cross-check timestamp ${kraken.ts} outside settlement window`);
+      }
+    }
+    if (inEvidenceWindow(kraken, window)) {
       crossCheck = { source: kraken.source, price: kraken.price, ts: kraken.ts };
       const diff = Math.abs(kraken.price - point.price) / point.price;
       if (diff > 0.005) {
@@ -164,7 +199,7 @@ export async function spotEvidence(window: EvidenceWindow = {}): Promise<SpotEvi
     }
   } catch (err) {
     const message = `kraken cross-check unavailable: ${err instanceof Error ? err.message : err}`;
-    if (strict && point.ts === live.ts) throw new Error(`settlement evidence rejected: ${message}`);
+    if (strict) throw new Error(`settlement evidence rejected: ${message}`);
     warnings.push(message);
   }
   return {

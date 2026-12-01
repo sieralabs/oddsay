@@ -181,6 +181,12 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(`invariant broken: ${msg}`);
 }
 
+class ExpiredNoFillError extends Error {
+  constructor() {
+    super("market expired before the order was broadcast");
+  }
+}
+
 let cachedModel: { model: LogisticModel; card: ModelCard } | null = null;
 
 function trainModel(file: string): { model: LogisticModel; card: ModelCard } {
@@ -252,7 +258,7 @@ async function findMarketSignature(
   const signatures = await conn.getSignaturesForAddress(wallet.publicKey, { limit: 20 });
   for (const info of signatures) {
     if (info.err) continue;
-    if (info.blockTime && info.blockTime < startedAt - 2) break;
+    if (info.blockTime && info.blockTime < startedAt - 15) break;
     try {
       const tx = await conn.getTransaction(info.signature, {
         maxSupportedTransactionVersion: 0,
@@ -396,6 +402,7 @@ async function swapFor(
     save();
   }
 
+  if (market.endTs.toNumber() <= nowSec()) throw new ExpiredNoFillError();
   const quote = quoteSwap(market, direction, amountInMicro);
   const minOut = minOutput(quote, 100);
   const usdcBefore = await mintBalance(conn, USDC_MINT, wallet.publicKey);
@@ -734,25 +741,30 @@ export async function runRound(
         readCanonicalHash(state.commitments.file) === state.commitments.sha256,
         "commitments changed before A filled",
       );
-      const fill = await swapFor(
-        conn,
-        clientA,
-        executorA,
-        marketPk,
-        market,
-        "A",
-        plan.side,
-        amount,
-        ledger,
-        state,
-        save,
-      );
-      state.fillA = fill;
+      try {
+        const fill = await swapFor(
+          conn,
+          clientA,
+          executorA,
+          marketPk,
+          market,
+          "A",
+          plan.side,
+          amount,
+          ledger,
+          state,
+          save,
+        );
+        state.fillA = fill;
+        log(
+          `A filled: ${plan.side} ${plan.sizeUsdc} mUSDC → ${fill.receivedOutMicro / 1e6} tokens, tx ${fill.signature.slice(0, 16)}…`,
+        );
+      } catch (err) {
+        if (!(err instanceof ExpiredNoFillError)) throw err;
+        state.warnings.push("A order was not broadcast before expiry; advancing as no-fill");
+      }
       state.phase = "filledA";
       save();
-      log(
-        `A filled: ${plan.side} ${plan.sizeUsdc} mUSDC → ${fill.receivedOutMicro / 1e6} tokens, tx ${fill.signature.slice(0, 16)}…`,
-      );
     }
   }
 
@@ -765,22 +777,45 @@ export async function runRound(
     const market = await fetchMarket(clientB, marketPk);
     const ts = nowSec();
     if (state.pendingSwap?.agent === "B" && state.decisionB?.action === "BUY") {
-      const fill = await swapFor(
+      const existingSig = await findMarketSignature(
         conn,
-        clientB,
         walletB,
         marketPk,
-        market,
-        "B",
-        state.decisionB.side,
-        Math.floor(state.decisionB.declaredSizeUsdc * 1_000_000),
-        ledger,
-        state,
-        save,
+        state.pendingSwap.startedAt,
       );
-      state.fillB = fill;
-      state.phase = "decidedB";
-      save();
+      if (!existingSig) {
+        const replacementAmount = Math.floor(state.decisionB.declaredSizeUsdc * 1_000_000);
+        const replacementDirection = state.decisionB.side === "UP" ? "usdcToYes" : "usdcToNo";
+        const replacementQuote = quoteSwap(market, replacementDirection, replacementAmount, ts);
+        if (replacementAmount / replacementQuote.out > 0.48) {
+          state.pendingSwap = null;
+          state.warnings.push(
+            "B replacement quote exceeded the committed 0.48 all-in limit; recorded BUY left unfilled",
+          );
+          state.phase = "decidedB";
+          save();
+        }
+      }
+      if (state.phase === "decidedB") {
+        // Price-limit path above; no replacement was broadcast.
+      } else {
+        const fill = await swapFor(
+          conn,
+          clientB,
+          walletB,
+          marketPk,
+          market,
+          "B",
+          state.decisionB.side,
+          Math.floor(state.decisionB.declaredSizeUsdc * 1_000_000),
+          ledger,
+          state,
+          save,
+        );
+        state.fillB = fill;
+        state.phase = "decidedB";
+        save();
+      }
     } else if (ts >= state.endTs - 5) {
       if (state.pendingSwap?.agent === "B") {
         const pending = state.pendingSwap;
