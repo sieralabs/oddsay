@@ -148,6 +148,34 @@ test("returns RPC_TIMEOUT when the RPC accepts a connection but never responds",
   }
 });
 
+test("returns RPC_TIMEOUT when the RPC sends headers then stalls the body", async () => {
+  const server = createServer((request, response) => {
+    request.resume();
+    response.writeHead(200, { "content-type": "application/json" });
+    response.write("{");
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+
+  try {
+    const address = server.address() as AddressInfo | null;
+    assert.ok(address !== null);
+    const result = await fetchPhoenixSolUsdcPrice(`http://127.0.0.1:${address.port}`, {
+      timeoutMs: 100,
+      validateCluster: false,
+    });
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.error.code, "RPC_TIMEOUT");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error === undefined ? resolve() : reject(error)));
+    });
+  }
+});
+
 test(
   "fetches the official devnet market when the network is available",
   { timeout: 20_000 },

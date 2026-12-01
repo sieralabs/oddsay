@@ -82,9 +82,10 @@ The package test suite passed locally after a clean `npm ci`:
 ✔ returns an error result for a malformed RPC URL
 ✔ returns an error result instead of throwing for an unreachable RPC
 ✔ returns RPC_TIMEOUT when the RPC accepts a connection but never responds
+✔ returns RPC_TIMEOUT when the RPC sends headers then stalls the body
 ✔ fetches the official devnet market when the network is available
-tests 8
-pass 8
+tests 9
+pass 9
 fail 0
 ```
 

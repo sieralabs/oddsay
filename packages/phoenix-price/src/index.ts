@@ -407,11 +407,13 @@ function createTimeoutFetch(timeoutMs: number): typeof fetch {
     const timeout = setTimeout(() => {
       controller.abort(new Error(`RPC request timed out after ${timeoutMs}ms`));
     }, timeoutMs);
+    timeout.unref();
     try {
       return await fetch(input, { ...init, signal: controller.signal });
-    } finally {
+    } catch (error) {
       clearTimeout(timeout);
       outerSignal?.removeEventListener("abort", forwardAbort);
+      throw error;
     }
   };
 }
