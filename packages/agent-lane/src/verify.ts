@@ -72,6 +72,7 @@ export function verifyRound(dir: string): Check[] {
   } else {
     checks.push(fail("decisions file", "receipt does not cite a decisions file"));
   }
+  const missingDecisionCheck = commits?.decisions ? null : checks[checks.length - 1];
 
   const ledgerFile = `${dir}/ledger.json`;
   if (!existsSync(ledgerFile)) {
@@ -84,8 +85,21 @@ export function verifyRound(dir: string): Check[] {
     } catch {
       parseOk = false;
     }
-    if (!parseOk || !Array.isArray(entries) || entries.length === 0) {
-      checks.push(fail("ledger chain", "missing, empty, or unreadable ledger"));
+    const shapeOk =
+      parseOk &&
+      Array.isArray(entries) &&
+      entries.length > 0 &&
+      entries.every(
+        (e) =>
+          e &&
+          typeof e === "object" &&
+          typeof e.seq === "number" &&
+          typeof e.detailHash === "string" &&
+          e.detail !== null &&
+          typeof e.detail === "object",
+      );
+    if (!shapeOk) {
+      checks.push(fail("ledger chain", "missing, empty, malformed, or unreadable ledger"));
     } else {
       let ok = true;
       let prev: string | null = null;
@@ -97,6 +111,21 @@ export function verifyRound(dir: string): Check[] {
         prev = sha256Hex(canonicalJson(e));
       }
       checks.push({ name: "ledger chain", ok, detail: `${entries.length} receipts` });
+
+      if (missingDecisionCheck) {
+        const execution = receipt.execution as
+          { B?: { decision?: unknown; fill?: unknown } } | undefined;
+        const expiredNoop = entries.some(
+          (e) =>
+            e.action === "noop-expired" &&
+            e.agent === "B" &&
+            e.market === (receipt.round as { market?: string })?.market,
+        );
+        if (expiredNoop && !execution?.B?.decision && !execution?.B?.fill) {
+          missingDecisionCheck.ok = true;
+          missingDecisionCheck.detail = "expired-before-decision path proved by ledger";
+        }
+      }
 
       const ledgerDigest = sha256Hex(canonicalJson(entries));
       const cited = (
@@ -117,13 +146,42 @@ export function verifyRound(dir: string): Check[] {
       }
     | null
     | undefined;
-  if (!scores || !Array.isArray(scores.agents) || scores.agents.length === 0) {
-    checks.push(fail("brier recomputes", "required score block or agent list missing"));
-  } else {
-    const y = scores.outcome === "UP" ? 1 : 0;
-    const ok = scores.agents.every((a) =>
-      a.pUp === null ? a.brier === null : Math.abs((a.pUp - y) ** 2 - (a.brier ?? -1)) < 1e-9,
+  let committed: { forecasts?: { agent: string; pUp: number }[] } | null = null;
+  try {
+    committed = cfile
+      ? (JSON.parse(readFileSync(cfile, "utf8")) as {
+          forecasts?: { agent: string; pUp: number }[];
+        })
+      : null;
+  } catch {
+    committed = null;
+  }
+  const settlementOutcome = (receipt.settlement as { outcome?: string } | null | undefined)
+    ?.outcome;
+  if (
+    !scores ||
+    !Array.isArray(scores.agents) ||
+    scores.agents.length === 0 ||
+    !committed?.forecasts
+  ) {
+    checks.push(
+      fail("brier recomputes", "required score block, agent list, or committed forecasts missing"),
     );
+  } else {
+    const y = settlementOutcome === "UP" ? 1 : 0;
+    const outcomeOk = scores.outcome === settlementOutcome;
+    const ok =
+      outcomeOk &&
+      (["A", "B"] as const).every((id) => {
+        const committedForecast = committed!.forecasts!.find((f) => f.agent === id);
+        const scored = scores.agents.filter((a) => a.agent === id);
+        return (
+          scored.length === 1 &&
+          typeof committedForecast?.pUp === "number" &&
+          scored[0].pUp === committedForecast.pUp &&
+          Math.abs((committedForecast.pUp - y) ** 2 - (scored[0].brier ?? -1)) < 1e-9
+        );
+      });
     checks.push({
       name: "brier recomputes",
       ok,

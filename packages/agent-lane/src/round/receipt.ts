@@ -63,7 +63,7 @@ export function buildReceipt(
     model: state.modelCard ?? null,
     evidence: {
       ledger: {
-        file: `receipts/${state.market}/ledger.json`,
+        file: "ledger.json",
         entries: ledgerEntries.length,
         sha256: ledgerDigest,
       },

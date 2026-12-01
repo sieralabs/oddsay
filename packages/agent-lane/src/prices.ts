@@ -107,23 +107,25 @@ export interface EvidenceWindow {
   toleranceSec?: number;
 }
 
-function assertEvidenceInWindow(point: PricePoint, window: EvidenceWindow) {
-  if (window.expectedTs === undefined) return;
+function inEvidenceWindow(point: PricePoint, window: EvidenceWindow): boolean {
+  if (window.expectedTs === undefined) return true;
   const tolerance = window.toleranceSec ?? 120;
-  const drift = Math.abs(point.ts - window.expectedTs);
-  if (!Number.isFinite(point.ts) || drift > tolerance) {
-    throw new Error(
-      `${point.source} evidence timestamp ${point.ts} is outside ${window.expectedTs}±${tolerance}s`,
-    );
-  }
+  return Number.isFinite(point.ts) && Math.abs(point.ts - window.expectedTs) <= tolerance;
+}
+
+async function coinbaseHistoricalEvidence(expectedTs: number): Promise<PricePoint> {
+  const candles = await fetchCoinbaseCandles(60, expectedTs - 300, expectedTs + 300);
+  const candle = candles.find((c) => c.t < expectedTs && c.t + 60 >= expectedTs) ?? candles.at(-1);
+  if (!candle) throw new Error(`no historical Coinbase candle around ${expectedTs}`);
+  return { price: candle.close, ts: candle.t + 60, source: "coinbase", raw: candle };
 }
 
 /** Spot with an independent cross-check; settlement callers pass an expiry-aligned window. */
 export async function spotEvidence(window: EvidenceWindow = {}): Promise<SpotEvidence> {
   const strict = window.expectedTs !== undefined;
+  const warnings: string[] = [];
   const pyth = await fetchPyth().catch(() => null);
-  if (pyth) {
-    assertEvidenceInWindow(pyth, window);
+  if (pyth && inEvidenceWindow(pyth, window)) {
     return {
       point: pyth,
       crossCheck: null,
@@ -131,23 +133,38 @@ export async function spotEvidence(window: EvidenceWindow = {}): Promise<SpotEvi
       warnings: [],
     };
   }
-  const point = await fetchCoinbaseSpot();
-  assertEvidenceInWindow(point, window);
-  const warnings: string[] = [];
+  if (pyth)
+    warnings.push(
+      `pyth evidence timestamp ${pyth.ts} outside settlement window; exchange evidence used`,
+    );
+  const live = await fetchCoinbaseSpot();
+  const point = inEvidenceWindow(live, window)
+    ? live
+    : strict && window.expectedTs !== undefined
+      ? await coinbaseHistoricalEvidence(window.expectedTs)
+      : live;
+  if (!inEvidenceWindow(point, window)) {
+    throw new Error(
+      `${point.source} evidence timestamp ${point.ts} is outside the settlement window`,
+    );
+  }
   let crossCheck: SpotEvidence["crossCheck"] = null;
   try {
     const kraken = await fetchKrakenSpot();
-    assertEvidenceInWindow(kraken, window);
-    crossCheck = { source: kraken.source, price: kraken.price, ts: kraken.ts };
-    const diff = Math.abs(kraken.price - point.price) / point.price;
-    if (diff > 0.005) {
-      const message = `exchange cross-check differs by ${(diff * 100).toFixed(2)}%`;
-      if (strict) throw new Error(message);
-      warnings.push(message);
+    if (!inEvidenceWindow(kraken, window)) {
+      warnings.push(`kraken cross-check timestamp ${kraken.ts} outside settlement window`);
+    } else {
+      crossCheck = { source: kraken.source, price: kraken.price, ts: kraken.ts };
+      const diff = Math.abs(kraken.price - point.price) / point.price;
+      if (diff > 0.005) {
+        const message = `exchange cross-check differs by ${(diff * 100).toFixed(2)}%`;
+        if (strict) throw new Error(message);
+        warnings.push(message);
+      }
     }
   } catch (err) {
     const message = `kraken cross-check unavailable: ${err instanceof Error ? err.message : err}`;
-    if (strict) throw new Error(`settlement evidence rejected: ${message}`);
+    if (strict && point.ts === live.ts) throw new Error(`settlement evidence rejected: ${message}`);
     warnings.push(message);
   }
   return {

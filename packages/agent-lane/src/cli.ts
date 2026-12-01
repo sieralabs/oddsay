@@ -21,10 +21,12 @@ async function main() {
     if (args.length > 0) {
       if (args[0] !== "--resume") {
         console.error("run accepts only --resume <market>");
+        process.exitCode = 2;
         return usage();
       }
       if (!args[1] || args[1].startsWith("--")) {
         console.error("--resume requires a market address");
+        process.exitCode = 2;
         return usage();
       }
       resume = args[1];

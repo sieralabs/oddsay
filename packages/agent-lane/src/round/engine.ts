@@ -252,15 +252,17 @@ async function findMarketSignature(
   const signatures = await conn.getSignaturesForAddress(wallet.publicKey, { limit: 20 });
   for (const info of signatures) {
     if (info.err) continue;
-    if (info.blockTime && info.blockTime < startedAt - 15) break;
+    if (info.blockTime && info.blockTime < startedAt - 2) break;
     try {
       const tx = await conn.getTransaction(info.signature, {
         maxSupportedTransactionVersion: 0,
         commitment: "confirmed",
       });
       if (tx && JSON.stringify(tx.transaction.message).includes(market)) return info.signature;
-    } catch {
-      /* keep scanning */
+    } catch (err) {
+      throw new Error(
+        `chain lookup failed while reconciling ${info.signature}: ${err instanceof Error ? err.message : err}`,
+      );
     }
   }
   return null;
@@ -354,8 +356,6 @@ async function swapFor(
   save: () => void,
 ): Promise<FillRecord> {
   const direction = side === "UP" ? "usdcToYes" : "usdcToNo";
-  const quote = quoteSwap(market, direction, amountInMicro);
-  const minOut = minOutput(quote, 100);
   const mint = side === "UP" ? market.yesMint : market.noMint;
 
   if (state.pendingSwap) {
@@ -396,6 +396,8 @@ async function swapFor(
     save();
   }
 
+  const quote = quoteSwap(market, direction, amountInMicro);
+  const minOut = minOutput(quote, 100);
   const usdcBefore = await mintBalance(conn, USDC_MINT, wallet.publicKey);
   const tokensBefore = await mintBalance(conn, mint, wallet.publicKey);
   const solBefore = await conn.getBalance(wallet.publicKey);
@@ -672,7 +674,7 @@ export async function runRound(
         sizeUsdc: planA?.usdc ?? 0,
         rules: [
           `kelly ${KELLY_FRACTION} of edge ${planA?.edge ?? 0}`,
-          "edge floor 0: expresses every forecast with a fill",
+          "positive edge is sized by Kelly; zero or negative edge skips",
         ],
         rationale: planA
           ? `p(UP)=${round6(pUp)} vs pool ${round6(pool.price)} → ${planA.side} ${planA.usdc} mUSDC`
@@ -762,7 +764,24 @@ export async function runRound(
     );
     const market = await fetchMarket(clientB, marketPk);
     const ts = nowSec();
-    if (ts >= state.endTs - 5) {
+    if (state.pendingSwap?.agent === "B" && state.decisionB?.action === "BUY") {
+      const fill = await swapFor(
+        conn,
+        clientB,
+        walletB,
+        marketPk,
+        market,
+        "B",
+        state.decisionB.side,
+        Math.floor(state.decisionB.declaredSizeUsdc * 1_000_000),
+        ledger,
+        state,
+        save,
+      );
+      state.fillB = fill;
+      state.phase = "decidedB";
+      save();
+    } else if (ts >= state.endTs - 5) {
       if (state.pendingSwap?.agent === "B") {
         const pending = state.pendingSwap;
         const signature = await findMarketSignature(conn, walletB, marketPk, pending.startedAt);
@@ -969,7 +988,7 @@ export async function runRound(
     market = await fetchMarket(clientCreator, marketPk);
     if (market.resolved) {
       const chainOutcome: Outcome | null =
-        market.winningSide === 0 ? "UP" : market.winningSide === 1 ? "DOWN" : null;
+        market.winningSide === 1 ? "UP" : market.winningSide === 2 ? "DOWN" : null;
       if (chainOutcome) {
         assert(
           chainOutcome === outcome,
@@ -979,6 +998,35 @@ export async function runRound(
       settlement.resolved = true;
     }
     save();
+
+    if (resolveSignature && !ledger.all().some((r) => r.signature === resolveSignature)) {
+      if (!settlement.resolveBlockTime) {
+        try {
+          const tx = await conn.getTransaction(resolveSignature, {
+            maxSupportedTransactionVersion: 0,
+            commitment: "confirmed",
+          });
+          settlement.resolveBlockTime = tx?.blockTime ?? null;
+        } catch {
+          settlement.resolveBlockTime = null;
+        }
+      }
+      ledger.append({
+        ts: nowSec(),
+        actor: "operator",
+        action: "resolve",
+        agent: null,
+        market: state.market,
+        detail: {
+          outcome,
+          open: settlement.openPrice,
+          close: settlement.closePrice,
+          source: settlement.closeSource,
+        },
+        signature: resolveSignature,
+      });
+      save();
+    }
 
     for (const [agent, client, kp] of [
       ["A", clientA, executorA],
@@ -1200,11 +1248,13 @@ function updateScoreboard(
   };
   const rounds = board.rounds.filter((r) => r.market !== state.market);
   rounds.push(entry);
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   writeFileSync(
-    file,
+    tmp,
     JSON.stringify({ schema: board.schema, updatedAt: new Date().toISOString(), rounds }, null, 2),
     "utf8",
   );
+  renameSync(tmp, file);
 }
 
 export { RPC_URL };
