@@ -8,7 +8,7 @@
  * this environment does not have.
  */
 import { Buffer } from "node:buffer";
-import { rmSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, rmSync, statSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -602,12 +602,66 @@ function checkHardening(): void {
     unknownRefused && existsSync(`${unknownFile}.lock`),
   );
   rmSync(`${unknownFile}.lock`, { force: true });
+  // A lock owned by this live process must not be moved even for inspection:
+  // renaming it before the owner check would briefly make the path vacant.
+  const liveFile = join(tmpdir(), `oddsay-proof-store-live-${process.pid}.json`);
+  writeFileSync(`${liveFile}.lock`, `${process.pid}\n`, { flag: "wx" });
+  const liveLockInode = statSync(`${liveFile}.lock`).ino;
+  let liveRefused = false;
+  try {
+    new JsonFileProofStore(liveFile);
+  } catch {
+    liveRefused = true;
+  }
+  check(
+    "a live owner's lock stays in place when acquisition is refused",
+    liveRefused &&
+      existsSync(`${liveFile}.lock`) &&
+      statSync(`${liveFile}.lock`).ino === liveLockInode &&
+      readFileSync(`${liveFile}.lock`, "utf8") === `${process.pid}\n`,
+  );
+  rmSync(`${liveFile}.lock`, { force: true });
+  // If the lock path was replaced while a store was open, close() must not
+  // delete the replacement owner's claim.
+  const replacedFile = join(tmpdir(), `oddsay-proof-store-replaced-${process.pid}.json`);
+  const replacedStore = new JsonFileProofStore(replacedFile);
+  writeFileSync(`${replacedFile}.lock`, "99999999\n");
+  replacedStore.close();
+  check(
+    "close() leaves a replacement owner's lockfile in place",
+    existsSync(`${replacedFile}.lock`) &&
+      readFileSync(`${replacedFile}.lock`, "utf8") === "99999999\n",
+  );
+  rmSync(`${replacedFile}.lock`, { force: true });
+  rmSync(replacedFile, { force: true });
+  // An active reclaim guard blocks acquisition fail-closed, even when the
+  // lock owner looks dead; only the single guard holder may confirm/reclaim it.
+  const guardedFile = join(tmpdir(), `oddsay-proof-store-guarded-${process.pid}.json`);
+  writeFileSync(`${guardedFile}.lock`, "99999999\n", { flag: "wx" });
+  writeFileSync(`${guardedFile}.lock.reclaim`, "99999999\n", { flag: "wx" });
+  let guardedRefused = false;
+  try {
+    new JsonFileProofStore(guardedFile);
+  } catch {
+    guardedRefused = true;
+  }
+  check(
+    "an active reclaim guard blocks acquisition without touching either file",
+    guardedRefused &&
+      readFileSync(`${guardedFile}.lock`, "utf8") === "99999999\n" &&
+      readFileSync(`${guardedFile}.lock.reclaim`, "utf8") === "99999999\n",
+  );
+  rmSync(`${guardedFile}.lock`, { force: true });
+  rmSync(`${guardedFile}.lock.reclaim`, { force: true });
   // A lock whose owner pid is dead is stale and is reclaimed.
   const staleFile = join(tmpdir(), `oddsay-proof-store-stale-${process.pid}.json`);
   writeFileSync(`${staleFile}.lock`, "99999999\n", { flag: "wx" });
   const staleStore = new JsonFileProofStore(staleFile);
   staleStore.put(base.record);
-  check("a stale lock (dead owner pid) is reclaimed", staleStore.get(base.record.roundId) !== null);
+  check(
+    "a stale lock (dead owner pid) is reclaimed and its guard released",
+    staleStore.get(base.record.roundId) !== null && !existsSync(`${staleFile}.lock.reclaim`),
+  );
   staleStore.close();
   writeFileSync(storeFile, "{not json");
   let corruptRefused = false;

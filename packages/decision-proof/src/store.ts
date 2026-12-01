@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parseProofRecord } from "./schema";
 import type { ProofRecord } from "./types";
@@ -58,6 +58,7 @@ export class MemoryProofStore implements ProofStore {
 export class JsonFileProofStore implements ProofStore {
   private readonly writerKey: string;
   private readonly lockPath: string;
+  private readonly reclaimGuardPath: string;
   private cache = new Map<string, ProofRecord>();
   private loaded = false;
   private writes = 0;
@@ -67,6 +68,7 @@ export class JsonFileProofStore implements ProofStore {
   constructor(private readonly filePath: string) {
     this.writerKey = resolve(filePath);
     this.lockPath = `${this.writerKey}.lock`;
+    this.reclaimGuardPath = `${this.lockPath}.reclaim`;
     if (activeWriters.has(this.writerKey)) {
       throw new Error(
         `proof store ${this.writerKey} already has an active writer; one writer per file path`,
@@ -74,55 +76,103 @@ export class JsonFileProofStore implements ProofStore {
     }
     mkdirSync(dirname(this.writerKey), { recursive: true });
     // Exclusive create: fails when another process already holds the lock.
-    // A stale lock (owner pid dead) is reclaimed atomically, then retried.
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    // Reclaim uses a short-lived guard plus a self-rescind check: a writer that
+    // raced the guard deletes its own newborn lock, so confirming/removing the
+    // stale lock cannot overlap another contender acquiring the path.
+    let reclaimAttempted = false;
+    for (;;) {
+      if (existsSync(this.reclaimGuardPath)) {
+        throw new Error(
+          `proof store ${this.writerKey} already has an active writer; one writer per file path`,
+        );
+      }
+
+      let createError: unknown = null;
       try {
         writeFileSync(this.lockPath, `${process.pid}\n`, { flag: "wx" });
-        this.holdsLock = true;
-        break;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt === 1) {
+        createError = error;
+      }
+
+      if (createError === null) {
+        if (existsSync(this.reclaimGuardPath)) {
+          // This acquisition raced a reclaimer. The reclaimer may already have
+          // confirmed the old lock stale, so this newborn lock cannot proceed.
+          this.removeOwnedFile(this.lockPath);
           throw new Error(
             `proof store ${this.writerKey} already has an active writer; one writer per file path`,
           );
         }
-        // Atomically move the existing lock aside: only one contender wins
-        // the rename, so two processes cannot both decide it is stale and
-        // delete a live writer's lock.
-        const stalePath = `${this.lockPath}.stale-${process.pid}`;
-        try {
-          renameSync(this.lockPath, stalePath);
-        } catch {
-          continue; // another contender moved it first; retry acquisition
-        }
-        // Inspect the owner pid from OUR private copy of the lock.
-        let content = "";
-        try {
-          content = readFileSync(stalePath, "utf8");
-        } catch {
-          content = "";
-        }
-        const ownerPid = Number.parseInt(content.trim(), 10);
-        if (!Number.isNaN(ownerPid) && !pidAlive(ownerPid)) {
-          // Positively dead owner: discard the stale lock and retry.
-          rmSync(stalePath, { force: true });
-          continue;
-        }
-        // Owner alive or unknown (empty/unreadable lockfile): never delete a
-        // lock we cannot prove is stale. Restore the original lock if no
-        // replacement appeared, then refuse.
-        try {
-          writeFileSync(this.lockPath, content, { flag: "wx" });
-        } catch {
-          // A replacement lock exists; leave it alone.
-        }
-        rmSync(stalePath, { force: true });
+        this.holdsLock = true;
+        break;
+      }
+
+      if ((createError as NodeJS.ErrnoException).code !== "EEXIST" || reclaimAttempted) {
+        throw new Error(
+          `proof store ${this.writerKey} already has an active writer; one writer per file path`,
+        );
+      }
+      reclaimAttempted = true;
+      if (this.tryReclaimStaleLock() === "held") {
         throw new Error(
           `proof store ${this.writerKey} already has an active writer; one writer per file path`,
         );
       }
     }
     activeWriters.add(this.writerKey);
+  }
+
+  /** Remove one of this process's lock files, never a replacement owner's file. */
+  private removeOwnedFile(path: string): void {
+    let content = "";
+    try {
+      content = readFileSync(path, "utf8");
+    } catch {
+      return;
+    }
+    if (content.trim() === String(process.pid)) {
+      rmSync(path, { force: true });
+    }
+  }
+
+  /**
+   * Reclaim only a positively dead owner's lock while holding the reclaim
+   * guard. Unknown ownership is held: an empty or partially written lockfile
+   * can belong to a creator between open(2) and write(2). The guard is never
+   * bypassed by a racing acquirer: acquisitions check it before creation and
+   * self-rescind if it appeared while they were being created.
+   *
+   * A guard left behind by a crashed reclaimer is treated as held. That is a
+   * fail-closed availability loss for manual recovery, never a reason to risk
+   * deleting a live writer's lock.
+   */
+  private tryReclaimStaleLock(): "reclaimed" | "retry" | "held" {
+    try {
+      writeFileSync(this.reclaimGuardPath, `${process.pid}\n`, { flag: "wx" });
+    } catch {
+      return "held";
+    }
+
+    try {
+      let content: string;
+      try {
+        content = readFileSync(this.lockPath, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          return "retry";
+        }
+        return "held";
+      }
+      const ownerPid = Number.parseInt(content.trim(), 10);
+      if (Number.isNaN(ownerPid) || pidAlive(ownerPid)) {
+        return "held";
+      }
+
+      rmSync(this.lockPath);
+      return "reclaimed";
+    } finally {
+      this.removeOwnedFile(this.reclaimGuardPath);
+    }
   }
 
   /**
@@ -138,7 +188,17 @@ export class JsonFileProofStore implements ProofStore {
     activeWriters.delete(this.writerKey);
     if (this.holdsLock) {
       this.holdsLock = false;
-      rmSync(this.lockPath, { force: true });
+      let content = "";
+      try {
+        content = readFileSync(this.lockPath, "utf8");
+      } catch {
+        content = "";
+      }
+      // Never remove a successor's lock: if this instance was displaced or the
+      // path was recreated, only the original owner-written pid may be deleted.
+      if (content.trim() === String(process.pid)) {
+        rmSync(this.lockPath, { force: true });
+      }
     }
   }
 

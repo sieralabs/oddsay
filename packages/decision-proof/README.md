@@ -149,13 +149,16 @@ nor the trade. `renderReceipt` produces the text block shown by the trade UI.
 caller cannot mutate a stored record. The JSON store allows one writer per file
 path, in this process and across processes: a second `new JsonFileProofStore(path)`
 throws until the first calls `close()`. The cross-process claim is a lockfile
-(`<file>.lock`) holding the owner's pid; a lock whose pid is dead is stale and
-is removed. A closed store rejects `get`/`put`/`list`, and a repeated
-`close()` is a no-op that cannot release a newer writer's claim. Only a
-missing file means an empty store (any other read or parse error throws,
-including a malformed entry); every `put` merges the current disk snapshot and
-replaces the file via a temp file + rename, so a failed write leaves the
-previous file and the published cache intact.
+(`<file>.lock`) holding the owner's pid. The owner is checked in place first:
+live or unknown ownership is left untouched. Only a positively dead owner's lock
+is reclaimed, and only while a single short-lived reclaimer guard is held; racing
+acquirers check that guard and self-rescind rather than overlapping a reclaim.
+A closed store rejects `get`/`put`/`list`. A repeated `close()` is a no-op that
+cannot release a newer writer's claim, and the first close removes only a
+lockfile still owned by its own pid. Only a missing file means an empty store
+(any other read or parse error throws, including a malformed entry); every `put`
+merges the current disk snapshot and replaces the file via a temp file + rename,
+so a failed write leaves the previous file and the published cache intact.
 
 ## Layout
 

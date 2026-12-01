@@ -27,7 +27,7 @@ source is a fixture.
 
 ## What is verified
 
-`npm test -w @oddsay/decision-proof` — 84 checks, exit 0:
+`npm test -w @oddsay/decision-proof` — 87 checks, exit 0:
 
 - **Real Pyth Pro publisher vectors** (from `pyth-network/pyth-lazer-public`,
   `contracts/solana/.../tests/test1.rs`) decode and their ed25519 signatures
@@ -154,15 +154,18 @@ All 19 findings are fixed and covered by replay checks:
 - The live verifier binds memo evidence to the resolve transaction signature
   and to this round's memo; a memo result for another transaction or round is
   refused (`RESOLVE_TX_UNVERIFIED`).
-- The JSON store's cross-process lock is reclaimed atomically (rename aside,
-  inspect, restore if alive/unknown); a lockfile with unknown ownership is
-  never deleted as stale, and `put()` refuses to write if the lock was lost.
+- The JSON store's cross-process lock confirms the owner in place before any
+  reclaim; live or unknown ownership is never displaced. Only a positively dead
+  owner is reclaimed, and only while the single reclaimer guard is held. Racing
+  acquirers check that guard and self-rescind, the guard is released after use,
+  `close()` removes only its own pid lock, never a replacement owner's lock, and
+  `put()` refuses to write if the lock was lost.
 - `service.resolve()` refuses a keeper winner that contradicts the signed
   payloads (`CLAIM_MISMATCH`) instead of persisting it.
 
 ## Known gaps
 
-- The committed end-to-end check is `scripts/replay.ts` (70 assertions, exits
+- The committed end-to-end check is `scripts/replay.ts` (87 assertions, exits
   non-zero on failure), run by `npm test`. A separate Vitest file under
   `e2e/` was requested by the brief and approved by the user, but the
   workspace permission layer refused to create a new `*.test.ts` file in this
