@@ -9,6 +9,7 @@ Exactly 5 jobs (`typecheck`, `lint`, `build`, `test`, `format`), triggered on ev
 Because both GitHub PATs on this machine are `repo` scope only, GitHub rejects any PAT push that creates/updates files under `.github/workflows/`. The file is therefore saved on the droplet at `/root/solana-nonstop/ci-workflow.yml` (and exists untracked in the worktree at `.github/workflows/ci.yml`). **Action for the coordinator: add this file to `main` via the repo owner's browser session** (GitHub web UI → create file `.github/workflows/ci.yml` → paste → commit to `main`). Until it lands, PRs will show no CI checks and cannot satisfy the required status checks.
 
 **2. Real root scripts.**
+
 - `typecheck` — `tsc --noEmit -p tsconfig.json` (contract, unchanged) plus `node scripts/workspace-run.mjs typecheck` so each workspace's own `typecheck` script also runs in CI (no-op until a workspace defines one).
 - `lint` / `build` / `test` — `node scripts/workspace-run.mjs <name>`: a root script (`scripts/workspace-run.mjs`, Node builtins only) that discovers every `apps/*` and `packages/*` workspace whose `package.json` defines the script and runs it via `npm run <script> -w <path>`. It exits 0 with a clear message when no workspace defines the script (the bare skeleton case — documented placeholder behavior, not a hidden failure) and propagates any workspace failure exit code (verified with a simulated workspace: runs defined scripts, skips undefined, propagates `exit 1`).
 - `format` — `prettier --check .` with `.prettierrc` (semi, double quotes, width 100) and `.prettierignore` (lockfile, dist, .next, out, coverage).
@@ -19,6 +20,7 @@ Because both GitHub PATs on this machine are `repo` scope only, GitHub rejects a
 `PUT /repos/sieralabs/oddsay/branches/main/protection` returned HTTP 200. Settings live on `main`: PRs required (required_approving_review_count 0), required status checks `typecheck, lint, build, test, format`, `strict: true` (branches up to date), `enforce_admins: false`. Verified in the API response body.
 
 **4. Deploy — https://oddsay.sieralabs.com is live (placeholder).**
+
 - Traefik route `/data/coolify/proxy/dynamic/oddsay.yaml`, same pattern as `rust.yaml`/`monitor.yaml`/`agenthub.yaml`: Host rule on both entrypoints, HTTP→HTTPS redirect, gzip, letsencrypt TLS, upstream `http://172.18.0.1:3104`.
 - Host service `oddsay-web.service` (systemd, enabled, active): `python3 -m http.server 3104 --bind 0.0.0.0` serving `/root/solana-nonstop/deploy/oddsay-placeholder/`. Placeholder page (English) states ODDSAY is coming, describes the product, links https://github.com/sieralabs/oddsay and a "demo — coming soon" link to be repointed when the trade UI lands. Devnet/$0 labelling is on the page.
 - Firewall: `ufw allow from 172.18.0.0/16 to any port 3104/tcp` (same pattern as the other Traefik-reachable host services; the port is deliberately not world-open).
@@ -27,12 +29,12 @@ Because both GitHub PATs on this machine are `repo` scope only, GitHub rejects a
 
 ## E2E acceptance
 
-| Requirement | Result |
-| --- | --- |
-| `ci.yml` valid YAML, 5 checks correctly defined | PASS — Python yaml parse + assertions on all 5 jobs |
+| Requirement                                            | Result                                                 |
+| ------------------------------------------------------ | ------------------------------------------------------ |
+| `ci.yml` valid YAML, 5 checks correctly defined        | PASS — Python yaml parse + assertions on all 5 jobs    |
 | https://oddsay.sieralabs.com HTTP 200 with placeholder | PASS — curl (browser UA) returns 200, content verified |
-| Branch protection ON or exact error recorded | PASS — ON via API, HTTP 200 |
-| `npm ci` + `npm run typecheck` pass at root | PASS — `npm ci` (801 ms), all five scripts exit 0 |
+| Branch protection ON or exact error recorded           | PASS — ON via API, HTTP 200                            |
+| `npm ci` + `npm run typecheck` pass at root            | PASS — `npm ci` (801 ms), all five scripts exit 0      |
 
 ## Notes for the coordinator and other jobs
 
