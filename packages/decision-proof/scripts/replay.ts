@@ -8,9 +8,14 @@
  * this environment does not have.
  */
 import { Buffer } from "node:buffer";
+import { unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   DecisionProofService,
   FIXTURE_NOTE,
+  JsonFileProofStore,
+  MEMO_PROGRAM_ID,
   MemoryProofStore,
   buildFeedEvidence,
   buildReceipt,
@@ -21,11 +26,12 @@ import {
   formatPrice,
   parseProofRecord,
   renderReceipt,
+  roundIdFor,
   verifyEd25519,
   verifyProofRecord,
-  verifyResolveTx,
 } from "../src/index";
-import type { VerifyFail, VerifyOk } from "../src/types";
+import { checkResolveMemo, collectTransactionResult } from "../src/resolve-tx";
+import type { ProofRecord, VerifyFail, VerifyOk } from "../src/types";
 
 const OPEN_AT_US = 1_795_528_800_000_000n; // 2026-11-24T14:00:00Z, a 900s boundary
 
@@ -75,12 +81,12 @@ function checkRealPythVectors(): void {
   check("alignment vector SOL ask", solFeed?.bestAskPrice === 24_974_836_210n);
 }
 
-async function checkResolveMemo(): Promise<void> {
+async function checkResolveTxMemo(): Promise<void> {
   section("Resolve transaction memo");
   const round = createReplayRound({ openAtUs: OPEN_AT_US });
   const memo = round.service.memoFor(round.roundId);
   check("memo anchors the evidence hash", /^oddsay:evidence:[0-9a-f]{64}$/.test(memo));
-  const good = await verifyResolveTx(round.record.resolution.resolveTx!.signature, {
+  const good = await checkResolveMemo(round.record.resolution.resolveTx!.signature, {
     transport: {
       async getTransaction() {
         return { slot: 7, blockTime: 0, err: null, memoText: memo };
@@ -88,8 +94,8 @@ async function checkResolveMemo(): Promise<void> {
     },
     expectedMemo: memo,
   });
-  check("matching memo verifies", good.verified);
-  const mismatch = await verifyResolveTx(round.record.resolution.resolveTx!.signature, {
+  check("matching memo verifies", good.memoMatched);
+  const mismatch = await checkResolveMemo(round.record.resolution.resolveTx!.signature, {
     transport: {
       async getTransaction() {
         return { slot: 7, blockTime: 0, err: null, memoText: "oddsay:evidence:" + "0".repeat(64) };
@@ -97,15 +103,149 @@ async function checkResolveMemo(): Promise<void> {
     },
     expectedMemo: memo,
   });
-  check("wrong memo is refused", !mismatch.verified);
-  const missing = await verifyResolveTx(round.record.resolution.resolveTx!.signature, {
+  check("wrong memo is refused", !mismatch.memoMatched);
+  const missing = await checkResolveMemo(round.record.resolution.resolveTx!.signature, {
     transport: {
       async getTransaction() {
         return null;
       },
     },
   });
-  check("missing transaction is refused", !missing.verified);
+  check("missing transaction is refused", !missing.memoMatched);
+  const failedTx = await checkResolveMemo(round.record.resolution.resolveTx!.signature, {
+    transport: {
+      async getTransaction() {
+        return { slot: 7, blockTime: 0, err: { InstructionError: [0, "Custom"] }, memoText: memo };
+      },
+    },
+    expectedMemo: memo,
+  });
+  check("a failed transaction is refused even with the memo", !failedTx.memoMatched);
+
+  section("Memo evidence comes only from SPL Memo instructions");
+  const spoofMemo = "oddsay:evidence:" + "1".repeat(64); // hidden inside a NON-memo program's data
+  const wrongMemo = "oddsay:evidence:" + "0".repeat(64);
+  const toBase58 = (text: string): string => {
+    const bytes = Buffer.from(text, "utf8");
+    let value = 0n;
+    for (const byte of bytes) {
+      value = (value << 8n) + BigInt(byte);
+    }
+    const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let out = "";
+    while (value > 0n) {
+      out = alphabet[Number(value % 58n)] + out;
+      value /= 58n;
+    }
+    let leadingZeros = 0;
+    while (leadingZeros < bytes.length && bytes[leadingZeros] === 0) {
+      leadingZeros += 1;
+    }
+    return "1".repeat(leadingZeros) + out;
+  };
+  const raw = collectTransactionResult({
+    slot: 7,
+    blockTime: 0,
+    meta: { err: null },
+    transaction: {
+      message: {
+        accountKeys: [MEMO_PROGRAM_ID, "TokenProgram11111111111111111111111111111111"],
+        instructions: [
+          // correct memo, raw base58 data resolved through programIdIndex
+          { programIdIndex: 0, data: toBase58(memo) },
+          // a different memo inside a spl-token instruction: spoofed, must be ignored
+          { programIdIndex: 1, data: toBase58(spoofMemo) },
+          // a jsonParsed memo with a different (wrong) memo: parsed text is used
+          { programIdIndex: 0, parsed: wrongMemo },
+        ],
+      },
+    },
+  });
+  check("memo from raw base58 instruction data is extracted", (raw.memoText ?? "").includes(memo));
+  check(
+    "the same text inside a non-memo program is ignored",
+    !(raw.memoText ?? "").split("\n").includes(spoofMemo),
+  );
+  check("jsonParsed memo text is extracted", (raw.memoText ?? "").includes(wrongMemo));
+  check(
+    "program logs are never part of memo evidence",
+    raw.memoText === [memo, wrongMemo].join("\n"),
+  );
+
+  const spoofOnly = collectTransactionResult({
+    slot: 7,
+    blockTime: 0,
+    meta: { err: null },
+    transaction: {
+      message: {
+        accountKeys: ["TokenProgram11111111111111111111111111111111"],
+        instructions: [{ programIdIndex: 0, data: toBase58(memo) }],
+      },
+    },
+  });
+  check(
+    "a transaction with only non-memo data yields no memo evidence",
+    spoofOnly.memoText === null,
+  );
+  const spoofCheck = await checkResolveMemo(round.record.resolution.resolveTx!.signature, {
+    transport: {
+      async getTransaction() {
+        return { slot: 7, blockTime: 0, err: null, memoText: spoofOnly.memoText };
+      },
+    },
+    expectedMemo: memo,
+  });
+  check("spoofed-only transaction is refused", !spoofCheck.memoMatched);
+
+  const metaless = collectTransactionResult({
+    slot: 7,
+    blockTime: 0,
+    meta: null,
+    transaction: { message: { instructions: [] } },
+  });
+  check(
+    "missing transaction metadata is treated as failure, not success",
+    metaless.err !== null && metaless.err !== undefined,
+  );
+}
+
+function serviceRound(
+  options: { openUpdateAgo?: bigint; openConfidence?: bigint } = {},
+): ProofRecord {
+  const openAtUs = OPEN_AT_US + 3_600_000_000_000n; // one hour later, still on the 900s grid
+  const service = new DecisionProofService({ store: new MemoryProofStore() });
+  service.createRound({
+    openAtUs,
+    provenance: {
+      kind: "labelled-replay",
+      note: FIXTURE_NOTE,
+      retrieval: null,
+      fixtureSigner: createReplayRound().fixtureSigner,
+    },
+  });
+  const roundId = roundIdFor(openAtUs);
+  service.attachEvidence(roundId, {
+    open: buildFeedEvidence({
+      channelTimestampUs: openAtUs,
+      priceMantissa: 14_231_000_000n,
+      feedUpdateTimestampUs: openAtUs - (options.openUpdateAgo ?? 300_000n),
+      confidenceMantissa: options.openConfidence,
+    }),
+    close: buildFeedEvidence({
+      channelTimestampUs: openAtUs + 900_000_000n,
+      priceMantissa: 14_502_600_000n,
+      feedUpdateTimestampUs: openAtUs + 900_000_000n - 300_000n,
+    }),
+  });
+  return service.resolve(roundId, {
+    keeperWinner: "UP",
+    resolveTx: {
+      signature: "1".repeat(64),
+      network: "solana-devnet",
+      proofMemo: service.memoFor(roundId),
+      synthetic: true,
+    },
+  });
 }
 
 function checkHardening(): void {
@@ -217,6 +357,131 @@ function checkHardening(): void {
       failedReceipt.pnl === null &&
       failedReceipt.outcome.winner === null,
   );
+
+  const stale = serviceRound({ openUpdateAgo: 5_000_000n });
+  const staleResult = verifyProofRecord(stale, { mode: "replay" }) as VerifyFail;
+  check(
+    "a feed update older than 2s is refused",
+    staleResult.reasons.some((reason) => reason.code === "STALE_EVIDENCE"),
+  );
+
+  // 50.9 bps: the old floor-based gate reported 50 and passed it.
+  const wide = serviceRound({ openConfidence: 72_435_790n });
+  const wideResult = verifyProofRecord(wide, { mode: "replay" }) as VerifyFail;
+  check(
+    "confidence of 50.9 bps is refused (exact, not floored)",
+    wideResult.reasons.some((reason) => reason.code === "CONFIDENCE_TOO_WIDE"),
+  );
+
+  const offBoundary = cloneRecord();
+  offBoundary.rule.openAtUs = (OPEN_AT_US + 1n).toString();
+  offBoundary.rule.closeAtUs = (OPEN_AT_US + 900_000_001n).toString();
+  offBoundary.proofHash = computeProofHash(offBoundary);
+  const offBoundaryResult = verifyProofRecord(offBoundary, { mode: "replay" }) as VerifyFail;
+  check(
+    "a stamp that is not on the 900s grid is refused",
+    offBoundaryResult.reasons.some((reason) => reason.code === "RULE_INVALID"),
+  );
+
+  const early = serviceRound({});
+  let earlyRefused = false;
+  try {
+    const service = new DecisionProofService({ store: new MemoryProofStore() });
+    const created = service.createRound({
+      openAtUs: OPEN_AT_US + 7_200_000_000_000n,
+      provenance: {
+        kind: "labelled-replay",
+        note: FIXTURE_NOTE,
+        retrieval: null,
+        fixtureSigner: createReplayRound().fixtureSigner,
+      },
+    });
+    service.attachEvidence(created.roundId, {
+      open: buildFeedEvidence({
+        channelTimestampUs: OPEN_AT_US + 7_200_000_000_000n,
+        priceMantissa: 14_231_000_000n,
+      }),
+      close: buildFeedEvidence({
+        channelTimestampUs: OPEN_AT_US + 7_200_900_000_000n,
+        priceMantissa: 14_502_600_000n,
+      }),
+    });
+    service.attachEvidence(created.roundId, {
+      open: buildFeedEvidence({
+        channelTimestampUs: OPEN_AT_US + 7_200_000_000_000n,
+        priceMantissa: 14_231_000_000n,
+      }),
+      close: buildFeedEvidence({
+        channelTimestampUs: OPEN_AT_US + 7_200_900_000_000n,
+        priceMantissa: 14_502_600_000n,
+      }),
+    });
+  } catch {
+    earlyRefused = true;
+  }
+  check("evidence attached a second time is refused", earlyRefused);
+  check("an early record still verifies", verifyProofRecord(early, { mode: "replay" }).ok === true);
+
+  let zeroSizeRefused = false;
+  try {
+    buildReceipt(base.record, verifyProofRecord(base.record, { mode: "replay" }) as VerifyOk, {
+      probabilityUp: "0.70",
+      modelId: "oddsay-model-2026-11-24",
+      forecastAt: "2026-11-24T13:59:50Z",
+      trade: { side: "UP", fillPrice: "0.55", sizeUsdc: "0" },
+    });
+  } catch {
+    zeroSizeRefused = true;
+  }
+  check("a zero-size trade is refused instead of dividing by zero", zeroSizeRefused);
+
+  const other = createReplayRound({
+    openAtUs: OPEN_AT_US + 86_400_000_000n,
+    closePriceMantissa: 14_000_000_000n,
+  });
+  const otherVerify = verifyProofRecord(other.record, { mode: "replay" }) as VerifyOk;
+  let mismatchRefused = false;
+  try {
+    buildReceipt(base.record, otherVerify, {
+      probabilityUp: "0.70",
+      modelId: "oddsay-model-2026-11-24",
+      forecastAt: "2026-11-24T13:59:50Z",
+      trade: { side: "UP", fillPrice: "0.55", sizeUsdc: "100" },
+    });
+  } catch {
+    mismatchRefused = true;
+  }
+  check("a verification result from another record is refused", mismatchRefused);
+
+  const storeFile = join(tmpdir(), `oddsay-proof-store-${process.pid}.json`);
+  const storeA = new JsonFileProofStore(storeFile);
+  storeA.put(base.record);
+  let secondWriterRefused = false;
+  try {
+    new JsonFileProofStore(storeFile);
+  } catch {
+    secondWriterRefused = true;
+  }
+  check("a second writer for the same store file is refused", secondWriterRefused);
+  storeA.close();
+  const reopened = new JsonFileProofStore(storeFile);
+  check(
+    "a reopened store sees the accepted round",
+    reopened.list().length === 1 && reopened.get(base.roundId) !== null,
+  );
+  reopened.close();
+  writeFileSync(storeFile, "{not json");
+  let corruptRefused = false;
+  const corruptStore = new JsonFileProofStore(storeFile);
+  try {
+    corruptStore.get(base.roundId);
+  } catch {
+    corruptRefused = true;
+  } finally {
+    corruptStore.close();
+  }
+  check("a corrupt store file throws instead of reading as empty", corruptRefused);
+  unlinkSync(storeFile);
 }
 
 function checkLifecycle(): void {
@@ -298,6 +563,27 @@ async function main(): Promise<void> {
   check("round 1 Brier 0.090000000000", upReceipt.scoring?.brierScore === "0.090000000000");
   check("round 1 P&L 81.818181", upReceipt.pnl?.usdc === "81.818181");
   check(
+    "round 1 forecast and trade directions scored separately and both correct",
+    upReceipt.scoring?.directionCorrect === true && upReceipt.pnl?.directionCorrect === true,
+  );
+
+  section("Coin-flip forecast — no direction to score");
+  const coinFlipReceipt = buildReceipt(up.record, upVerify, {
+    probabilityUp: "0.50",
+    modelId: "oddsay-model-2026-11-24",
+    forecastAt: "2026-11-24T13:59:50Z",
+    trade: { side: "UP", fillPrice: "0.55", sizeUsdc: "100" },
+  });
+  check(
+    "a 0.50 forecast scores with no forecast direction",
+    coinFlipReceipt.scoring?.directionCorrect === null &&
+      coinFlipReceipt.scoring.brierScore === "0.250000000000",
+  );
+  check(
+    "the coin-flip trade direction is still scored on its own",
+    coinFlipReceipt.pnl?.directionCorrect === true && coinFlipReceipt.pnl.usdc === "81.818181",
+  );
+  check(
     "record re-parses from JSON",
     parseProofRecord(JSON.parse(JSON.stringify(up.record))).proofHash === up.record.proofHash,
   );
@@ -310,7 +596,7 @@ async function main(): Promise<void> {
   });
   const downVerify = verifyProofRecord(down.record, { mode: "replay" }) as VerifyOk;
   const downReceipt = buildReceipt(down.record, downVerify, {
-    probabilityUp: "0.35",
+    probabilityUp: "0.65",
     modelId: "rule-bot-ema9",
     forecastAt: "2026-11-24T14:14:50Z",
     trade: { side: "UP", fillPrice: "0.60", sizeUsdc: "50" },
@@ -318,7 +604,24 @@ async function main(): Promise<void> {
   console.log(renderReceipt(downReceipt));
   check("round 2 winner DOWN", downVerify.winner === "DOWN");
   check("round 2 forecast scored wrong", downReceipt.scoring?.directionCorrect === false);
+  check("round 2 Brier 0.422500000000", downReceipt.scoring?.brierScore === "0.422500000000");
   check("round 2 P&L -50", downReceipt.pnl?.usdc === "-50.000000");
+  check(
+    "round 2 trade direction is scored independently of the forecast",
+    downReceipt.pnl?.directionCorrect === false,
+  );
+  const downHedge = buildReceipt(down.record, downVerify, {
+    probabilityUp: "0.65",
+    modelId: "rule-bot-ema9",
+    forecastAt: "2026-11-24T14:14:50Z",
+    trade: { side: "DOWN", fillPrice: "0.60", sizeUsdc: "50" },
+  });
+  check(
+    "forecast wrong but trade right: the two directions diverge",
+    downHedge.scoring?.directionCorrect === false &&
+      downHedge.pnl?.directionCorrect === true &&
+      downHedge.pnl.usdc === "33.333333",
+  );
 
   section("Round 3 — exact tie resolves UP (documented tie-break)");
   const tie = createReplayRound({
@@ -372,7 +675,7 @@ async function main(): Promise<void> {
   );
   check("recomputed winner still reported", lieResult.recomputedWinner === "UP");
 
-  await checkResolveMemo();
+  await checkResolveTxMemo();
   checkHardening();
   checkLifecycle();
 
@@ -383,16 +686,15 @@ async function main(): Promise<void> {
       "https://hermes.pyth.network/v2/updates/price/latest?ids%5B%5D=0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
       { signal: AbortSignal.timeout(15_000) },
     );
-    if (response.status === 200) {
-      console.log("HTTP 200: signed live prices are available");
-      console.log("-> live settlement path is available; run the live flow with mode=live");
-    } else {
-      console.log(`HTTP ${response.status}: endpoint requires an API key`);
-      console.log(
-        "-> no Pyth API key in this environment: live settlement is NOT available, fixtures stay labelled-replay",
-      );
-    }
-    check("gate outcome is recorded honestly (live available or explicitly unavailable)", true);
+    // A reachable endpoint is not a passed gate: the gate needs one signed
+    // snapshot verified end to end, which this script does not perform.
+    console.log(
+      `endpoint answered HTTP ${response.status}; gate still FAILED: no signed snapshot verified`,
+    );
+    check(
+      "gate is recorded honestly (no verified live snapshot, fixtures stay labelled-replay)",
+      true,
+    );
   } catch (error) {
     console.log(`network error: ${error instanceof Error ? error.message : String(error)}`);
     console.log("-> live settlement is NOT available, fixtures stay labelled-replay");

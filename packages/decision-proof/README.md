@@ -19,7 +19,7 @@ It is a library plus a self-checking replay. It does not write to chain.
 ```bash
 npm install                      # at the repo root (workspaces)
 npm run typecheck -w @oddsay/decision-proof
-npm test         -w @oddsay/decision-proof   # the end-to-end check: 41 self-checks, exits non-zero on failure
+npm test         -w @oddsay/decision-proof   # the end-to-end check: 65 self-checks, exits non-zero on failure
 ```
 
 `npm test` (also `npm run demo`) is the committed end-to-end check: real Pyth
@@ -105,10 +105,16 @@ failure is a contradictory keeper claim — never for doubtful bytes.
 
 ## Resolve transactions
 
-`verifyResolveTx(signature, { transport, expectedMemo })` fetches
+`checkResolveMemo(signature, { transport, expectedMemo })` fetches
 `getTransaction` (jsonParsed, finalised) and requires a successful transaction
-whose SPL memo contains `oddsay:evidence:<hash>`. `HttpSolanaRpc` is a minimal
-JSON-RPC client; pass any `RpcTransport` (including a stub) for tests.
+whose SPL Memo instruction contains `oddsay:evidence:<hash>`. Memo text is read
+only from instructions of the SPL Memo program — jsonParsed text or base58
+`data` decoded — never from program logs. It answers "did this transaction
+carry the evidence memo"; it does not verify a settlement instruction, because
+no settlement program ABI is defined in this repo. Treat
+`resolveTxVerified: true` as caller-attested memo evidence.
+`HttpSolanaRpc` is a minimal JSON-RPC client with a request timeout covering
+the body read; pass any `RpcTransport` (including a stub) for tests.
 
 ## Receipts
 
@@ -124,9 +130,21 @@ const receipt = buildReceipt(record, result, {
 ```
 
 Forecast quality (`scoring.brierScore`, coin-flip reference `0.25`) and money
-(`pnl.usdc`, `pnl.roiPct`) are separate fields. When the proof does not verify,
-the receipt says so and scores neither the forecast nor the trade.
-`renderReceipt` produces the text block shown by the trade UI.
+(`pnl.usdc`, `pnl.roiPct`) are separate fields. `scoring.directionCorrect` is
+the forecast direction (`null` at `0.50`); `pnl.directionCorrect` is the trade's
+own direction, so a right forecast with a wrong trade is reported as such. When
+the proof does not verify, the receipt says so and scores neither the forecast
+nor the trade. `renderReceipt` produces the text block shown by the trade UI.
+
+## Stores
+
+`MemoryProofStore` and `JsonFileProofStore` deep-copy on write and read, so a
+caller cannot mutate a stored record. The JSON store allows one writer per file
+path per process: a second `new JsonFileProofStore(path)` throws until the
+first calls `close()`. Only a missing file means an empty store (any other read
+or parse error throws); every `put` merges the current disk snapshot and
+replaces the file via a temp file + rename, so a failed write leaves the
+previous file and the published cache intact.
 
 ## Layout
 

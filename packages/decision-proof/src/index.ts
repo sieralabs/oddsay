@@ -13,6 +13,7 @@ export {
   USDC_MINT,
   comparePrices,
   confidenceBps,
+  confidenceWithinLimit,
   decideWinner,
   formatPrice,
   isRoundBoundary,
@@ -43,8 +44,8 @@ export {
 export { JsonFileProofStore, MemoryProofStore, type ProofStore } from "./store";
 export {
   HttpSolanaRpc,
-  verifyResolveTx,
-  type ResolveTxCheck,
+  checkResolveMemo,
+  type ResolveMemoCheck,
   type RpcTransport,
 } from "./resolve-tx";
 export { verifyProofRecord, verifyProof } from "./verify";

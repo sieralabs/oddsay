@@ -158,10 +158,10 @@ export class DecisionProofService {
   }
 
   private save(record: ProofRecord): ProofRecord {
-    const withHash: ProofRecord = {
-      ...record,
-      proofHash: computeProofHash({ ...record, proofHash: null }),
-    };
+    // Hash the parsed (declared-fields-only) record: extra keys on the input
+    // would otherwise be hashed but never stored, breaking later verification.
+    const base = parseProofRecord({ ...record, proofHash: null });
+    const withHash: ProofRecord = { ...base, proofHash: computeProofHash(base) };
     const parsed = parseProofRecord(withHash);
     validateStatusChain(parsed);
     if (parsed.rule.feedId !== SOL_USD_FEED_ID || parsed.rule.channelId !== SETTLEMENT_CHANNEL_ID) {

@@ -84,6 +84,18 @@ export function confidenceBps(price: DecimalPrice, confidence: DecimalPrice): bi
   return (c * 10_000n) / p;
 }
 
+/** Exact check that confidence/price stays within MAX_CONFIDENCE_BPS (no flooring). */
+export function confidenceWithinLimit(price: DecimalPrice, confidence: DecimalPrice): boolean {
+  const scale = Math.min(price.exponent, confidence.exponent);
+  const p = BigInt(price.mantissa) * 10n ** BigInt(price.exponent - scale);
+  const c = BigInt(confidence.mantissa) * 10n ** BigInt(confidence.exponent - scale);
+  if (p <= 0n) {
+    throw new Error(`price must be positive, got mantissa ${price.mantissa}`);
+  }
+  // c / p <= MAX_CONFIDENCE_BPS / 10_000, cross-multiplied to stay exact.
+  return c * 10_000n <= p * MAX_CONFIDENCE_BPS;
+}
+
 /** Exact decimal rendering of a Pyth-style mantissa + exponent. */
 export function formatPrice(price: DecimalPrice): string {
   const negative = price.mantissa.startsWith("-");

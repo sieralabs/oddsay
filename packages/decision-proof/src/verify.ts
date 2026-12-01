@@ -4,6 +4,7 @@ import { decodeLazerPayload, findFeed } from "./pyth/envelope";
 import { isTrustedSigner, verifyEnvelopeSignature } from "./pyth/verify";
 import {
   confidenceBps,
+  confidenceWithinLimit,
   decideWinner,
   isRoundBoundary,
   MAX_CONFIDENCE_BPS,
@@ -39,6 +40,7 @@ const VERIFY_FAILURE_CODES = new Set<VerifyFailureCode>([
   "PAYLOAD_PROPERTY_MISSING",
   "PAYLOAD_VALUE_ZERO",
   "SIGNATURE_INVALID",
+  "STATUS_CHAIN_INVALID",
 ]);
 
 function failureFromError(error: unknown, field: string): VerifyFailure {
@@ -428,12 +430,16 @@ function checkEvidence(
       );
     }
     let bps = 0n;
+    let withinLimit = true;
     try {
+      // Exact comparison: confidenceBps floors, so 50.9 bps must not pass.
+      withinLimit = confidenceWithinLimit(signedPrice, signedConfidence);
       bps = confidenceBps(signedPrice, signedConfidence);
     } catch (error) {
       reasons.push(failureFromError(error, `${field}.confidence`));
+      withinLimit = false;
     }
-    if (bps > MAX_CONFIDENCE_BPS) {
+    if (!withinLimit) {
       reasons.push(
         failure(
           "CONFIDENCE_TOO_WIDE",
@@ -442,7 +448,7 @@ function checkEvidence(
         ),
       );
     }
-    if (feed.publisherCount !== null && evidence.publisherCount !== feed.publisherCount) {
+    if (evidence.publisherCount !== feed.publisherCount) {
       reasons.push(
         failure(
           "EVIDENCE_TAMPERED",

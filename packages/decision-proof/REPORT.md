@@ -27,7 +27,7 @@ source is a fixture.
 
 ## What is verified
 
-`npm test -w @oddsay/decision-proof` — 41 checks, exit 0:
+`npm test -w @oddsay/decision-proof` — 65 checks, exit 0:
 
 - **Real Pyth Pro publisher vectors** (from `pyth-network/pyth-lazer-public`,
   `contracts/solana/.../tests/test1.rs`) decode and their ed25519 signatures
@@ -44,19 +44,32 @@ source is a fixture.
   wrong round stamps and early status transitions also refused.
 - **Hardening added this run** (each has a self-check): a stored `proofHash`
   that no longer matches the record is refused; so are a tampered confidence
-  exponent and a tampered feed id. A live resolve tx must carry the
-  `oddsay:evidence:<hash>` memo — a missing memo is now refused instead of
-  passing. An extreme (10^24 us) open stamp returns `RULE_INVALID` instead of
-  throwing `RangeError` out of the verifier, so untrusted input always fails
-  closed. A live-shaped record signed with the fixture test key verifies only
-  when that key is supplied as trusted and the memo anchors the evidence; the
-  same record is refused with an empty publisher set.
+  exponent and a tampered feed id. Memo evidence is read only from SPL Memo
+  instructions (jsonParsed text or base58 `data`) — the same text in another
+  program's data or in program logs never counts. A transaction with missing
+  metadata (`meta: null` or no `err` field) is a failure, not a success. A live
+  resolve tx must carry the `oddsay:evidence:<hash>` memo; missing, wrong and
+  spoofed-only memos are refused. An extreme (10^24 us) open stamp returns
+  `RULE_INVALID` instead of throwing `RangeError` out of the verifier. A
+  live-shaped record signed with the fixture test key verifies only when that
+  key is supplied as trusted and the memo anchors the evidence; the same record
+  is refused with an empty publisher set. The JSON store re-reads the file and
+  merges before every write, writes via a temp file + rename (a failed write
+  leaves the cache untouched), and a corrupt file throws instead of loading as
+  empty. Off-grid stamps, duplicate evidence, zero-size trades, foreign verify
+  results and failed proofs are all refused.
 - **Lifecycle**: `closed -> evidence_verified -> authority_resolved -> claimed`
   through the service, with a duplicate round refused.
 - **Receipts**: Brier `0.09` and PnL `+81.818181` for a winning UP forecast;
-  a losing DOWN trade at `-50.000000`; a failed proof yields no score and no PnL.
+  forecast direction and trade direction are scored separately (`0.50` scores
+  no forecast direction, and a wrong forecast with a right trade is reported as
+  such); a losing DOWN trade at `-50.000000`; a failed proof yields no score
+  and no PnL; a zero-size trade is refused with `SCHEMA_INVALID`.
 - **Resolve memo**: `oddsay:evidence:<hash>` required and checked in live mode,
-  refused on mismatch, on a missing memo, or when the transaction is missing.
+  refused on mismatch, on a missing memo, on a failed transaction, or when the
+  transaction is missing. `checkResolveMemo` is memo-only evidence: it does not
+  prove a settlement instruction ran (no settlement ABI exists in this repo),
+  so `resolveTxVerified` stays caller-attested.
 - Root `npm run typecheck`: exit 0.
 
 ## What is NOT verified
@@ -96,15 +109,40 @@ source is a fixture.
    T+900, store both envelopes via `buildFeedEvidence`-shaped records with
    `provenance.kind = "live"` and `retrieval.authenticated = true`.
 4. Resolve on devnet with the memo from `service.memoFor(roundId)`; confirm it
-   through `verifyResolveTx`.
+   through `checkResolveMemo` (memo-only evidence; see the limits above).
 5. Run `verifyProofRecord(record, { mode: 'live', trustedPublisherKeys, resolveTxVerified: true })`
    and record the result here.
 
 Until then every card, receipt and demo output says labelled replay.
 
+## CodeRabbit review fixes (PR #4)
+
+All 19 findings are fixed and covered by replay checks:
+
+- **Major** — receipt rejects a verify result whose `proofHash` no longer
+  matches the record (M1); memo evidence comes only from SPL Memo instructions,
+  never logs or other programs (M2); missing transaction metadata is a failure,
+  explicit `err: null` stays success (M3); `verifyResolveTx` became the
+  memo-only `checkResolveMemo` and is documented as not proving settlement (M4,
+  no settlement ABI exists here); both stores deep-copy on write and read (M5);
+  the JSON store allows a single writer per file path (enforced at open,
+  `close()` releases it) and every `put` still merges the current disk snapshot
+  and swaps in a temp file (M6, M9); only `ENOENT` means an empty store and
+  `loaded` is set after an accepted load (M7); the cache is published only
+  after the write lands (M8).
+- **Minor** — replay covers stale/wide/off-grid/duplicate/zero-size/foreign
+  cases (m1); HTTP 200 no longer passes the live gate without a signed snapshot
+  (m2); forecast direction is `null` at `0.50` and trade direction is reported
+  separately (m3); zero size is refused explicitly (m4); the RPC timeout also
+  covers the body read (m5); closed records reject either-side evidence (m6);
+  the service hashes the parsed record (m7); `STATUS_CHAIN_INVALID` is in the
+  error allowlist (m8); confidence uses exact integer comparison, so 50 bps
+  passes and 50.9 is rejected (m9); `publisherCount` is compared directly,
+  `null` included (m10).
+
 ## Known gaps
 
-- The committed end-to-end check is `scripts/replay.ts` (41 assertions, exits
+- The committed end-to-end check is `scripts/replay.ts` (65 assertions, exits
   non-zero on failure), run by `npm test`. A separate Vitest file under
   `e2e/` was requested by the brief and approved by the user, but the
   workspace permission layer refused to create a new `*.test.ts` file in this

@@ -1,5 +1,6 @@
 import { DecisionProofError } from "./errors";
 import { formatPrice } from "./rule";
+import { computeProofHash } from "./schema";
 import type { ProofRecord, VerifyResult, Winner } from "./types";
 
 const MICRO = 1_000_000n;
@@ -37,7 +38,7 @@ export interface Receipt {
     evidenceTrust: "publisher-set" | "fixture" | null;
   };
   scoring: { brierScore: string; brierReference: "0.25"; directionCorrect: boolean | null } | null;
-  pnl: { usdc: string; roiPct: string } | null;
+  pnl: { usdc: string; roiPct: string; directionCorrect: boolean } | null;
   proof: { evidenceHash: string | null; proofHash: string | null; resolveTx: string | null };
   rendered: string;
 }
@@ -51,6 +52,12 @@ export function buildReceipt(
   verify: VerifyResult,
   input: ReceiptInput,
 ): Receipt {
+  if (verify.ok && verify.proofHash !== computeProofHash(record)) {
+    throw new DecisionProofError(
+      "SCHEMA_INVALID",
+      "verification result was produced for a different proof record",
+    );
+  }
   // A failed proof is never scored: no Brier, no PnL, no winner presented.
   const winner = verify.ok ? verify.winner : null;
   const microP = parseProbability(input.probabilityUp);
@@ -59,11 +66,11 @@ export function buildReceipt(
   let scoring: Receipt["scoring"] = null;
   if (outcome !== null) {
     const brierMicro = (microP - BigInt(outcome) * MICRO) ** 2n; // in 1e-12 units
+    const forecastSide = forecastDirection(microP);
     scoring = {
       brierScore: formatFixed(brierMicro, 12),
       brierReference: "0.25",
-      directionCorrect:
-        input.trade !== null && winner !== null ? input.trade.side === winner : null,
+      directionCorrect: forecastSide === null ? null : forecastSide === winner,
     };
   }
 
@@ -133,9 +140,23 @@ function parseMicro(value: string): bigint {
   return BigInt(whole) * MICRO + BigInt(fraction.padEnd(6, "0"));
 }
 
-function computePnl(trade: ReceiptTrade, winner: Winner): { usdc: string; roiPct: string } {
+/** Direction the forecast itself called; 0.5 is no call. */
+function forecastDirection(microP: bigint): Winner | null {
+  if (microP === MICRO / 2n) {
+    return null;
+  }
+  return microP > MICRO / 2n ? "UP" : "DOWN";
+}
+
+function computePnl(
+  trade: ReceiptTrade,
+  winner: Winner,
+): { usdc: string; roiPct: string; directionCorrect: boolean } {
   const size = parseMicro(trade.sizeUsdc);
   const fill = parseMicro(trade.fillPrice);
+  if (size === 0n) {
+    throw new DecisionProofError("SCHEMA_INVALID", "trade size cannot be zero");
+  }
   if (fill === 0n) {
     throw new DecisionProofError("SCHEMA_INVALID", "fill price cannot be zero");
   }
@@ -146,6 +167,7 @@ function computePnl(trade: ReceiptTrade, winner: Winner): { usdc: string; roiPct
   return {
     usdc: formatUsdc(pnlMicro),
     roiPct: formatFixed(roiPpm, 4),
+    directionCorrect: correct,
   };
 }
 
@@ -192,7 +214,7 @@ export function renderReceipt(receipt: Receipt): string {
   );
   if (receipt.scoring !== null) {
     lines.push(
-      `Scoring   Brier ${receipt.scoring.brierScore} (coin-flip reference 0.25) · direction ${
+      `Scoring   Brier ${receipt.scoring.brierScore} (coin-flip reference 0.25) · forecast ${
         receipt.scoring.directionCorrect === null
           ? "n/a"
           : receipt.scoring.directionCorrect
@@ -204,7 +226,11 @@ export function renderReceipt(receipt: Receipt): string {
     lines.push("Scoring   pending (outcome not verifiable yet)");
   }
   if (receipt.pnl !== null) {
-    lines.push(`P&L       ${receipt.pnl.usdc} mUSDC (${receipt.pnl.roiPct}%)  [devnet]`);
+    lines.push(
+      `P&L       ${receipt.pnl.usdc} mUSDC (${receipt.pnl.roiPct}%) · trade ${
+        receipt.pnl.directionCorrect ? "correct" : "wrong"
+      }  [devnet]`,
+    );
   }
   lines.push(
     `Proof     evidence ${receipt.proof.evidenceHash ?? "n/a"} · record ${receipt.proof.proofHash ?? "n/a"} · resolve ${receipt.proof.resolveTx ?? "n/a"}`,

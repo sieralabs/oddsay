@@ -1,7 +1,15 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { parseProofRecord } from "./schema";
 import type { ProofRecord } from "./types";
+
+/**
+ * One writer per file path, enforced in this process: a second store opened on
+ * the same path fails instead of racing the first. Call close() to release the
+ * claim (tests and short-lived tooling); a long-running service keeps one store
+ * open for its lifetime.
+ */
+const activeWriters = new Set<string>();
 
 export interface ProofStore {
   get(roundId: string): ProofRecord | null;
@@ -9,71 +17,125 @@ export interface ProofStore {
   list(): ProofRecord[];
 }
 
+/** Structural copy through the parser: declared fields only, no caller aliasing. */
+function snapshot(record: ProofRecord): ProofRecord {
+  return parseProofRecord(JSON.parse(JSON.stringify(record)));
+}
+
 export class MemoryProofStore implements ProofStore {
   private readonly rounds = new Map<string, ProofRecord>();
 
   get(roundId: string): ProofRecord | null {
-    return this.rounds.get(roundId) ?? null;
+    const record = this.rounds.get(roundId);
+    return record === undefined ? null : snapshot(record);
   }
 
   put(record: ProofRecord): void {
-    this.rounds.set(record.roundId, record);
+    const stored = snapshot(record);
+    this.rounds.set(stored.roundId, stored);
   }
 
   list(): ProofRecord[] {
-    return [...this.rounds.values()];
+    return [...this.rounds.values()].map(snapshot);
   }
 }
 
 /** JSON file backed store; one file holds every round. */
 export class JsonFileProofStore implements ProofStore {
-  private readonly cache = new Map<string, ProofRecord>();
+  private readonly writerKey: string;
+  private cache = new Map<string, ProofRecord>();
   private loaded = false;
+  private writes = 0;
 
-  constructor(private readonly filePath: string) {}
+  constructor(private readonly filePath: string) {
+    this.writerKey = resolve(filePath);
+    if (activeWriters.has(this.writerKey)) {
+      throw new Error(
+        `proof store ${this.writerKey} already has an active writer; one writer per file path`,
+      );
+    }
+    activeWriters.add(this.writerKey);
+  }
+
+  /** Release the single-writer claim so another store may open the path. */
+  close(): void {
+    activeWriters.delete(this.writerKey);
+  }
 
   private load(): void {
     if (this.loaded) {
       return;
     }
+    this.cache = this.readFromDisk();
     this.loaded = true;
-    let raw: unknown = [];
+  }
+
+  /**
+   * Read the file. A missing file is an empty store; an unreadable or corrupt
+   * file throws instead of being silently treated as empty.
+   */
+  private readFromDisk(): Map<string, ProofRecord> {
+    const rounds = new Map<string, ProofRecord>();
+    let raw: string;
     try {
-      raw = JSON.parse(readFileSync(this.filePath, "utf8"));
+      raw = readFileSync(this.filePath, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return rounds;
+      }
+      throw error;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
     } catch {
-      return;
+      throw new Error(`proof store ${this.filePath} holds invalid JSON`);
     }
-    if (!Array.isArray(raw)) {
-      return;
+    if (!Array.isArray(parsed)) {
+      throw new Error(`proof store ${this.filePath} must hold a JSON array`);
     }
-    for (const entry of raw) {
+    for (const entry of parsed) {
       try {
         const record = parseProofRecord(entry);
-        this.cache.set(record.roundId, record);
+        rounds.set(record.roundId, record);
       } catch {
         // Skip malformed entries; the file may be edited by hand.
       }
     }
+    return rounds;
   }
 
   get(roundId: string): ProofRecord | null {
     this.load();
-    return this.cache.get(roundId) ?? null;
+    const record = this.cache.get(roundId);
+    return record === undefined ? null : snapshot(record);
   }
 
   put(record: ProofRecord): void {
     this.load();
-    this.cache.set(record.roundId, record);
-    this.flush();
+    const stored = snapshot(record);
+    // Merge into a fresh read so a concurrent writer's rounds are not lost,
+    // then only publish the new cache after the write succeeded.
+    const merged = this.readFromDisk();
+    merged.set(stored.roundId, stored);
+    this.persist(merged);
+    this.cache = merged;
   }
 
   list(): ProofRecord[] {
     this.load();
-    return [...this.cache.values()];
+    return [...this.cache.values()].map(snapshot);
   }
 
-  private flush(): void {
+  private persist(rounds: Map<string, ProofRecord>): void {
     mkdirSync(dirname(this.filePath), { recursive: true });
-    writeFileSync(this.filePath, `${JSON.stringify([...this.cache.values()], null, 2)}\n`);
+    const tmp = `${this.filePath}.${process.pid}.${++this.writes}.tmp`;
+    try {
+      writeFileSync(tmp, `${JSON.stringify([...rounds.values()], null, 2)}\n`);
+      renameSync(tmp, this.filePath);
+    } catch (error) {
+      rmSync(tmp, { force: true });
+      throw error;
+    }
   }
 }

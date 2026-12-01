@@ -282,9 +282,10 @@ export function validateStatusChain(record: ProofRecord): void {
   };
   const { status, evidence, resolution } = record;
   const hasEvidence = evidence.open !== null && evidence.close !== null;
+  const hasAnyEvidence = evidence.open !== null || evidence.close !== null;
   const hasResolveTx = resolution.resolveTx !== null;
 
-  if (status === "closed" && hasEvidence) {
+  if (status === "closed" && hasAnyEvidence) {
     fail("status closed must not carry evidence");
   }
   if (status !== "closed" && !hasEvidence) {
