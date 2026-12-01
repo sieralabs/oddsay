@@ -4,6 +4,7 @@ import { Connection } from "@solana/web3.js";
 import {
   DEFAULT_RPC_TIMEOUT_MS,
   ORBITFLARE_DEVNET_RPC,
+  ORBITFLARE_DEVNET_WS,
   PUBLIC_DEVNET_RPC,
   createRpcConnection,
   getOrbitflareHeaders,
@@ -11,6 +12,10 @@ import {
 } from "./index.js";
 
 const API_KEY_ENV = "ORBITFLARE_API_KEY";
+
+type ConnectionInternals = {
+  _rpcWsEndpoint?: string;
+};
 
 function restoreApiKey(originalValue: string | undefined): void {
   if (originalValue === undefined) {
@@ -38,7 +43,7 @@ async function requestRpcHealth(
       ...headers,
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getHealth" }),
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(5_000),
   });
   const body = (await response.json()) as RpcHealthResponse;
   if (!response.ok) {
@@ -97,7 +102,25 @@ test("creates a web3.js Connection with the documented default timeout", () => {
   try {
     const connection = createRpcConnection();
     assert.ok(connection instanceof Connection);
+    assert.equal(
+      (connection as unknown as ConnectionInternals)._rpcWsEndpoint,
+      "wss://api.devnet.solana.com",
+    );
     assert.equal(DEFAULT_RPC_TIMEOUT_MS, 10_000);
+  } finally {
+    restoreApiKey(originalValue);
+  }
+});
+
+test("configures an authenticated Orbitflare WebSocket endpoint when a key is set", () => {
+  const originalValue = process.env[API_KEY_ENV];
+  process.env[API_KEY_ENV] = "test-orbitflare-key";
+  try {
+    const connection = createRpcConnection();
+    assert.equal(
+      (connection as unknown as ConnectionInternals)._rpcWsEndpoint,
+      `${ORBITFLARE_DEVNET_WS}/?api_key=test-orbitflare-key`,
+    );
   } finally {
     restoreApiKey(originalValue);
   }

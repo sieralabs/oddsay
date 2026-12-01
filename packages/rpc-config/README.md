@@ -6,7 +6,7 @@ Centralized Solana devnet RPC configuration for ODDSAY. OrbitFlare devnet is the
 
 - OrbitFlare devnet RPC: `https://devnet.rpc.orbitflare.com`
 - Public Solana devnet RPC: `https://api.devnet.solana.com`
-- OrbitFlare devnet WebSocket: `ws://devnet.rpc.orbitflare.com`
+- OrbitFlare devnet WebSocket: `wss://devnet.rpc.orbitflare.com`
 
 ## API key
 
@@ -34,7 +34,9 @@ const headers = getOrbitflareHeaders();
 const connection = createRpcConnection();
 ```
 
-`createRpcConnection()` returns a `@solana/web3.js` `Connection` using the `confirmed` commitment by default. The default timeout is `DEFAULT_RPC_TIMEOUT_MS` (10,000 ms). It is applied to individual HTTP RPC calls through an abortable fetch and to web3.js transaction confirmation through `confirmTransactionInitialTimeout`.
+`createRpcConnection()` returns a `@solana/web3.js` `Connection` using the `confirmed` commitment by default. When an OrbitFlare key is configured, the WebSocket endpoint uses the secure OrbitFlare `wss` endpoint with the key supplied at runtime as an `api_key` URL parameter, because web3.js does not provide a way to send `x-api-key` headers on its separate WebSocket client. The HTTP RPC URL remains key-free.
+
+The default timeout is `DEFAULT_RPC_TIMEOUT_MS` (10,000 ms) per HTTP fetch attempt. web3.js may retry rate-limited calls, so a complete RPC call can take longer than 10 seconds. The value is also passed as `confirmTransactionInitialTimeout`, which web3.js uses only for legacy signature-only transaction confirmation. Object-based blockheight or durable-nonce confirmation strategies do not use that deadline; callers needing a wall-clock deadline there must pass an `abortSignal` to the confirmation call.
 
 ```ts
 const connection = createRpcConnection({

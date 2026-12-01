@@ -1,6 +1,7 @@
 import { Connection, type Commitment, type ConnectionConfig } from "@solana/web3.js";
 
 export const ORBITFLARE_DEVNET_RPC = "https://devnet.rpc.orbitflare.com";
+export const ORBITFLARE_DEVNET_WS = "wss://devnet.rpc.orbitflare.com";
 export const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
 export const DEFAULT_RPC_TIMEOUT_MS = 10_000;
 
@@ -23,6 +24,15 @@ export function getOrbitflareHeaders(): Record<string, string> {
   return apiKey ? { "x-api-key": apiKey } : {};
 }
 
+function getOrbitflareWebSocketUrl(): string | undefined {
+  const apiKey = getOrbitflareApiKey();
+  if (!apiKey) return undefined;
+
+  const url = new URL(ORBITFLARE_DEVNET_WS);
+  url.searchParams.set("api_key", apiKey);
+  return url.toString();
+}
+
 function createTimeoutFetch(timeoutMs: number): typeof fetch {
   return async (input, init) => {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
@@ -35,16 +45,22 @@ function createTimeoutFetch(timeoutMs: number): typeof fetch {
 /**
  * Creates a Solana Connection for the best available devnet RPC.
  *
- * The timeout applies both to individual HTTP RPC calls through the fetch
- * signal and to the initial transaction confirmation window used by web3.js.
+ * The timeout applies to each HTTP fetch attempt. web3.js may retry
+ * rate-limited RPC calls, so the total elapsed time can exceed this value.
+ * The timeout is also passed to web3.js as confirmTransactionInitialTimeout,
+ * which only applies to legacy signature-only transaction confirmation. For
+ * object-based blockheight or durable-nonce confirmation, callers needing a
+ * wall-clock deadline must supply an abortSignal to the confirmation call.
  */
 export function createRpcConnection(options: RpcConnectionOptions = {}): Connection {
   const timeoutMs = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+  const wsEndpoint = getOrbitflareWebSocketUrl();
   const config: ConnectionConfig = {
     commitment: options.commitment ?? "confirmed",
     confirmTransactionInitialTimeout: timeoutMs,
     fetch: createTimeoutFetch(timeoutMs),
     httpHeaders: getOrbitflareHeaders(),
+    ...(wsEndpoint ? { wsEndpoint } : {}),
   };
 
   return new Connection(getRpcUrl(), config);
