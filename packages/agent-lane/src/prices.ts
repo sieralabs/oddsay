@@ -100,10 +100,30 @@ export interface SpotEvidence {
   warnings: string[];
 }
 
-/** Spot with an independent cross-check; disagreements above 0.5% are flagged. */
-export async function spotEvidence(): Promise<SpotEvidence> {
+export interface EvidenceWindow {
+  /** Unix timestamp the evidence must represent, normally the round expiry. */
+  expectedTs?: number;
+  /** Accepted distance from expectedTs; defaults to 120 seconds for settlement evidence. */
+  toleranceSec?: number;
+}
+
+function assertEvidenceInWindow(point: PricePoint, window: EvidenceWindow) {
+  if (window.expectedTs === undefined) return;
+  const tolerance = window.toleranceSec ?? 120;
+  const drift = Math.abs(point.ts - window.expectedTs);
+  if (!Number.isFinite(point.ts) || drift > tolerance) {
+    throw new Error(
+      `${point.source} evidence timestamp ${point.ts} is outside ${window.expectedTs}±${tolerance}s`,
+    );
+  }
+}
+
+/** Spot with an independent cross-check; settlement callers pass an expiry-aligned window. */
+export async function spotEvidence(window: EvidenceWindow = {}): Promise<SpotEvidence> {
+  const strict = window.expectedTs !== undefined;
   const pyth = await fetchPyth().catch(() => null);
   if (pyth) {
+    assertEvidenceInWindow(pyth, window);
     return {
       point: pyth,
       crossCheck: null,
@@ -112,15 +132,23 @@ export async function spotEvidence(): Promise<SpotEvidence> {
     };
   }
   const point = await fetchCoinbaseSpot();
+  assertEvidenceInWindow(point, window);
   const warnings: string[] = [];
   let crossCheck: SpotEvidence["crossCheck"] = null;
   try {
     const kraken = await fetchKrakenSpot();
+    assertEvidenceInWindow(kraken, window);
     crossCheck = { source: kraken.source, price: kraken.price, ts: kraken.ts };
     const diff = Math.abs(kraken.price - point.price) / point.price;
-    if (diff > 0.005) warnings.push(`exchange cross-check differs by ${(diff * 100).toFixed(2)}%`);
+    if (diff > 0.005) {
+      const message = `exchange cross-check differs by ${(diff * 100).toFixed(2)}%`;
+      if (strict) throw new Error(message);
+      warnings.push(message);
+    }
   } catch (err) {
-    warnings.push(`kraken cross-check unavailable: ${err instanceof Error ? err.message : err}`);
+    const message = `kraken cross-check unavailable: ${err instanceof Error ? err.message : err}`;
+    if (strict) throw new Error(`settlement evidence rejected: ${message}`);
+    warnings.push(message);
   }
   return {
     point,

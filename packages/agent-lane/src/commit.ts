@@ -13,7 +13,7 @@ export interface RoundInputs {
   market: { address: string; startTs: number; endTs: number };
   spot: { price: number; ts: number; source: string; crossSource?: string; crossPrice?: number };
   pool: { price: number; secondsLeft: number; reserveYesRaw: string; reserveNoRaw: string };
-  candles: { count: number; lastTs: number; source: string };
+  candles: { count: number; lastTs: number; source: string; windowSha256: string };
   dataSha256: string;
   pyth: { status: "used" | "unavailable"; reason?: string; feedId: string };
   warnings: string[];

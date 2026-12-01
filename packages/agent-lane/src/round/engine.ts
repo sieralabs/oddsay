@@ -8,7 +8,14 @@
  *  - B's rule is resolved before its fill; B signs its own fill.
  *  - The operator (market authority) resolves the market from one price snapshot.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import {
   Connection,
   Keypair,
@@ -52,6 +59,7 @@ import type {
   DecisionRecord,
   FillRecord,
   ModelCard,
+  PendingSwapRecord,
   RoundState,
   SettlementRecord,
 } from "./state";
@@ -82,7 +90,9 @@ export interface RunOptions {
 const logLine = (msg: string) => console.log(`[${new Date().toISOString()}] ${msg}`);
 
 function saveState(file: string, state: RoundState) {
-  writeFileSync(file, JSON.stringify(state, null, 2), "utf8");
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(tmp, JSON.stringify(state, null, 2), "utf8");
+  renameSync(tmp, file);
 }
 
 function rememberModel(cache: { model: LogisticModel; card: ModelCard } | null) {
@@ -232,32 +242,49 @@ async function loadCandles(
   };
 }
 
-async function swapFor(
+async function findMarketSignature(
+  conn: Connection,
+  wallet: Keypair,
+  marketPk: PublicKey,
+  startedAt: number,
+): Promise<string | null> {
+  const market = marketPk.toBase58();
+  const signatures = await conn.getSignaturesForAddress(wallet.publicKey, { limit: 20 });
+  for (const info of signatures) {
+    if (info.err) continue;
+    if (info.blockTime && info.blockTime < startedAt - 15) break;
+    try {
+      const tx = await conn.getTransaction(info.signature, {
+        maxSupportedTransactionVersion: 0,
+        commitment: "confirmed",
+      });
+      if (tx && JSON.stringify(tx.transaction.message).includes(market)) return info.signature;
+    } catch {
+      /* keep scanning */
+    }
+  }
+  return null;
+}
+
+async function completeSwap(
   conn: Connection,
   client: PmAmmClient,
   wallet: Keypair,
   marketPk: PublicKey,
-  market: MarketAccount,
-  agent: "A" | "B",
-  side: Side,
-  amountInMicro: number,
+  pending: PendingSwapRecord,
+  signature: string,
+  confirmedAt: number,
   ledger: Ledger,
 ): Promise<FillRecord> {
-  const direction = side === "UP" ? "usdcToYes" : "usdcToNo";
-  const quote = quoteSwap(market, direction, amountInMicro);
-  const minOut = minOutput(quote, 100);
-  const mint = side === "UP" ? market.yesMint : market.noMint;
-  const usdcBefore = await mintBalance(conn, USDC_MINT, wallet.publicKey);
-  const tokensBefore = await mintBalance(conn, mint, wallet.publicKey);
-  const solBefore = await conn.getBalance(wallet.publicKey);
-  const pre = poolStateFromRaw(rawFromMarket(market), nowSec());
-  const confirmedAt = nowSec();
-  const signature = await client.send.swap(marketPk, direction, amountInMicro, minOut);
+  const direction = pending.side === "UP" ? "usdcToYes" : "usdcToNo";
   const usdcAfter = await mintBalance(conn, USDC_MINT, wallet.publicKey);
-  const tokensAfter = await mintBalance(conn, mint, wallet.publicKey);
+  const tokensAfter = await mintBalance(conn, new PublicKey(pending.mint), wallet.publicKey);
   const solAfter = await conn.getBalance(wallet.publicKey);
-  const received = tokensAfter - tokensBefore;
-  assert(received >= minOut, `swap received ${received} below minOut ${minOut}`);
+  const received = tokensAfter - pending.tokensBefore;
+  assert(
+    received >= pending.minOutMicro,
+    `swap received ${received} below minOut ${pending.minOutMicro}`,
+  );
   let blockTime: number | null = null;
   try {
     const tx = await conn.getTransaction(signature, {
@@ -270,45 +297,144 @@ async function swapFor(
   }
   const post = await fetchMarket(client, marketPk);
   const fill: FillRecord = {
+    agent: pending.agent,
+    side: pending.side,
+    amountInMicro: pending.amountInMicro,
+    quoteOutMicro: pending.quoteOutMicro,
+    minOutMicro: pending.minOutMicro,
+    receivedOutMicro: received,
+    signature,
+    confirmedAt,
+    blockTime,
+    usdcBefore: round6(pending.usdcBefore / 1e6),
+    usdcAfter: round6(usdcAfter / 1e6),
+    solBefore: pending.solBefore,
+    solAfter,
+    tokensBefore: pending.tokensBefore,
+    tokensAfter,
+    priceBefore: pending.priceBefore,
+    rawAfter: rawFromMarket(post),
+  };
+  if (!ledger.all().some((r) => r.signature === signature)) {
+    ledger.append({
+      ts: confirmedAt,
+      actor: pending.agent === "A" ? "model-agent" : "rule-bot",
+      action: "swap",
+      agent: pending.agent,
+      market: marketPk.toBase58(),
+      detail: {
+        direction,
+        amountInMicro: pending.amountInMicro,
+        quoteOutMicro: pending.quoteOutMicro,
+        minOutMicro: pending.minOutMicro,
+        receivedOutMicro: received,
+        feeMicro: pending.feeMicro,
+        usdcBefore: fill.usdcBefore,
+        usdcAfter: fill.usdcAfter,
+        solBefore: pending.solBefore,
+        solAfter,
+      },
+      signature,
+    });
+  }
+  return fill;
+}
+
+async function swapFor(
+  conn: Connection,
+  client: PmAmmClient,
+  wallet: Keypair,
+  marketPk: PublicKey,
+  market: MarketAccount,
+  agent: "A" | "B",
+  side: Side,
+  amountInMicro: number,
+  ledger: Ledger,
+  state: RoundState,
+  save: () => void,
+): Promise<FillRecord> {
+  const direction = side === "UP" ? "usdcToYes" : "usdcToNo";
+  const quote = quoteSwap(market, direction, amountInMicro);
+  const minOut = minOutput(quote, 100);
+  const mint = side === "UP" ? market.yesMint : market.noMint;
+
+  if (state.pendingSwap) {
+    const pending = state.pendingSwap;
+    assert(
+      pending.agent === agent &&
+        pending.side === side &&
+        pending.amountInMicro === amountInMicro &&
+        pending.mint === mint.toBase58(),
+      "pending swap does not match the committed plan being resumed",
+    );
+    const signature = await findMarketSignature(conn, wallet, marketPk, pending.startedAt);
+    const tokensNow = await mintBalance(conn, mint, wallet.publicKey);
+    const usdcNow = await mintBalance(conn, USDC_MINT, wallet.publicKey);
+    if (signature && tokensNow - pending.tokensBefore >= pending.minOutMicro) {
+      const fill = await completeSwap(
+        conn,
+        client,
+        wallet,
+        marketPk,
+        pending,
+        signature,
+        nowSec(),
+        ledger,
+      );
+      state.pendingSwap = null;
+      return fill;
+    }
+    if (tokensNow !== pending.tokensBefore || usdcNow !== pending.usdcBefore) {
+      throw new Error(
+        "pending swap has partial/ambiguous balance changes; refusing to double-trade without a chain signature",
+      );
+    }
+    if (nowSec() - pending.startedAt < 180) {
+      throw new Error("pending swap outcome is not yet visible on chain; retry resume shortly");
+    }
+    state.pendingSwap = null;
+    save();
+  }
+
+  const usdcBefore = await mintBalance(conn, USDC_MINT, wallet.publicKey);
+  const tokensBefore = await mintBalance(conn, mint, wallet.publicKey);
+  const solBefore = await conn.getBalance(wallet.publicKey);
+  const pre = poolStateFromRaw(rawFromMarket(market), nowSec());
+  const pending: PendingSwapRecord = {
     agent,
     side,
     amountInMicro,
     quoteOutMicro: quote.out,
     minOutMicro: minOut,
-    receivedOutMicro: received,
-    signature,
-    confirmedAt,
-    blockTime,
-    usdcBefore: round6(usdcBefore / 1e6),
-    usdcAfter: round6(usdcAfter / 1e6),
-    solBefore,
-    solAfter,
+    feeMicro: quote.fee,
+    mint: mint.toBase58(),
+    startedAt: nowSec(),
+    usdcBefore,
     tokensBefore,
-    tokensAfter,
+    solBefore,
     priceBefore: pre.price,
-    rawAfter: rawFromMarket(post),
   };
-  ledger.append({
-    ts: confirmedAt,
-    actor: agent === "A" ? "model-agent" : "rule-bot",
-    action: "swap",
-    agent,
-    market: marketPk.toBase58(),
-    detail: {
-      direction,
-      amountInMicro,
-      quoteOutMicro: quote.out,
-      minOutMicro: minOut,
-      receivedOutMicro: received,
-      feeMicro: quote.fee,
-      usdcBefore: fill.usdcBefore,
-      usdcAfter: fill.usdcAfter,
-      solBefore,
-      solAfter,
-    },
-    signature,
-  });
-  return fill;
+  state.pendingSwap = pending;
+  save();
+  try {
+    const confirmedAt = nowSec();
+    const signature = await client.send.swap(marketPk, direction, amountInMicro, minOut);
+    const fill = await completeSwap(
+      conn,
+      client,
+      wallet,
+      marketPk,
+      pending,
+      signature,
+      confirmedAt,
+      ledger,
+    );
+    state.pendingSwap = null;
+    return fill;
+  } catch (err) {
+    save();
+    throw err;
+  }
 }
 
 export async function runRound(
@@ -331,8 +457,17 @@ export async function runRound(
 
   let state: RoundState | null = null;
   const resumeId = opts.resume ?? findUnfinished(o.stateDir);
+  if (opts.resume && !existsSync(`${o.stateDir}/${opts.resume}.json`)) {
+    throw new Error(`resume checkpoint not found: ${o.stateDir}/${opts.resume}.json`);
+  }
   if (resumeId && existsSync(`${o.stateDir}/${resumeId}.json`)) {
     state = JSON.parse(readFileSync(`${o.stateDir}/${resumeId}.json`, "utf8")) as RoundState;
+    assert(
+      state.actors.creator.wallet === creator.publicKey.toBase58() &&
+        state.actors.A.wallet === executorA.publicKey.toBase58() &&
+        state.actors.B.wallet === walletB.publicKey.toBase58(),
+      "checkpoint signer identities do not match the loaded wallets",
+    );
     log(`resuming round ${resumeId} at phase ${state.phase}`);
   }
 
@@ -360,7 +495,6 @@ export async function runRound(
       depositUsdc: SEED_USDC,
     });
     const market = new PublicKey(res.marketPda);
-    const acct = await fetchMarket(client, market);
     state = {
       schema: "oddsay.agent-lane.state/v1",
       market: market.toBase58(),
@@ -368,9 +502,9 @@ export async function runRound(
       createdAtISO: new Date().toISOString(),
       createdTs: nowSec(),
       createdSignature: res.signature,
-      startTs: acct.startTs.toNumber(),
-      endTs: acct.endTs.toNumber(),
-      phase: "created",
+      startTs: 0,
+      endTs: 0,
+      phase: "creating",
       actors: {
         creator: { wallet: creator.publicKey.toBase58(), role: "payer + market authority" },
         operator: {
@@ -392,6 +526,8 @@ export async function runRound(
       fillA: null,
       decisionB: null,
       fillB: null,
+      pendingSwap: null,
+      pendingClaim: null,
       settlement: null,
       reserveImpact: null,
       scores: null,
@@ -402,10 +538,24 @@ export async function runRound(
       warnings: [],
     };
     saveState(`${o.stateDir}/${state.market}.json`, state);
+    const acct = await fetchMarket(client, market);
+    state.startTs = acct.startTs.toNumber();
+    state.endTs = acct.endTs.toNumber();
+    state.phase = "created";
+    saveState(`${o.stateDir}/${state.market}.json`, state);
     log(`market ${state.market} created; ends ${iso(state.endTs)}`);
   }
 
   assert(state, "state exists");
+  if (state.phase === "creating") {
+    const acct = await fetchMarket(makeClient(conn, creator), new PublicKey(state.market));
+    state.startTs = acct.startTs.toNumber();
+    state.endTs = acct.endTs.toNumber();
+    state.phase = "created";
+    saveState(`${o.stateDir}/${state.market}.json`, state);
+    log(`recovered market creation ${state.market}; ends ${iso(state.endTs)}`);
+  }
+
   const marketPk = new PublicKey(state.market);
   const dir = `${o.outDir}/${state.market}`;
   mkdirSync(dir, { recursive: true });
@@ -462,7 +612,12 @@ export async function runRound(
         reserveYesRaw: raw.reserveYes,
         reserveNoRaw: raw.reserveNo,
       },
-      candles: { count: bundle.candles.length, lastTs: bundle.lastTs, source: "coinbase-exchange" },
+      candles: {
+        count: bundle.candles.length,
+        lastTs: bundle.lastTs,
+        source: "coinbase-exchange",
+        windowSha256: sha256Hex(canonicalJson(bundle.candles.slice(0, idx + 1))),
+      },
       dataSha256: card.datasetSha256,
       pyth: spot.pyth,
       warnings: spot.warnings,
@@ -551,6 +706,19 @@ export async function runRound(
 
   // ---- phase: filledA ----
   if (state.phase === "committed") {
+    assert(
+      readCanonicalHash(state.commitments.file) === state.commitments.sha256,
+      "commitments changed before A filled",
+    );
+    const committed = JSON.parse(readFileSync(state.commitments.file, "utf8")) as {
+      plans?: { A?: { side: Side; usdc: number } | null };
+    };
+    const committedA = committed.plans?.A ?? null;
+    assert(
+      state.plans.A.side === (committedA?.side ?? null) &&
+        state.plans.A.sizeUsdc === (committedA?.usdc ?? 0),
+      "checkpoint A plan differs from the verified commitment",
+    );
     const plan = state.plans.A;
     if (!plan.side || !plan.sizeUsdc) {
       state.warnings.push("agent A produced no sizeable edge; no fill (never invented)");
@@ -574,6 +742,8 @@ export async function runRound(
         plan.side,
         amount,
         ledger,
+        state,
+        save,
       );
       state.fillA = fill;
       state.phase = "filledA";
@@ -592,92 +762,177 @@ export async function runRound(
     );
     const market = await fetchMarket(clientB, marketPk);
     const ts = nowSec();
-    assert(ts < state.endTs - 5, "B decision must be committed before expiry");
-    const plan = state.plans.B;
-    const side: Side = plan.side ?? "UP";
-    const direction = side === "UP" ? "usdcToYes" : "usdcToNo";
-    const amount = Math.floor(B_DECLARED_USDC * 1_000_000);
-    const quote = quoteSwap(market, direction, amount, ts);
-    const allIn = amount / quote.out;
-    const pool = poolStateFromRaw(rawFromMarket(market), ts);
-    const action: "BUY" | "SKIP" = plan.side && allIn <= 0.48 ? "BUY" : "SKIP";
-    const reasons: string[] = [];
-    if (!plan.side) reasons.push("rule did not trigger (no edge declared)");
-    if (plan.side) {
-      reasons.push(`rule side ${side}; all-in ${round6(allIn)} mUSDC/share vs buy threshold 0.48`);
-      reasons.push(allIn <= 0.48 ? "quote at or below threshold" : "quote above threshold → skip");
-    }
-    if (state.fillA)
-      reasons.push(`post-A pool price ${round6(pool.price)} (A filled ${state.fillA.side})`);
-    const decision: DecisionRecord = {
-      ts,
-      declaredSizeUsdc: B_DECLARED_USDC,
-      side,
-      quoteOutMicro: quote.out,
-      allInPrice: round6(allIn),
-      poolPrice: round6(pool.price),
-      secondsLeft: pool.secondsLeft,
-      action,
-      reasons,
-      rules: plan.rules,
-    };
-    const decisionFile = `${dir}/decisions.json`;
-    const decisionSha = writeCanonical(decisionFile, {
-      schema: "oddsay.agent-lane.decisions/v1",
-      market: state.market,
-      commitmentsSha256: state.commitments.sha256,
-      decision,
-      noFillIfSkip: true,
-    });
-    state.decisionB = decision;
-    state.decisions = { file: decisionFile, sha256: decisionSha };
-    log(
-      `B committed ${action} at all-in ${decision.allInPrice} (declared ${B_DECLARED_USDC} mUSDC)`,
-    );
-    if (action === "BUY") {
-      const fill = await swapFor(
-        conn,
-        clientB,
-        walletB,
-        marketPk,
-        market,
-        "B",
-        side,
-        amount,
-        ledger,
+    if (ts >= state.endTs - 5) {
+      if (state.pendingSwap?.agent === "B") {
+        const pending = state.pendingSwap;
+        const signature = await findMarketSignature(conn, walletB, marketPk, pending.startedAt);
+        if (signature) {
+          state.fillB = await completeSwap(
+            conn,
+            clientB,
+            walletB,
+            marketPk,
+            pending,
+            signature,
+            nowSec(),
+            ledger,
+          );
+        } else {
+          state.warnings.push(
+            "B had a pre-expiry pending swap with no visible chain outcome; not replayed after expiry",
+          );
+        }
+        state.pendingSwap = null;
+      }
+      if (!state.decisionB && state.decisions && existsSync(state.decisions.file)) {
+        const recorded = JSON.parse(readFileSync(state.decisions.file, "utf8")) as {
+          decision?: DecisionRecord;
+        };
+        state.decisionB = recorded.decision ?? null;
+      }
+      state.warnings.push(
+        "round resumed after expiry; no new B decision or trade was recorded post-expiry",
       );
-      state.fillB = fill;
-      log(`B filled: tx ${fill.signature.slice(0, 16)}…`);
+      if (
+        !state.fillB &&
+        !ledger.all().some((r) => r.action === "noop-expired" && r.market === state.market)
+      ) {
+        ledger.append({
+          ts,
+          actor: "operator",
+          action: "noop-expired",
+          agent: "B",
+          market: state.market,
+          detail: { reason: "resume reached B phase after expiry; advancing to settlement" },
+        });
+      }
+      state.phase = "decidedB";
+      save();
     } else {
-      ledger.append({
+      const plan = state.plans.B;
+      const side: Side = plan.side ?? "UP";
+      const direction = side === "UP" ? "usdcToYes" : "usdcToNo";
+      const amount = Math.floor(B_DECLARED_USDC * 1_000_000);
+      const quote = quoteSwap(market, direction, amount, ts);
+      const allIn = amount / quote.out;
+      const pool = poolStateFromRaw(rawFromMarket(market), ts);
+      const action: "BUY" | "SKIP" = plan.side && allIn <= 0.48 ? "BUY" : "SKIP";
+      const reasons: string[] = [];
+      if (!plan.side) reasons.push("rule did not trigger (no edge declared)");
+      if (plan.side) {
+        reasons.push(
+          `rule side ${side}; all-in ${round6(allIn)} mUSDC/share vs buy threshold 0.48`,
+        );
+        reasons.push(
+          allIn <= 0.48 ? "quote at or below threshold" : "quote above threshold → skip",
+        );
+      }
+      if (state.fillA)
+        reasons.push(`post-A pool price ${round6(pool.price)} (A filled ${state.fillA.side})`);
+      const decision: DecisionRecord = {
         ts,
-        actor: "rule-bot",
-        action: "requote-commit",
-        agent: "B",
+        declaredSizeUsdc: B_DECLARED_USDC,
+        side,
+        quoteOutMicro: quote.out,
+        allInPrice: round6(allIn),
+        poolPrice: round6(pool.price),
+        secondsLeft: pool.secondsLeft,
+        action,
+        reasons,
+        rules: plan.rules,
+      };
+      const decisionFile = `${dir}/decisions.json`;
+      const decisionSha = writeCanonical(decisionFile, {
+        schema: "oddsay.agent-lane.decisions/v1",
         market: state.market,
-        detail: { ...decision, action, decisionSha256: decisionSha },
+        commitmentsSha256: state.commitments.sha256,
+        decision,
+        noFillIfSkip: true,
       });
+      state.decisionB = decision;
+      state.decisions = { file: decisionFile, sha256: decisionSha };
+      log(
+        `B committed ${action} at all-in ${decision.allInPrice} (declared ${B_DECLARED_USDC} mUSDC)`,
+      );
+      if (action === "BUY") {
+        const fill = await swapFor(
+          conn,
+          clientB,
+          walletB,
+          marketPk,
+          market,
+          "B",
+          side,
+          amount,
+          ledger,
+          state,
+          save,
+        );
+        state.fillB = fill;
+        log(`B filled: tx ${fill.signature.slice(0, 16)}…`);
+      } else {
+        ledger.append({
+          ts,
+          actor: "rule-bot",
+          action: "requote-commit",
+          agent: "B",
+          market: state.market,
+          detail: { ...decision, action, decisionSha256: decisionSha },
+        });
+      }
+      state.phase = "decidedB";
+      save();
     }
-    state.phase = "decidedB";
-    save();
   }
 
   // ---- phase: settled ----
   if (state.phase === "decidedB") {
     if (state.endTs + 2 > nowSec()) await waitUntil(state.endTs + 2, log);
-    const market = await fetchMarket(clientCreator, marketPk);
-    const spot = await spotEvidence();
-    const open = state.inputs.spot.price;
-    const close = spot.point.price;
-    const outcome: Outcome = close >= open ? "UP" : "DOWN";
-    let resolveSignature: string | null = null;
-    let resolveBlockTime: number | null = null;
+    let market = await fetchMarket(clientCreator, marketPk);
+
+    if (!state.settlement) {
+      const spot = await spotEvidence({ expectedTs: state.endTs, toleranceSec: 120 });
+      const open = state.inputs.spot.price;
+      const close = spot.point.price;
+      const outcome: Outcome = close >= open ? "UP" : "DOWN";
+      state.settlement = {
+        openPrice: open,
+        openTs: state.inputs.spot.ts,
+        closePrice: close,
+        closeTs: spot.point.ts,
+        closeSource: spot.point.source,
+        crossCheck: spot.crossCheck
+          ? { source: spot.crossCheck.source, price: spot.crossCheck.price }
+          : null,
+        pyth: spot.pyth,
+        outcome,
+        resolved: false,
+        resolveSignature: null,
+        resolveBlockTime: null,
+        claims: [],
+        settledAt: nowSec(),
+        warnings: spot.warnings,
+      };
+      save();
+    }
+
+    const settlement = state.settlement;
+    const outcome = settlement.outcome;
+    let resolveSignature = settlement.resolveSignature;
+    let resolveBlockTime = settlement.resolveBlockTime;
     if (!market.resolved) {
-      log(`resolving ${outcome}: close ${close} vs open ${open}`);
-      resolveSignature = await clientCreator.send.resolveMarket(
-        marketPk,
-        outcome === "UP" ? "yes" : "no",
-      );
+      log(`resolving ${outcome}: close ${settlement.closePrice} vs open ${settlement.openPrice}`);
+      try {
+        resolveSignature = await clientCreator.send.resolveMarket(
+          marketPk,
+          outcome === "UP" ? "yes" : "no",
+        );
+      } catch (err) {
+        resolveSignature = await findMarketSignature(conn, creator, marketPk, settlement.settledAt);
+        if (!resolveSignature) throw err;
+      }
+      settlement.resolveSignature = resolveSignature;
+      save();
       try {
         const tx = await conn.getTransaction(resolveSignature, {
           maxSupportedTransactionVersion: 0,
@@ -687,25 +942,53 @@ export async function runRound(
       } catch {
         resolveBlockTime = null;
       }
-      ledger.append({
-        ts: nowSec(),
-        actor: "operator",
-        action: "resolve",
-        agent: null,
-        market: state.market,
-        detail: { outcome, open, close, source: spot.point.source },
-        signature: resolveSignature,
-      });
+      settlement.resolveBlockTime = resolveBlockTime;
+      if (!ledger.all().some((r) => r.signature === resolveSignature)) {
+        ledger.append({
+          ts: nowSec(),
+          actor: "operator",
+          action: "resolve",
+          agent: null,
+          market: state.market,
+          detail: {
+            outcome,
+            open: settlement.openPrice,
+            close: settlement.closePrice,
+            source: settlement.closeSource,
+          },
+          signature: resolveSignature,
+        });
+      }
+      save();
+    } else if (!resolveSignature) {
+      resolveSignature = await findMarketSignature(conn, creator, marketPk, state.endTs - 10);
+      settlement.resolveSignature = resolveSignature;
+      save();
     }
-    const claims: ClaimRecord[] = [];
+
+    market = await fetchMarket(clientCreator, marketPk);
+    if (market.resolved) {
+      const chainOutcome: Outcome | null =
+        market.winningSide === 0 ? "UP" : market.winningSide === 1 ? "DOWN" : null;
+      if (chainOutcome) {
+        assert(
+          chainOutcome === outcome,
+          `chain winner ${chainOutcome} differs from recorded outcome ${outcome}`,
+        );
+      }
+      settlement.resolved = true;
+    }
+    save();
+
     for (const [agent, client, kp] of [
       ["A", clientA, executorA],
       ["B", clientB, walletB],
     ] as const) {
+      if (settlement.claims.some((c) => c.agent === agent)) continue;
       const fill = agent === "A" ? state.fillA : state.fillB;
       const before = await mintBalance(conn, USDC_MINT, kp.publicKey);
       if (!fill) {
-        claims.push({
+        settlement.claims.push({
           agent,
           signature: null,
           claimed: false,
@@ -714,11 +997,37 @@ export async function runRound(
           usdcAfter: round6(before / 1e6),
           solAfter: await conn.getBalance(kp.publicKey),
         });
+        save();
         continue;
       }
-      const sig = await client.send.claimWinnings(marketPk);
+
+      if (state.pendingClaim && state.pendingClaim.agent !== agent) {
+        throw new Error(
+          `pending claim belongs to ${state.pendingClaim.agent}, refusing to start ${agent}`,
+        );
+      }
+      let sig: string | null = null;
+      if (state.pendingClaim) {
+        sig = await findMarketSignature(conn, kp, marketPk, state.pendingClaim.startedAt);
+        if (!sig && nowSec() - state.pendingClaim.startedAt < 180) {
+          throw new Error(
+            `pending ${agent} claim outcome is not yet visible; retry resume shortly`,
+          );
+        }
+        if (!sig) state.pendingClaim = null;
+      }
+      if (!sig) {
+        state.pendingClaim = { agent, startedAt: nowSec(), usdcBefore: before };
+        save();
+        try {
+          sig = await client.send.claimWinnings(marketPk);
+        } catch (err) {
+          save();
+          throw err;
+        }
+      }
       const after = await mintBalance(conn, USDC_MINT, kp.publicKey);
-      claims.push({
+      const claim: ClaimRecord = {
         agent,
         signature: sig,
         claimed: true,
@@ -726,44 +1035,32 @@ export async function runRound(
           fill.side === outcome
             ? "winning tokens redeemed at 1 mUSDC"
             : "losing tokens burned, 0 payout",
-        usdcBefore: round6(before / 1e6),
+        usdcBefore: round6((state.pendingClaim?.usdcBefore ?? before) / 1e6),
         usdcAfter: round6(after / 1e6),
         solAfter: await conn.getBalance(kp.publicKey),
-      });
-      ledger.append({
-        ts: nowSec(),
-        actor: agent === "A" ? "model-agent" : "rule-bot",
-        action: "claim",
-        agent,
-        market: state.market,
-        detail: {
-          side: fill.side,
-          outcome,
-          usdcBefore: round6(before / 1e6),
-          usdcAfter: round6(after / 1e6),
-        },
-        signature: sig,
-      });
+      };
+      settlement.claims.push(claim);
+      state.pendingClaim = null;
+      if (!ledger.all().some((r) => r.signature === sig)) {
+        ledger.append({
+          ts: nowSec(),
+          actor: agent === "A" ? "model-agent" : "rule-bot",
+          action: "claim",
+          agent,
+          market: state.market,
+          detail: {
+            side: fill.side,
+            outcome,
+            usdcBefore: claim.usdcBefore,
+            usdcAfter: claim.usdcAfter,
+          },
+          signature: sig,
+        });
+      }
+      save();
       log(`${agent} claimed: ${round6((after - before) / 1e6)} mUSDC`);
     }
-    state.settlement = {
-      openPrice: open,
-      openTs: state.inputs.spot.ts,
-      closePrice: close,
-      closeTs: spot.point.ts,
-      closeSource: spot.point.source,
-      crossCheck: spot.crossCheck
-        ? { source: spot.crossCheck.source, price: spot.crossCheck.price }
-        : null,
-      pyth: spot.pyth,
-      outcome,
-      resolved: true,
-      resolveSignature,
-      resolveBlockTime,
-      claims,
-      settledAt: nowSec(),
-      warnings: spot.warnings,
-    };
+    settlement.settledAt = nowSec();
     state.phase = "settled";
     save();
   }
@@ -857,16 +1154,27 @@ export async function runRound(
         "Ticket cost is the market's actual 4 mUSDC DOWN all-in quote at precommit. Tie goes to UP. " +
         "Pending packages/perp-shield (job7): reference arithmetic from the research spec, not a live perp hedge.",
     };
-    state.phase = "scored";
-    save();
-
-    const receipt = buildReceipt(state);
+    const receipt = buildReceipt(state, ledger.all());
     const receiptFile = `${dir}/receipt.json`;
     const receiptSha = writeCanonical(receiptFile, receipt);
     writeFileSync(`${dir}/receipt.sha256`, receiptSha + "\n", "utf8");
     updateScoreboard(o.outDir, state, scores);
+    state.phase = "scored";
+    save();
     log(`receipt ${receiptFile} sha256 ${receiptSha}`);
     return { state, receiptPath: receiptFile };
+  }
+
+  if (state.phase === "scored") {
+    const receiptFile = `${dir}/receipt.json`;
+    const shaFile = `${dir}/receipt.sha256`;
+    if (!existsSync(receiptFile) || !existsSync(shaFile)) {
+      const receipt = buildReceipt(state, ledger.all());
+      const receiptSha = writeCanonical(receiptFile, receipt);
+      writeFileSync(shaFile, receiptSha + "\n", "utf8");
+      if (state.scores) updateScoreboard(o.outDir, state, state.scores);
+      log(`repaired publication ${receiptFile} sha256 ${receiptSha}`);
+    }
   }
 
   return { state, receiptPath: `${dir}/receipt.json` };

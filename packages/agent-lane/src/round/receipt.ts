@@ -1,4 +1,6 @@
+import { canonicalJson, sha256Hex } from "../canonical";
 import type { AgentPlan } from "../commit";
+import type { Receipt as LedgerReceipt } from "../ledger";
 import type { FillRecord, RoundState } from "./state";
 
 /**
@@ -6,10 +8,14 @@ import type { FillRecord, RoundState } from "./state";
  * "what did each agent believe, what did it do, what did it cost,
  * and what was the score" for exactly one market.
  */
-export function buildReceipt(state: RoundState): Record<string, unknown> {
+export function buildReceipt(
+  state: RoundState,
+  ledgerEntries: LedgerReceipt[] = [],
+): Record<string, unknown> {
   const filled = [state.fillA, state.fillB].filter((f): f is FillRecord => Boolean(f));
   const filledText = filled.map((f) => `${f.agent}:${f.side}`).join(", ") || "none";
   const byAgent = (id: "A" | "B") => filled.find((f) => f.agent === id) ?? null;
+  const ledgerDigest = sha256Hex(canonicalJson(ledgerEntries));
 
   return {
     schema: "oddsay.agent-lane.receipt/v1",
@@ -56,6 +62,11 @@ export function buildReceipt(state: RoundState): Record<string, unknown> {
     shield: state.shield ?? null,
     model: state.modelCard ?? null,
     evidence: {
+      ledger: {
+        file: `receipts/${state.market}/ledger.json`,
+        entries: ledgerEntries.length,
+        sha256: ledgerDigest,
+      },
       explorer: {
         market: `https://solscan.io/account/${state.market}?cluster=devnet`,
         marketCreation: `https://solscan.io/tx/${state.createdSignature}?cluster=devnet`,

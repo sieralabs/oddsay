@@ -48,6 +48,27 @@ export interface ClaimRecord {
   solAfter: number;
 }
 
+export interface PendingSwapRecord {
+  agent: "A" | "B";
+  side: Side2;
+  amountInMicro: number;
+  quoteOutMicro: number;
+  minOutMicro: number;
+  feeMicro: number;
+  mint: string;
+  startedAt: number;
+  usdcBefore: number;
+  tokensBefore: number;
+  solBefore: number;
+  priceBefore: number;
+}
+
+export interface PendingClaimRecord {
+  agent: "A" | "B";
+  startedAt: number;
+  usdcBefore: number;
+}
+
 export interface SettlementRecord {
   openPrice: number;
   openTs: number;
@@ -128,7 +149,7 @@ export interface RoundState {
   createdSignature: string;
   startTs: number;
   endTs: number;
-  phase: "created" | "committed" | "filledA" | "decidedB" | "settled" | "scored";
+  phase: "creating" | "created" | "committed" | "filledA" | "decidedB" | "settled" | "scored";
   actors: {
     creator: { wallet: string; role: string };
     operator: { wallet: string; role: string };
@@ -144,6 +165,8 @@ export interface RoundState {
   fillA: FillRecord | null;
   decisionB: DecisionRecord | null;
   fillB: FillRecord | null;
+  pendingSwap: PendingSwapRecord | null;
+  pendingClaim: PendingClaimRecord | null;
   settlement: SettlementRecord | null;
   reserveImpact: {
     preTradePrice: number;

@@ -15,10 +15,22 @@ https://faucet.solana.com; the pm-AMM faucet supplies mUSDC only.`);
 }
 
 async function main() {
-  const [cmd, arg] = process.argv.slice(2);
+  const [cmd, ...args] = process.argv.slice(2);
   if (cmd === "run") {
+    let resume: string | undefined;
+    if (args.length > 0) {
+      if (args[0] !== "--resume") {
+        console.error("run accepts only --resume <market>");
+        return usage();
+      }
+      if (!args[1] || args[1].startsWith("--")) {
+        console.error("--resume requires a market address");
+        return usage();
+      }
+      resume = args[1];
+    }
     try {
-      const { state, receiptPath } = await runRound({ resume: arg });
+      const { state, receiptPath } = await runRound({ resume });
       const s = state.scores!;
       console.log("");
       console.log(`round ${state.market} (${s.outcome})`);
@@ -86,8 +98,8 @@ async function main() {
     return;
   }
   if (cmd === "verify") {
-    if (!arg) return usage();
-    const checks = verifyRound(arg);
+    if (!args[0]) return usage();
+    const checks = verifyRound(args[0]);
     for (const c of checks) console.log(`${c.ok ? "OK  " : "FAIL"} ${c.name} — ${c.detail}`);
     process.exit(checks.every((c) => c.ok) ? 0 : 1);
   }

@@ -25,7 +25,7 @@ export interface SizePlan {
 
 /**
  * Kelly on the binary market, capped by SIZE_LIMITS and the bankroll:
- *   f = kellyFraction · edge / odds,  odds = poolPrice if buying that side.
+ *   f = kellyFraction · edge / (1 - price), for a binary ticket bought at price.
  * Negative or sub-floor edge → no trade.
  */
 export function kellySize(inp: SizeInput): SizePlan | null {
@@ -35,7 +35,7 @@ export function kellySize(inp: SizeInput): SizePlan | null {
   if (price <= 0.001 || price >= 0.999) return null;
   const edge = pWin - price;
   if (edge < inp.edgeFloor) return null;
-  const fraction = (inp.kellyFraction * edge) / price;
+  const fraction = (inp.kellyFraction * edge) / (1 - price);
   let usdc = fraction * inp.bankrollUsdc;
   usdc = Math.min(usdc, SIZE_LIMITS.maxUsdc, inp.bankrollUsdc);
   if (usdc < SIZE_LIMITS.minUsdc) return null;
