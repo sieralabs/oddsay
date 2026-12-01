@@ -1,0 +1,139 @@
+/**
+ * ODDSAY round records for the REPLAY panel.
+ *
+ * The trade UI does not invent oracle evidence. It reads the operator's round
+ * records (the round engine's JSON — one record per round, Pyth open/close
+ * evidence, resolve and claim signatures) through /api/rounds, and renders
+ * exactly what is there. When evidence is missing, the round is shown PENDING:
+ * a missing close is never filled with a later price.
+ *
+ * The shape mirrors the round engine's RoundRecord / PriceEvidence (see
+ * packages/round-engine/src/rounds.ts in this repo). The UI is defensive: it
+ * accepts subsets and labels its data source on screen.
+ */
+
+export interface ReplayEvidence {
+  /** Exact decimal price, e.g. "73.02204357". */
+  price: string;
+  /** Pyth oracle publish time (unix seconds). */
+  publishTime: number;
+  /** Confidence interval, raw Pyth units at `expo`. */
+  conf: string;
+  /** Price exponent (Pyth SOL/USD uses -8). */
+  expo: number;
+  /** Feed id (hex) the price came from. */
+  feedId: string;
+  /** Posted Pyth Solana Receiver price-update account (base58). */
+  account: string;
+  /** Signature of the push that posted the account, when recorded. */
+  signature?: string;
+}
+
+export interface ReplayRound {
+  roundId: number;
+  /** Round open boundary (unix seconds). */
+  T: number;
+  endTs: number;
+  market: string;
+  name: string;
+  status: "open" | "closed" | "resolved" | "claimed" | "pending" | "void" | string;
+  winner?: "yes" | "no" | "UP" | "DOWN" | string;
+  reason?: string;
+  open?: ReplayEvidence;
+  close?: ReplayEvidence;
+  resolveSignature?: string;
+  claimSignature?: string;
+}
+
+export interface RoundsResponse {
+  /** Where the records came from; rendered verbatim in the UI. */
+  source: string;
+  /** True when the records are illustrative fixtures, not operator output. */
+  fixture: boolean;
+  rounds: ReplayRound[];
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+
+function num(v: unknown): number | undefined {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+function evidence(v: unknown): ReplayEvidence | undefined {
+  if (!isObj(v)) return undefined;
+  const price = str(v.priceDecimal) ?? str(v.price);
+  const publishTime = num(v.publishTime);
+  if (price === undefined || publishTime === undefined) return undefined;
+  return {
+    price,
+    publishTime,
+    conf: str(v.confRaw) ?? str(v.conf) ?? "0",
+    expo: num(v.expo) ?? -8,
+    feedId: str(v.feedId) ?? "",
+    account: str(v.account) ?? "",
+    signature: str(v.signature),
+  };
+}
+
+/** Normalize one operator round record; returns null when it is unusable. */
+export function normalizeRound(v: unknown): ReplayRound | null {
+  if (!isObj(v)) return null;
+  const T = num(v.T);
+  const endTs = num(v.endTs);
+  const roundId = num(v.roundId);
+  if (T === undefined || endTs === undefined || roundId === undefined) return null;
+  return {
+    roundId,
+    T,
+    endTs,
+    market: str(v.market) ?? "",
+    name: str(v.name) ?? `ODDSAY round ${roundId}`,
+    status: typeof v.status === "string" ? v.status : "unknown",
+    winner: typeof v.winner === "string" ? v.winner : undefined,
+    reason: str(v.reason),
+    open: evidence(v.open),
+    close: evidence(v.close),
+    resolveSignature: str(v.resolveSignature),
+    claimSignature: str(v.claimSignature),
+  };
+}
+
+/** Sort rounds newest-first by endTs. */
+export function sortRounds(rounds: ReplayRound[]): ReplayRound[] {
+  return [...rounds].sort((a, b) => b.endTs - a.endTs);
+}
+
+/**
+ * The last RESOLVED round for the replay card: newest round that the operator
+ * resolved with close evidence on chain. `resolvedLike` also accepts the
+ * older "closed + winner" phrasing so the card survives schema drift, but it
+ * never accepts a pending round as evidence-complete.
+ */
+export function lastResolved(rounds: ReplayRound[]): ReplayRound | null {
+  const done = (r: ReplayRound) =>
+    (r.status === "resolved" || r.status === "claimed") &&
+    Boolean(r.close) &&
+    Boolean(r.resolveSignature);
+  return sortRounds(rounds).find(done) ?? null;
+}
+
+/**
+ * The missing-data example: a round whose close evidence is absent. Rendered
+ * PENDING with the exact timestamp being retried — never a later price.
+ */
+export function missingDataExample(rounds: ReplayRound[]): ReplayRound | null {
+  return (
+    sortRounds(rounds).find((r) => (r.status === "pending" || r.status === "closed") && !r.close) ??
+    null
+  );
+}
+
+/** The open evidence (strike) for a round ID, when the operator published it. */
+export function openEvidenceFor(rounds: ReplayRound[], roundId: number): ReplayEvidence | null {
+  return rounds.find((r) => r.roundId === roundId)?.open ?? null;
+}

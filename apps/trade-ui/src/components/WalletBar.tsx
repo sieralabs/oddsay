@@ -1,0 +1,86 @@
+"use client";
+/**
+ * Wallet bar: the burner wallet's address and devnet balances, with status.
+ * LIVE badge — this is the visitor's real devnet wallet, funded by the
+ * pm-AMM faucet (1,000 mUSDC + 0.02 SOL per claim, once per wallet per hour).
+ */
+import { useState } from "react";
+import { shortAddress } from "@/lib/rounds";
+
+export interface WalletBarProps {
+  status: "loading" | "funding" | "ready" | "error";
+  error: string | null;
+  address: string | null;
+  sol: number | null;
+  usdc: number | null;
+  onReset: () => void;
+}
+
+export default function WalletBar({ status, error, address, sol, usdc, onReset }: WalletBarProps) {
+  const [confirmReset, setConfirmReset] = useState(false);
+  return (
+    <section className="card wallet" aria-label="Burner wallet">
+      <div className="wallet-head">
+        <div>
+          <div className="card-title">
+            Burner wallet <span className="badge live">LIVE</span>
+            <span className="badge net">DEVNET</span>
+          </div>
+          <div className="wallet-status">
+            {status === "loading" && "Creating your devnet wallet…"}
+            {status === "funding" && "Funding from the pm-AMM faucet (1,000 mUSDC + 0.02 SOL)…"}
+            {status === "ready" && (
+              <>
+                <span className="mono">{address}</span>
+                <span className="muted">
+                  {sol !== null ? `${sol.toFixed(4)} SOL` : "—"} ·{" "}
+                  {usdc !== null ? `${usdc.toFixed(2)} mUSDC` : "—"}
+                </span>
+              </>
+            )}
+            {status === "error" && <span className="error-text">{error ?? "funding failed"}</span>}
+          </div>
+        </div>
+        <div className="wallet-actions">
+          {status === "ready" && address && (
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => navigator.clipboard?.writeText(address).catch(() => {})}
+              title="Copy the wallet address"
+            >
+              Copy {shortAddress(address)}
+            </button>
+          )}
+          {confirmReset ? (
+            <button
+              type="button"
+              className="danger ghost"
+              onClick={() => {
+                setConfirmReset(false);
+                onReset();
+              }}
+            >
+              Confirm new wallet
+            </button>
+          ) : (
+            <button type="button" className="ghost" onClick={() => setConfirmReset(true)}>
+              New wallet
+            </button>
+          )}
+        </div>
+      </div>
+      <p className="fine">
+        No wallet install needed: the key lives in this browser (localStorage), devnet play money
+        only. Anyone with the key spends it — never reuse a burner on mainnet.
+      </p>
+      {status === "ready" && sol !== null && sol < 0.001 && (
+        <p className="pending">
+          The faucet sent no devnet SOL this time (its SOL reserve can run dry) — a trade needs
+          devnet SOL for fees and token accounts. Reload later to retry, or get devnet SOL from
+          faucet.solana.com for this address.
+        </p>
+      )}
+    </section>
+  );
+}
