@@ -10,8 +10,7 @@
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Connection, PublicKey } from "@solana/web3.js";
-import { PmAmmClient } from "@pm-amm/sdk";
+import type { PmAmmClient } from "@pm-amm/sdk";
 import {
   CACHE_DIR,
   MUSDC_MINT,
@@ -35,6 +34,7 @@ import type {
   SwapRecord,
 } from "./types";
 import { loadProofs, type ProofIndex } from "./proofStore";
+import { createPmAmmClient } from "./pmAmmClient";
 
 const CACHE_FILENAME = "oddsay-stats-cache.json";
 const MAX_SIGNATURES_PER_MARKET = 1000;
@@ -88,12 +88,7 @@ class StatsCollector {
   private persistQueued = false;
 
   constructor() {
-    const connection = new Connection(RPC_URL, { commitment: "confirmed" });
-    this.client = PmAmmClient.readOnly(
-      connection,
-      new PublicKey(PM_AMM_PROGRAM_ID),
-      new PublicKey(MUSDC_MINT),
-    );
+    this.client = createPmAmmClient(RPC_URL, PM_AMM_PROGRAM_ID, MUSDC_MINT);
     bindCoder(this.client);
     this.swapAccountNames = accountNamesOf(this.client, "swap");
     this.claimAccountNames = accountNamesOf(this.client, "claimWinnings");
