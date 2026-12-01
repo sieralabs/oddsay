@@ -4,12 +4,26 @@ import { parseProofRecord } from "./schema";
 import type { ProofRecord } from "./types";
 
 /**
- * One writer per file path, enforced in this process: a second store opened on
- * the same path fails instead of racing the first. Call close() to release the
- * claim (tests and short-lived tooling); a long-running service keeps one store
- * open for its lifetime.
+ * One writer per file path, enforced in this process and across processes:
+ * a second store opened on the same path fails instead of racing the first.
+ * The cross-process claim is a lockfile holding the owner's pid; a lock
+ * whose pid is no longer alive is stale (crashed owner) and is removed.
+ * Call close() to release the claim (tests and short-lived tooling); a
+ * long-running service keeps one store open for its lifetime.
  */
 const activeWriters = new Set<string>();
+
+/** True when the pid is a live process in this environment. */
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // ESRCH: no such process (stale lock). EPERM or anything else: the
+    // process exists or cannot be probed, so treat the lock as held.
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
 
 export interface ProofStore {
   get(roundId: string): ProofRecord | null;
@@ -43,17 +57,48 @@ export class MemoryProofStore implements ProofStore {
 /** JSON file backed store; one file holds every round. */
 export class JsonFileProofStore implements ProofStore {
   private readonly writerKey: string;
+  private readonly lockPath: string;
   private cache = new Map<string, ProofRecord>();
   private loaded = false;
   private writes = 0;
   private closed = false;
+  private holdsLock = false;
 
   constructor(private readonly filePath: string) {
     this.writerKey = resolve(filePath);
+    this.lockPath = `${this.writerKey}.lock`;
     if (activeWriters.has(this.writerKey)) {
       throw new Error(
         `proof store ${this.writerKey} already has an active writer; one writer per file path`,
       );
+    }
+    mkdirSync(dirname(this.writerKey), { recursive: true });
+    // Exclusive create: fails when another process already holds the lock.
+    // A stale lock (owner pid dead) is removed once, then retried.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        writeFileSync(this.lockPath, `${process.pid}\n`, { flag: "wx" });
+        this.holdsLock = true;
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt === 1) {
+          throw new Error(
+            `proof store ${this.writerKey} already has an active writer; one writer per file path`,
+          );
+        }
+        let ownerPid = Number.NaN;
+        try {
+          ownerPid = Number.parseInt(readFileSync(this.lockPath, "utf8").trim(), 10);
+        } catch {
+          ownerPid = Number.NaN;
+        }
+        if (!Number.isNaN(ownerPid) && pidAlive(ownerPid)) {
+          throw new Error(
+            `proof store ${this.writerKey} already has an active writer; one writer per file path`,
+          );
+        }
+        rmSync(this.lockPath, { force: true });
+      }
     }
     activeWriters.add(this.writerKey);
   }
@@ -69,6 +114,10 @@ export class JsonFileProofStore implements ProofStore {
     }
     this.closed = true;
     activeWriters.delete(this.writerKey);
+    if (this.holdsLock) {
+      this.holdsLock = false;
+      rmSync(this.lockPath, { force: true });
+    }
   }
 
   private assertOpen(): void {

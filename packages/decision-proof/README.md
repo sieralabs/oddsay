@@ -92,8 +92,12 @@ values, the status chain, the resolve memo and the keeper's winner.
 Trust:
 
 - `mode: 'live'` requires `trustedPublisherKeys` (the Pyth Pro publisher set),
-  a non-synthetic resolve tx confirmed finalised on devnet, a matching memo,
-  and live provenance. Any gap returns `ok: false`.
+  a non-synthetic resolve tx whose evidence memo was confirmed on devnet
+  (pass the result of `checkResolveMemo` as `options.resolveTxMemo`), a
+  matching memo, and live provenance. Any gap returns `ok: false`. There is
+  no caller-supplied boolean: a bare `true` cannot stand in for the memo
+  check. The result reports `resolveTx.memoConfirmed` (memo evidence only),
+  never settlement proof.
 - `mode: 'replay'` accepts the declared `fixtureSigner` only, and the result is
   capped at `labelled-replay`. It never reads as live settlement.
 
@@ -111,8 +115,11 @@ whose SPL Memo instruction contains `oddsay:evidence:<hash>`. Memo text is read
 only from instructions of the SPL Memo program — jsonParsed text or base58
 `data` decoded — never from program logs. It answers "did this transaction
 carry the evidence memo"; it does not verify a settlement instruction, because
-no settlement program ABI is defined in this repo. Treat
-`resolveTxVerified: true` as caller-attested memo evidence.
+no settlement program ABI is defined in this repo. Pass its result to
+`verifyProofRecord` as `options.resolveTxMemo`; live mode requires
+`memoMatched` and reports `resolveTx.memoConfirmed`. Memo confirmation is
+not settlement proof: it does not establish the settlement program, the
+authorized signer, the round account, or the settled winner.
 `HttpSolanaRpc` is a minimal JSON-RPC client with a request timeout covering
 the body read; pass any `RpcTransport` (including a stub) for tests.
 
@@ -140,9 +147,13 @@ nor the trade. `renderReceipt` produces the text block shown by the trade UI.
 
 `MemoryProofStore` and `JsonFileProofStore` deep-copy on write and read, so a
 caller cannot mutate a stored record. The JSON store allows one writer per file
-path per process: a second `new JsonFileProofStore(path)` throws until the
-first calls `close()`. Only a missing file means an empty store (any other read
-or parse error throws); every `put` merges the current disk snapshot and
+path, in this process and across processes: a second `new JsonFileProofStore(path)`
+throws until the first calls `close()`. The cross-process claim is a lockfile
+(`<file>.lock`) holding the owner's pid; a lock whose pid is dead is stale and
+is removed. A closed store rejects `get`/`put`/`list`, and a repeated
+`close()` is a no-op that cannot release a newer writer's claim. Only a
+missing file means an empty store (any other read or parse error throws,
+including a malformed entry); every `put` merges the current disk snapshot and
 replaces the file via a temp file + rename, so a failed write leaves the
 previous file and the published cache intact.
 

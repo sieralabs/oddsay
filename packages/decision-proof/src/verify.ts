@@ -182,12 +182,12 @@ export function verifyProofRecord(value: unknown, options: VerifyOptions = {}): 
         reasons.push(
           failure("RESOLVE_TX_UNVERIFIED", "resolution.resolveTx", "synthetic fixture transaction"),
         );
-      } else if (options.resolveTxVerified !== true) {
+      } else if (options.resolveTxMemo?.memoMatched !== true) {
         reasons.push(
           failure(
             "RESOLVE_TX_UNVERIFIED",
             "resolution.resolveTx",
-            "resolve tx was not confirmed on devnet",
+            "resolve tx memo was not confirmed on devnet",
           ),
         );
       }
@@ -265,7 +265,7 @@ export function verifyProofRecord(value: unknown, options: VerifyOptions = {}): 
     proofHash,
     resolveTx: {
       signature: resolveTx?.signature ?? "",
-      onChainVerified: mode === "live" && options.resolveTxVerified === true,
+      memoConfirmed: mode === "live" && options.resolveTxMemo?.memoMatched === true,
     },
   };
 }

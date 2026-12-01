@@ -46,6 +46,13 @@ export interface Receipt {
 /**
  * Build the per-round receipt: forecast quality (Brier) and money (PnL) stay
  * in separate sections so neither can dress up the other.
+ *
+ * Trust boundary: `verify` must be a VerifyOk returned by verifyProofRecord
+ * for this exact record. This function checks that the verdict names the
+ * record's recomputed proof hash, but it cannot prove the verifier issued
+ * the verdict. A caller that fabricates a VerifyOk (or accepts one across
+ * an untrusted boundary) can publish an unauthenticated live label, winner,
+ * and scores. Only pass verdicts your own verifier produced.
  */
 export function buildReceipt(
   record: ProofRecord,

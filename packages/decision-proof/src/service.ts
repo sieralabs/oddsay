@@ -112,6 +112,17 @@ export class DecisionProofService {
     if (record.status !== "evidence_verified") {
       throw new DecisionProofError("STATUS_CHAIN_INVALID", `${record.status} cannot be resolved`);
     }
+    // A resolve may not be persisted with a memo that does not anchor this
+    // round's evidence: the memo is the on-chain link between the resolve
+    // transaction and the signed payloads. Without it, a later verifier
+    // cannot tell this resolve apart from any other transaction.
+    const expectedMemo = `oddsay:evidence:${computeEvidenceHash(record)}`;
+    if (input.resolveTx.proofMemo === null || !input.resolveTx.proofMemo.includes(expectedMemo)) {
+      throw new DecisionProofError(
+        "RESOLVE_TX_UNVERIFIED",
+        "resolveTx.proofMemo does not anchor this round's evidence hash",
+      );
+    }
     const next: ProofRecord = {
       ...record,
       status: "authority_resolved",

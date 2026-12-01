@@ -184,8 +184,10 @@ export interface ResolveMemoCheck {
  * expected evidence memo in an SPL Memo instruction. It does NOT prove that
  * the transaction invoked a settlement program or settled the round and
  * winner — no settlement instruction layout is defined in this repo, so no
- * such binding check can be added. Treat the result as memo evidence only;
- * verifyProofRecord keeps resolveTxVerified caller-attested.
+ * such binding check can be added. Treat the result as memo evidence only.
+ * verifyProofRecord consumes this result (options.resolveTxMemo) instead of
+ * a bare boolean, so a live "verified-live" result always rests on a real
+ * RPC memo check, never on a caller-attested flag.
  */
 export async function checkResolveMemo(
   signature: string,

@@ -1,4 +1,5 @@
 export type Winner = "UP" | "DOWN";
+import type { ResolveMemoCheck } from "./resolve-tx";
 export type Network = "solana-devnet";
 export type ProofStatus = "closed" | "evidence_verified" | "authority_resolved" | "claimed";
 export type ProvenanceKind = "live" | "labelled-replay";
@@ -140,7 +141,7 @@ export interface VerifyOk {
   close: EvidenceSummary;
   evidenceHash: string;
   proofHash: string;
-  resolveTx: { signature: string; onChainVerified: boolean };
+  resolveTx: { signature: string; memoConfirmed: boolean };
 }
 
 export interface VerifyFail {
@@ -160,8 +161,14 @@ export interface VerifyOptions {
   mode?: VerifyMode;
   /** Pyth Pro publisher public keys (hex) trusted for live settlement. */
   trustedPublisherKeys?: readonly string[];
-  /** Result of an on-chain resolve-tx check performed by the service. */
-  resolveTxVerified?: boolean;
+  /**
+   * Memo evidence for the resolve transaction, produced by checkResolveMemo
+   * (finalized, successful tx whose SPL Memo carries the expected memo).
+   * Live mode requires memoMatched. This is memo evidence only: it does NOT
+   * prove the transaction invoked a settlement program or settled the round
+   * and winner, because no settlement instruction layout is defined here.
+   */
+  resolveTxMemo?: ResolveMemoCheck;
   /** Expected memo on the resolve transaction; checked when set. */
   expectedProofMemo?: string;
 }

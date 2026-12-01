@@ -8,7 +8,7 @@
  * this environment does not have.
  */
 import { Buffer } from "node:buffer";
-import { unlinkSync, writeFileSync } from "node:fs";
+import { unlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -361,7 +361,7 @@ function checkHardening(): void {
   const liveOk = verifyProofRecord(liveShaped, {
     mode: "live",
     trustedPublisherKeys: [base.fixtureSigner],
-    resolveTxVerified: true,
+    resolveTxMemo: { memoMatched: true, slot: 7 },
   });
   check(
     "a live-shaped record verifies with a trusted key and an anchored memo",
@@ -371,11 +371,21 @@ function checkHardening(): void {
   const untrusted = verifyProofRecord(liveShaped, {
     mode: "live",
     trustedPublisherKeys: [],
-    resolveTxVerified: true,
+    resolveTxMemo: { memoMatched: true, slot: 7 },
   }) as VerifyFail;
   check(
     "the same record is refused without the publisher key",
     untrusted.reasons.some((reason) => reason.code === "SIGNER_UNTRUSTED"),
+  );
+
+  const noEvidence = verifyProofRecord(liveShaped, {
+    mode: "live",
+    trustedPublisherKeys: [base.fixtureSigner],
+    resolveTxMemo: { memoMatched: false, reason: "no rpc transport configured" },
+  }) as VerifyFail;
+  check(
+    "a live record is refused when the resolve memo was not confirmed on devnet",
+    noEvidence.reasons.some((reason) => reason.code === "RESOLVE_TX_UNVERIFIED"),
   );
 
   const noMemo = JSON.parse(JSON.stringify(liveShaped)) as typeof liveShaped;
@@ -384,7 +394,7 @@ function checkHardening(): void {
   const noMemoResult = verifyProofRecord(noMemo, {
     mode: "live",
     trustedPublisherKeys: [base.fixtureSigner],
-    resolveTxVerified: true,
+    resolveTxMemo: { memoMatched: true, slot: 7 },
   }) as VerifyFail;
   check(
     "a live resolve without an evidence memo is refused",
@@ -501,6 +511,7 @@ function checkHardening(): void {
 
   const storeFile = join(tmpdir(), `oddsay-proof-store-${process.pid}.json`);
   const storeA = new JsonFileProofStore(storeFile);
+  check("the store holds a lockfile while open", existsSync(`${storeFile}.lock`));
   storeA.put(base.record);
   let secondWriterRefused = false;
   try {
@@ -551,6 +562,7 @@ function checkHardening(): void {
   }
   check("a repeated close() cannot release the new writer's claim", thirdWriterRefused);
   reopened.close();
+  check("the lockfile is removed after close", !existsSync(`${storeFile}.lock`));
   writeFileSync(storeFile, "{not json");
   let corruptRefused = false;
   const corruptStore = new JsonFileProofStore(storeFile);
