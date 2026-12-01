@@ -12,9 +12,10 @@ transaction indexer).
 
 **Numbers from chain.** Unique participating wallets (reported as wallets,
 never as unique humans — swap signers plus liquidity depositors), swap count,
-mUSDC volume (the USDC leg of every swap), the 2% fee actually transferred to
-the `daoUsdc` / `creatorUsdc` token accounts (with the 50/50 protocol/creator
-split), and rounds by state.
+mUSDC volume (the gross USDC leg of every swap), the actual fee amounts
+transferred to the `daoUsdc` / `creatorUsdc` token accounts (reported separately,
+not inferred as an exact percentage or an exactly equal split), and rounds by
+state.
 
 **Cohort split.** Every figure splits three ways — builder wallets /
 agent wallets / external testers — from the explicit wallet lists in
