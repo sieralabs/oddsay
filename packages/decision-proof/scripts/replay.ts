@@ -12,6 +12,7 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  DecisionProofError,
   DecisionProofService,
   FIXTURE_NOTE,
   JsonFileProofStore,
@@ -536,6 +537,50 @@ function checkLifecycle(): void {
     duplicate = true;
   }
   check("a duplicate round is refused", duplicate);
+
+  const earlyService = new DecisionProofService({ store: new MemoryProofStore() });
+  const earlyOpenAtUs = OPEN_AT_US + 1_800_000_000_000n;
+  const earlyCreated = earlyService.createRound({
+    openAtUs: earlyOpenAtUs,
+    provenance: {
+      kind: "labelled-replay",
+      note: FIXTURE_NOTE,
+      retrieval: null,
+      fixtureSigner: createReplayRound().fixtureSigner,
+    },
+  });
+  let earlyResolveRefused = false;
+  try {
+    earlyService.resolve(earlyCreated.roundId, {
+      keeperWinner: "UP",
+      resolveTx: {
+        signature: "3".repeat(64),
+        network: "solana-devnet",
+        proofMemo: `oddsay:evidence:${"0".repeat(64)}`,
+        synthetic: true,
+      },
+    });
+  } catch (error) {
+    earlyResolveRefused =
+      error instanceof DecisionProofError && error.code === "STATUS_CHAIN_INVALID";
+  }
+  check("resolving before evidence is refused", earlyResolveRefused);
+
+  earlyService.attachEvidence(earlyCreated.roundId, {
+    open: buildFeedEvidence({ channelTimestampUs: earlyOpenAtUs, priceMantissa: 14_231_000_000n }),
+    close: buildFeedEvidence({
+      channelTimestampUs: earlyOpenAtUs + 900_000_000n,
+      priceMantissa: 14_502_600_000n,
+    }),
+  });
+  let earlyClaimRefused = false;
+  try {
+    earlyService.claim(earlyCreated.roundId, "4".repeat(64));
+  } catch (error) {
+    earlyClaimRefused =
+      error instanceof DecisionProofError && error.code === "STATUS_CHAIN_INVALID";
+  }
+  check("claiming before resolution is refused", earlyClaimRefused);
 }
 
 async function main(): Promise<void> {

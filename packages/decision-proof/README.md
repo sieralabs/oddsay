@@ -19,7 +19,7 @@ It is a library plus a self-checking replay. It does not write to chain.
 ```bash
 npm install                      # at the repo root (workspaces)
 npm run typecheck -w @oddsay/decision-proof
-npm test         -w @oddsay/decision-proof   # the end-to-end check: 65 self-checks, exits non-zero on failure
+npm test         -w @oddsay/decision-proof   # the end-to-end check: 67 self-checks, exits non-zero on failure
 ```
 
 `npm test` (also `npm run demo`) is the committed end-to-end check: real Pyth
