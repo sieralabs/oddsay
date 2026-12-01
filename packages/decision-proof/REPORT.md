@@ -27,7 +27,7 @@ source is a fixture.
 
 ## What is verified
 
-`npm test -w @oddsay/decision-proof` — 70 checks, exit 0:
+`npm test -w @oddsay/decision-proof` — 84 checks, exit 0:
 
 - **Real Pyth Pro publisher vectors** (from `pyth-network/pyth-lazer-public`,
   `contracts/solana/.../tests/test1.rs`) decode and their ed25519 signatures
@@ -68,8 +68,13 @@ source is a fixture.
 - **Resolve memo**: `oddsay:evidence:<hash>` required and checked in live mode,
   refused on mismatch, on a missing memo, on a failed transaction, or when the
   transaction is missing. `checkResolveMemo` is memo-only evidence: it does not
-  prove a settlement instruction ran (no settlement ABI exists in this repo),
-  so `resolveTxVerified` stays caller-attested.
+  prove a settlement instruction ran (no settlement ABI exists in this repo).
+  Its result is bound to the transaction signature and the memo it matched
+  (`options.resolveTxMemo`); live mode refuses a memo result for a different
+  transaction or a different round, so no caller-supplied boolean stands in
+  for the check. The service also refuses a resolve whose keeper winner
+  contradicts the signed payloads, and a resolve whose memo does not anchor
+  this round's evidence hash.
 - Root `npm run typecheck`: exit 0.
 
 ## What is NOT verified
@@ -110,7 +115,9 @@ source is a fixture.
    `provenance.kind = "live"` and `retrieval.authenticated = true`.
 4. Resolve on devnet with the memo from `service.memoFor(roundId)`; confirm it
    through `checkResolveMemo` (memo-only evidence; see the limits above).
-5. Run `verifyProofRecord(record, { mode: 'live', trustedPublisherKeys, resolveTxVerified: true })`
+5. Confirm the resolve memo through `checkResolveMemo` and pass its result
+   as `options.resolveTxMemo` to
+   `verifyProofRecord(record, { mode: 'live', trustedPublisherKeys, resolveTxMemo })`,
    and record the result here.
 
 Until then every card, receipt and demo output says labelled replay.
@@ -141,6 +148,17 @@ All 19 findings are fixed and covered by replay checks:
   error allowlist (m8); confidence uses exact integer comparison, so 50 bps
   passes and 50.9 is rejected (m9); `publisherCount` is compared directly,
   `null` included (m10).
+
+## Follow-up rounds (CodeRabbit re-review)
+
+- The live verifier binds memo evidence to the resolve transaction signature
+  and to this round's memo; a memo result for another transaction or round is
+  refused (`RESOLVE_TX_UNVERIFIED`).
+- The JSON store's cross-process lock is reclaimed atomically (rename aside,
+  inspect, restore if alive/unknown); a lockfile with unknown ownership is
+  never deleted as stale, and `put()` refuses to write if the lock was lost.
+- `service.resolve()` refuses a keeper winner that contradicts the signed
+  payloads (`CLAIM_MISMATCH`) instead of persisting it.
 
 ## Known gaps
 

@@ -6,6 +6,7 @@ import {
   SETTLEMENT_CHANNEL_ID,
   SOL_USD_FEED_ID,
   USDC_MINT,
+  decideWinner,
   roundIdFor,
 } from "./rule";
 import {
@@ -111,6 +112,21 @@ export class DecisionProofService {
     const record = this.require(roundId);
     if (record.status !== "evidence_verified") {
       throw new DecisionProofError("STATUS_CHAIN_INVALID", `${record.status} cannot be resolved`);
+    }
+    // The keeper's winner must match the signed payloads: a resolve that
+    // records a different winner than the evidence proves is a claim the
+    // verifier would reject, so fail here instead of persisting it.
+    const openEvidence = record.evidence.open;
+    const closeEvidence = record.evidence.close;
+    if (openEvidence === null || closeEvidence === null) {
+      throw new DecisionProofError("EVIDENCE_MISSING", "evidence_verified record has no evidence");
+    }
+    const recomputedWinner = decideWinner(openEvidence.price, closeEvidence.price);
+    if (input.keeperWinner !== recomputedWinner) {
+      throw new DecisionProofError(
+        "CLAIM_MISMATCH",
+        `keeper claimed ${input.keeperWinner}, signed payloads give ${recomputedWinner}`,
+      );
     }
     // A resolve may not be persisted with a memo that does not anchor this
     // round's evidence: the memo is the on-chain link between the resolve

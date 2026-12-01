@@ -190,6 +190,25 @@ export function verifyProofRecord(value: unknown, options: VerifyOptions = {}): 
             "resolve tx memo was not confirmed on devnet",
           ),
         );
+      } else if (options.resolveTxMemo.signature !== resolveTx.signature) {
+        reasons.push(
+          failure(
+            "RESOLVE_TX_UNVERIFIED",
+            "resolution.resolveTx",
+            "memo check was for a different transaction",
+          ),
+        );
+      } else if (
+        options.resolveTxMemo.memo === undefined ||
+        !options.resolveTxMemo.memo.includes(`oddsay:evidence:${evidenceHash}`)
+      ) {
+        reasons.push(
+          failure(
+            "RESOLVE_TX_UNVERIFIED",
+            "resolution.resolveTx",
+            "memo check was for a different round",
+          ),
+        );
       }
       if (resolveTx.proofMemo === null) {
         reasons.push(

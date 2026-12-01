@@ -177,6 +177,14 @@ export interface ResolveMemoCheck {
   memoMatched: boolean;
   reason?: string;
   slot?: number;
+  /**
+   * The transaction signature this check was run against, and the expected
+   * memo it matched. A verifier must confirm both belong to the record it
+   * is checking: without them a memo result for transaction A could be
+   * reused to vouch for record B.
+   */
+  signature?: string;
+  memo?: string;
 }
 
 /**
@@ -212,7 +220,7 @@ export async function checkResolveMemo(
     if (!(tx.memoText ?? "").includes(expectedMemo)) {
       return { memoMatched: false, reason: `memo does not contain ${expectedMemo}` };
     }
-    return { memoMatched: true, slot: tx.slot };
+    return { memoMatched: true, slot: tx.slot, signature, memo: expectedMemo };
   } catch (error) {
     return { memoMatched: false, reason: error instanceof Error ? error.message : "rpc error" };
   }

@@ -74,7 +74,7 @@ export class JsonFileProofStore implements ProofStore {
     }
     mkdirSync(dirname(this.writerKey), { recursive: true });
     // Exclusive create: fails when another process already holds the lock.
-    // A stale lock (owner pid dead) is removed once, then retried.
+    // A stale lock (owner pid dead) is reclaimed atomically, then retried.
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         writeFileSync(this.lockPath, `${process.pid}\n`, { flag: "wx" });
@@ -86,18 +86,40 @@ export class JsonFileProofStore implements ProofStore {
             `proof store ${this.writerKey} already has an active writer; one writer per file path`,
           );
         }
-        let ownerPid = Number.NaN;
+        // Atomically move the existing lock aside: only one contender wins
+        // the rename, so two processes cannot both decide it is stale and
+        // delete a live writer's lock.
+        const stalePath = `${this.lockPath}.stale-${process.pid}`;
         try {
-          ownerPid = Number.parseInt(readFileSync(this.lockPath, "utf8").trim(), 10);
+          renameSync(this.lockPath, stalePath);
         } catch {
-          ownerPid = Number.NaN;
+          continue; // another contender moved it first; retry acquisition
         }
-        if (!Number.isNaN(ownerPid) && pidAlive(ownerPid)) {
-          throw new Error(
-            `proof store ${this.writerKey} already has an active writer; one writer per file path`,
-          );
+        // Inspect the owner pid from OUR private copy of the lock.
+        let content = "";
+        try {
+          content = readFileSync(stalePath, "utf8");
+        } catch {
+          content = "";
         }
-        rmSync(this.lockPath, { force: true });
+        const ownerPid = Number.parseInt(content.trim(), 10);
+        if (!Number.isNaN(ownerPid) && !pidAlive(ownerPid)) {
+          // Positively dead owner: discard the stale lock and retry.
+          rmSync(stalePath, { force: true });
+          continue;
+        }
+        // Owner alive or unknown (empty/unreadable lockfile): never delete a
+        // lock we cannot prove is stale. Restore the original lock if no
+        // replacement appeared, then refuse.
+        try {
+          writeFileSync(this.lockPath, content, { flag: "wx" });
+        } catch {
+          // A replacement lock exists; leave it alone.
+        }
+        rmSync(stalePath, { force: true });
+        throw new Error(
+          `proof store ${this.writerKey} already has an active writer; one writer per file path`,
+        );
       }
     }
     activeWriters.add(this.writerKey);
@@ -123,6 +145,23 @@ export class JsonFileProofStore implements ProofStore {
   private assertOpen(): void {
     if (this.closed) {
       throw new Error(`proof store ${this.writerKey} is closed`);
+    }
+  }
+
+  /**
+   * The lockfile must still name this process. If another writer replaced
+   * it (or it vanished), this instance lost the single-writer claim and
+   * must not write: a silent double writer could drop accepted rounds.
+   */
+  private assertOwnsLock(): void {
+    let content = "";
+    try {
+      content = readFileSync(this.lockPath, "utf8");
+    } catch {
+      content = "";
+    }
+    if (content.trim() !== String(process.pid)) {
+      throw new Error(`proof store ${this.writerKey} lost its writer lock`);
     }
   }
 
@@ -176,6 +215,7 @@ export class JsonFileProofStore implements ProofStore {
 
   put(record: ProofRecord): void {
     this.assertOpen();
+    this.assertOwnsLock();
     this.load();
     const stored = snapshot(record);
     // Merge into a fresh read so a concurrent writer's rounds are not lost,

@@ -8,7 +8,7 @@
  * this environment does not have.
  */
 import { Buffer } from "node:buffer";
-import { unlinkSync, writeFileSync, existsSync } from "node:fs";
+import { rmSync, unlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -361,7 +361,7 @@ function checkHardening(): void {
   const liveOk = verifyProofRecord(liveShaped, {
     mode: "live",
     trustedPublisherKeys: [base.fixtureSigner],
-    resolveTxMemo: { memoMatched: true, slot: 7 },
+    resolveTxMemo: { memoMatched: true, slot: 7, signature: "1".repeat(64), memo: baseMemo },
   });
   check(
     "a live-shaped record verifies with a trusted key and an anchored memo",
@@ -371,11 +371,35 @@ function checkHardening(): void {
   const untrusted = verifyProofRecord(liveShaped, {
     mode: "live",
     trustedPublisherKeys: [],
-    resolveTxMemo: { memoMatched: true, slot: 7 },
+    resolveTxMemo: { memoMatched: true, slot: 7, signature: "1".repeat(64), memo: baseMemo },
   }) as VerifyFail;
   check(
     "the same record is refused without the publisher key",
     untrusted.reasons.some((reason) => reason.code === "SIGNER_UNTRUSTED"),
+  );
+
+  const wrongSig = verifyProofRecord(liveShaped, {
+    mode: "live",
+    trustedPublisherKeys: [base.fixtureSigner],
+    resolveTxMemo: { memoMatched: true, slot: 7, signature: "2".repeat(64), memo: baseMemo },
+  }) as VerifyFail;
+  check(
+    "a memo result for a different transaction cannot vouch for this record",
+    wrongSig.reasons.some((reason) => reason.code === "RESOLVE_TX_UNVERIFIED"),
+  );
+  const wrongMemo = verifyProofRecord(liveShaped, {
+    mode: "live",
+    trustedPublisherKeys: [base.fixtureSigner],
+    resolveTxMemo: {
+      memoMatched: true,
+      slot: 7,
+      signature: "1".repeat(64),
+      memo: "oddsay:evidence:deadbeef",
+    },
+  }) as VerifyFail;
+  check(
+    "a memo result for a different round cannot vouch for this record",
+    wrongMemo.reasons.some((reason) => reason.code === "RESOLVE_TX_UNVERIFIED"),
   );
 
   const noEvidence = verifyProofRecord(liveShaped, {
@@ -394,7 +418,7 @@ function checkHardening(): void {
   const noMemoResult = verifyProofRecord(noMemo, {
     mode: "live",
     trustedPublisherKeys: [base.fixtureSigner],
-    resolveTxMemo: { memoMatched: true, slot: 7 },
+    resolveTxMemo: { memoMatched: true, slot: 7, signature: "1".repeat(64), memo: baseMemo },
   }) as VerifyFail;
   check(
     "a live resolve without an evidence memo is refused",
@@ -563,6 +587,28 @@ function checkHardening(): void {
   check("a repeated close() cannot release the new writer's claim", thirdWriterRefused);
   reopened.close();
   check("the lockfile is removed after close", !existsSync(`${storeFile}.lock`));
+  // An empty lockfile has unknown ownership: it must be treated as held,
+  // never deleted as stale.
+  const unknownFile = join(tmpdir(), `oddsay-proof-store-unknown-${process.pid}.json`);
+  writeFileSync(`${unknownFile}.lock`, "", { flag: "wx" });
+  let unknownRefused = false;
+  try {
+    new JsonFileProofStore(unknownFile);
+  } catch {
+    unknownRefused = true;
+  }
+  check(
+    "a lockfile with unknown ownership is refused, never deleted as stale",
+    unknownRefused && existsSync(`${unknownFile}.lock`),
+  );
+  rmSync(`${unknownFile}.lock`, { force: true });
+  // A lock whose owner pid is dead is stale and is reclaimed.
+  const staleFile = join(tmpdir(), `oddsay-proof-store-stale-${process.pid}.json`);
+  writeFileSync(`${staleFile}.lock`, "99999999\n", { flag: "wx" });
+  const staleStore = new JsonFileProofStore(staleFile);
+  staleStore.put(base.record);
+  check("a stale lock (dead owner pid) is reclaimed", staleStore.get(base.record.roundId) !== null);
+  staleStore.close();
   writeFileSync(storeFile, "{not json");
   let corruptRefused = false;
   const corruptStore = new JsonFileProofStore(storeFile);
