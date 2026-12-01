@@ -22,7 +22,7 @@ export interface LiveRoundProps {
   amountStr: string;
   onAmountChange: (v: string) => void;
   /** Exact token guard set by Perp Shield; null = default 1% slippage bound. */
-  minTokensGuard: number | null;
+  minTokensGuard: { side: "UP" | "DOWN"; minTokens: number } | null;
   busy: "UP" | "DOWN" | null;
   onBuy: (side: "UP" | "DOWN") => void;
   disabled: boolean;
@@ -131,19 +131,19 @@ export default function LiveRound({
                 </span>
                 <span role="cell">
                   {formatMusdc(
-                    minTokensGuard
-                      ? Math.floor(minTokensGuard * Number(MICROS))
+                    minTokensGuard?.side === "UP"
+                      ? Math.floor(minTokensGuard.minTokens * Number(MICROS))
                       : minOutput(quotes.up, DEFAULT_SLIPPAGE_BPS),
                   )}
-                  {minTokensGuard ? " (guard)" : " (1% slippage)"}
+                  {minTokensGuard?.side === "UP" ? " (guard)" : " (1% slippage)"}
                 </span>
                 <span role="cell">
                   {formatMusdc(
-                    minTokensGuard
-                      ? Math.floor(minTokensGuard * Number(MICROS))
+                    minTokensGuard?.side === "DOWN"
+                      ? Math.floor(minTokensGuard.minTokens * Number(MICROS))
                       : minOutput(quotes.down, DEFAULT_SLIPPAGE_BPS),
                   )}
-                  {minTokensGuard ? " (guard)" : " (1% slippage)"}
+                  {minTokensGuard?.side === "DOWN" ? " (guard)" : " (1% slippage)"}
                 </span>
               </div>
               <div className="quote-row" role="row">

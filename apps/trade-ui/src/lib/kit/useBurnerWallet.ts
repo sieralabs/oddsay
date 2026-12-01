@@ -12,7 +12,7 @@
  *
  * DEVNET ONLY: see burner.ts.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Connection, Keypair } from "@solana/web3.js";
 import type { PmAmmClient } from "@pm-amm/sdk";
 import {
@@ -36,6 +36,13 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
   const [balances, setBalances] = useState<Balances | null>(null);
   const [status, setStatus] = useState<BurnerStatus>("loading");
   const [error, setError] = useState<string | null>(null);
+  const keypairRef = useRef<Keypair | null>(null);
+  const refreshSeq = useRef(0);
+
+  useEffect(() => {
+    keypairRef.current = keypair;
+    refreshSeq.current += 1;
+  }, [keypair]);
 
   // localStorage only exists in the browser: create/load after mount (SSR-safe).
   useEffect(() => setKeypair(loadOrCreateBurner(storageKey)), [storageKey]);
@@ -50,18 +57,24 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
     if (!keypair) return;
     let cancelled = false;
     setStatus("funding");
-    ensureFunded(connection, keypair.publicKey).then(({ balances, fund }) => {
-      if (cancelled) return;
-      setBalances(balances);
-      const empty = balances.sol === 0 || balances.usdc === 0;
-      if (fund && !fund.funded && empty) {
-        setError(fund.reason);
+    ensureFunded(connection, keypair.publicKey)
+      .then(({ balances, fund }) => {
+        if (cancelled) return;
+        setBalances(balances);
+        const empty = balances.sol === 0 || balances.usdc === 0;
+        if (fund && !fund.funded && empty) {
+          setError(fund.reason);
+          setStatus("error");
+        } else {
+          setError(null);
+          setStatus("ready");
+        }
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(e instanceof Error ? e.message : String(e));
         setStatus("error");
-      } else {
-        setError(null);
-        setStatus("ready");
-      }
-    });
+      });
     return () => {
       cancelled = true;
     };
@@ -69,7 +82,12 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
 
   /** Re-read balances (call after a trade). */
   const refresh = useCallback(async () => {
-    if (keypair) setBalances(await getBalances(connection, keypair.publicKey));
+    if (!keypair) return;
+    const wallet = keypair;
+    const seq = ++refreshSeq.current;
+    const next = await getBalances(connection, wallet.publicKey);
+    if (seq !== refreshSeq.current || keypairRef.current !== wallet) return;
+    setBalances(next);
   }, [connection, keypair]);
 
   // Keypair.publicKey is a getter that returns a NEW PublicKey on every access:

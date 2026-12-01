@@ -16,6 +16,14 @@ export interface WalletSnapshot {
   tickets: bigint;
 }
 
+/** Read a token balance; zero only when the token account itself is absent. */
+export async function tokenBalanceMicros(connection: Connection, ata: PublicKey): Promise<bigint> {
+  const account = await connection.getAccountInfo(ata);
+  if (account === null) return 0n;
+  const balance = await connection.getTokenAccountBalance(ata);
+  return BigInt(balance.value.amount);
+}
+
 export async function snapshotWallet(
   connection: Connection,
   owner: PublicKey,
@@ -24,14 +32,8 @@ export async function snapshotWallet(
   const usdcAta = getAssociatedTokenAddressSync(MUSDC_MINT, owner);
   const ticketAta = getAssociatedTokenAddressSync(ticketMint, owner);
   const [usdc, tickets] = await Promise.all([
-    connection
-      .getTokenAccountBalance(usdcAta)
-      .then((b) => BigInt(b.value.amount))
-      .catch(() => 0n),
-    connection
-      .getTokenAccountBalance(ticketAta)
-      .then((b) => BigInt(b.value.amount))
-      .catch(() => 0n),
+    tokenBalanceMicros(connection, usdcAta),
+    tokenBalanceMicros(connection, ticketAta),
   ]);
   return { mUsdc: usdc, tickets };
 }

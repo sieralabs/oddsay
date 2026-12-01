@@ -22,6 +22,7 @@ export interface ShieldPrefill {
   side: "UP" | "DOWN";
   amountMusdc: number;
   minTokens: number;
+  marketPda: string;
 }
 
 export interface PerpShieldPanelProps {
@@ -45,7 +46,9 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
 
   const openPrice = strikeNum ?? (Number(entry) || 100);
 
-  const shield = useMemo(() => {
+  const shield = useMemo<
+    (ReturnType<typeof sizeProtection> & { exactGrossMicro: number }) | null
+  >(() => {
     const size = Number(sizeSol);
     const entryPrice = Number(entry);
     if (
@@ -64,23 +67,26 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
       // then invert the curve for exactly that ticket count.
       const probeMicro = Math.max(1, Math.round(notional * 0.04 * Number(MICROS)));
       const probe = quoteSwap(account, direction, probeMicro);
-      const ticketPrice0 = probeMicro / probe.out / 1e6;
+      const ticketPrice0 = probeMicro / probe.out;
       const requested = Math.max(1, Math.round((notional * 0.04) / ticketPrice0));
       const grossMicro = amountInForTokens(account, direction, requested * Number(MICROS));
       if (grossMicro === null) return null;
       const ticketPrice = (grossMicro / requested / Number(MICROS)) as number;
-      return sizeProtection({
-        side,
-        sizeSol: size,
-        entryPrice,
-        openPrice,
-        quote: {
-          ticketPrice,
-          feeMode: "all-in",
-          grossBudget: grossMicro / 1e6,
-          minTokensAccepted: requested,
-        },
-      });
+      return {
+        ...sizeProtection({
+          side,
+          sizeSol: size,
+          entryPrice,
+          openPrice,
+          quote: {
+            ticketPrice,
+            feeMode: "all-in",
+            grossBudget: grossMicro / 1e6,
+            minTokensAccepted: requested,
+          },
+        }),
+        exactGrossMicro: grossMicro,
+      };
     } catch {
       return null;
     }
@@ -208,13 +214,15 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
             type="button"
             className="primary"
             disabled={shield.tickets <= 0}
-            onClick={() =>
+            onClick={() => {
+              if (!round) return;
               onPrefill({
                 side: side === "DOWN" ? "DOWN" : "UP",
-                amountMusdc: Number(shield.micros.gross) / 1e6,
+                amountMusdc: shield.exactGrossMicro / 1e6,
                 minTokens: shield.tickets,
-              })
-            }
+                marketPda: round.pda,
+              });
+            }}
           >
             Size this trade in the live round
           </button>

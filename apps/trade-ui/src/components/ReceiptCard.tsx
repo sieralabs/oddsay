@@ -32,7 +32,7 @@ export default function ReceiptCard({ receipt }: { receipt: TxReceipt }) {
               <div className="value">
                 {receipt.actualTokens.toFixed(6)}
                 {receipt.matchesExpectation === false && (
-                  <span className="pending"> (below expectation)</span>
+                  <span className="pending"> (differs from expectation)</span>
                 )}
               </div>
             </div>

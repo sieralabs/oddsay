@@ -47,6 +47,16 @@ const DURATION_SECS = 420; // >= pm-AMM minimum 300 s, off the 900 s grid on pur
 const SEED_USDC = 20;
 const BUY_MUSDC = 5;
 
+async function expectConfirmedTransaction(conn, signature, label) {
+  const status = await conn.getSignatureStatus(signature);
+  expect(status, `${label}: missing signature status`).not.toBeNull();
+  expect(status?.value, `${label}: null transaction status`).not.toBeNull();
+  expect(status?.value?.err, `${label}: transaction failed`).toBeNull();
+  expect(["confirmed", "finalized"], `${label}: not confirmed`).toContain(
+    status?.value?.confirmationStatus,
+  );
+}
+
 let ctx;
 let marketPda;
 let endTs;
@@ -156,8 +166,7 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
   expect(received).toBeGreaterThanOrEqual(Number((minOutput(q, 100) / 1e6).toFixed(6)) * 0.999);
 
   // 5. The swap is confirmed on devnet (the Solscan link target exists).
-  const status = await ctx.conn.getSignatureStatus(swapSig);
-  expect(status?.value?.confirmationStatus ?? "processed").toBeTruthy();
+  await expectConfirmedTransaction(ctx.conn, swapSig, "swap");
 
   // 6. Replay panel labels are explicit, including the missing-data example.
   await expect(page.locator(".badge.replay").first()).toBeVisible();
@@ -191,8 +200,7 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
   const claimHref = await claimReceipt.locator("a.solscan").getAttribute("href");
   expect(claimHref).toMatch(/cluster=devnet$/);
   const claimSig = claimHref.split("/tx/")[1].split("?")[0];
-  const claimStatus = await ctx.conn.getSignatureStatus(claimSig);
-  expect(claimStatus?.value?.confirmationStatus ?? "processed").toBeTruthy();
+  await expectConfirmedTransaction(ctx.conn, claimSig, "claim");
   await page.waitForTimeout(3_000);
   const usdcAfter = Number(
     (await page.locator(".wallet-status .muted").textContent()).match(/([\d.]+) mUSDC/)?.[1] ?? "0",

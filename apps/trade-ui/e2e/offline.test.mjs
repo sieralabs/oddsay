@@ -23,10 +23,12 @@ const { quoteSwap, minOutput, marketState } = await import(
   join(root, "src/lib/kit/pm-amm-helpers.ts")
 );
 const { amountInForTokens } = await import(join(root, "src/lib/quote.ts"));
-const { normalizeRound, lastResolved, missingDataExample } = await import(
+const { normalizeRound, lastResolved, missingDataExample, openEvidenceFor } = await import(
   join(root, "src/lib/replay.ts")
 );
-const { receiptFromWalletDeltas, solscanTx } = await import(join(root, "src/lib/receipt.ts"));
+const { receiptFromWalletDeltas, solscanTx, tokenBalanceMicros } = await import(
+  join(root, "src/lib/receipt.ts")
+);
 const {
   claimValue,
   sizeProtection,
@@ -158,6 +160,24 @@ test("marketState rescales reserves and prices a 50/50 seed at 50%", () => {
   );
 });
 
+test("token balance reads return zero only for confirmed-absent accounts", async () => {
+  const absent = {
+    getAccountInfo: async () => null,
+    getTokenAccountBalance: async () => {
+      throw new Error("balance RPC must not be needed for an absent account");
+    },
+  };
+  assert.equal(await tokenBalanceMicros(absent, {}), 0n);
+
+  const failing = {
+    getAccountInfo: async () => ({ data: Buffer.alloc(0) }),
+    getTokenAccountBalance: async () => {
+      throw new Error("rpc unavailable");
+    },
+  };
+  await assert.rejects(tokenBalanceMicros(failing, {}), /rpc unavailable/);
+});
+
 test("receipt from wallet deltas reports the real debit and tokens", () => {
   const r = receiptFromWalletDeltas(
     { mUsdc: 1000_000_000n, tickets: 0n },
@@ -224,8 +244,35 @@ test("replay: normalization, last resolved, and the missing-data example", () =>
   assert.equal(missing.close, undefined, "missing close stays missing");
   // a PENDING round is never promoted to resolved
   assert.equal(lastResolved([missing]), null);
-  // normalizeRound rejects junk
+  // normalizeRound rejects junk, null-coercible values, and impossible dates
   assert.equal(normalizeRound({ nope: 1 }), null);
+  assert.equal(normalizeRound({ roundId: 1, T: null, endTs: 1_800_000_900 }), null);
+  assert.equal(normalizeRound({ roundId: 1, T: 1_800_000_000, endTs: null }), null);
+  assert.equal(normalizeRound({ roundId: 1, T: 8.64e12 + 1, endTs: 8.64e12 + 901 }), null);
+  assert.ok(normalizeRound({ roundId: 1, T: 1_800_000_000, endTs: 1_800_000_900 }));
+});
+
+test("open evidence is keyed by round and verified market", () => {
+  const open = {
+    price: "100.1",
+    publishTime: 1_800_000_000,
+    conf: "0",
+    expo: -8,
+    feedId: "feed",
+    account: "account",
+  };
+  const round = {
+    roundId: 1,
+    T: 1_800_000_000,
+    endTs: 1_800_000_900,
+    market: "market-a",
+    name: "round",
+    status: "open",
+    open,
+  };
+  assert.equal(openEvidenceFor([round], 1, "market-b"), null);
+  assert.equal(openEvidenceFor([round], 2, "market-a"), null);
+  assert.equal(openEvidenceFor([round], 1, "market-a"), open);
 });
 
 test("solscan links point at devnet", () => {

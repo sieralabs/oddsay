@@ -22,10 +22,6 @@ export function amountInForTokens(
   tokensMicro: number,
   now = Math.floor(Date.now() / 1000),
 ): number | null {
-  // A ticket costs at most 1 mUSDC (payout is 1), so tokens*1e6 gross always
-  // suffices; 0.01 mUSDC/ticket is the curve's price floor.
-  let lo = Math.ceil(tokensMicro / 100); // ~0.01 per ticket
-  let hi = tokensMicro + 2_000_000; // > 1 per ticket incl. fee
   const q = (amount: number): number => {
     try {
       return quoteSwap(m, direction, amount, now).out;
@@ -33,7 +29,27 @@ export function amountInForTokens(
       return -1;
     }
   };
+
+  // Establish a true lower bound: q(lo) < target. If the initial low probe
+  // already buys enough, halve it until it does not; amount 1 is the minimum
+  // positive integer input, so it is a valid answer when it already suffices.
+  let lo = Math.max(1, Math.ceil(tokensMicro / 100)); // ~0.01 per ticket
+  while (q(lo) >= tokensMicro) {
+    if (lo === 1) return 1;
+    lo = Math.max(1, Math.floor(lo / 2));
+  }
+
+  // Establish a true upper bound. 1 mUSDC/ticket plus the 2% fee is only a
+  // heuristic: integer fee rounding and thin curves can require more, so widen
+  // geometrically until the probe reaches the requested output.
+  let hi = Math.max(lo + 1, tokensMicro + 2_000_000);
+  for (let i = 0; i < MAX_ITERS && q(hi) < tokensMicro; i++) {
+    lo = hi;
+    if (hi > Math.floor(Number.MAX_SAFE_INTEGER / 2)) return null;
+    hi *= 2;
+  }
   if (q(hi) < tokensMicro) return null;
+
   for (let i = 0; i < MAX_ITERS; i++) {
     const mid = Math.floor((lo + hi) / 2);
     if (mid <= lo || mid >= hi) break;

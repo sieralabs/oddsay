@@ -34,6 +34,12 @@ export interface ReplayPanelProps {
   onChainResolved: RoundView[];
 }
 
+function winnerLabel(winner: ReplayRound["winner"]): string {
+  if (winner === "yes" || winner === "UP") return "UP won";
+  if (winner === "no" || winner === "DOWN") return "DOWN won";
+  return "winner unknown";
+}
+
 export default function ReplayPanel({ records, onChainResolved }: ReplayPanelProps) {
   const rounds = records?.rounds ?? [];
   const resolved = lastResolved(rounds);
@@ -55,8 +61,7 @@ export default function ReplayPanel({ records, onChainResolved }: ReplayPanelPro
           <div className="kv">
             <span className="label">Round</span>
             <span className="value">
-              {roundWindowLabel(resolved.T, resolved.endTs)} ·{" "}
-              {resolved.winner === "yes" || resolved.winner === "UP" ? "UP won" : "DOWN won"} (close
+              {roundWindowLabel(resolved.T, resolved.endTs)} · {winnerLabel(resolved.winner)} (close
               vs open)
             </span>
           </div>

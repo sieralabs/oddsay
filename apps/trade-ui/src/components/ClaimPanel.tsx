@@ -12,6 +12,7 @@ export interface ClaimPanelProps {
   /** idle = wallet/devnet read pending, scanning = read in flight, ok = done */
   scanState: "idle" | "scanning" | "ok";
   busyPda: string | null;
+  disabled?: boolean;
   error: string | null;
   receipts: TxReceipt[];
   onClaim: (p: ClaimablePosition) => void;
@@ -21,6 +22,7 @@ export default function ClaimPanel({
   positions,
   scanState,
   busyPda,
+  disabled = false,
   error,
   receipts,
   onClaim,
@@ -54,7 +56,7 @@ export default function ClaimPanel({
               <button
                 type="button"
                 className="primary"
-                disabled={busyPda !== null}
+                disabled={busyPda !== null || disabled}
                 onClick={() => onClaim(p)}
               >
                 {busyPda === p.pda ? "Claiming…" : "Claim"}

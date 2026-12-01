@@ -29,7 +29,7 @@ export default function WalletBar({ status, error, address, sol, usdc, onReset }
           <div className="wallet-status">
             {status === "loading" && "Creating your devnet wallet…"}
             {status === "funding" && "Funding from the pm-AMM faucet (1,000 mUSDC + 0.02 SOL)…"}
-            {status === "ready" && (
+            {(status === "ready" || status === "error") && address && (
               <>
                 <span className="mono">{address}</span>
                 <span className="muted">
@@ -42,7 +42,7 @@ export default function WalletBar({ status, error, address, sol, usdc, onReset }
           </div>
         </div>
         <div className="wallet-actions">
-          {status === "ready" && address && (
+          {(status === "ready" || status === "error") && address && (
             <button
               type="button"
               className="ghost"
@@ -74,6 +74,12 @@ export default function WalletBar({ status, error, address, sol, usdc, onReset }
         No wallet install needed: the key lives in this browser (localStorage), devnet play money
         only. Anyone with the key spends it — never reuse a burner on mainnet.
       </p>
+      {status === "error" && address && (
+        <p className="pending">
+          Keep this wallet address and use Copy before replacing it. If funding partially failed,
+          send devnet SOL from faucet.solana.com to this address and reload to retry.
+        </p>
+      )}
       {status === "ready" && sol !== null && sol < 0.001 && (
         <p className="pending">
           The faucet sent no devnet SOL this time (its SOL reserve can run dry) — a trade needs

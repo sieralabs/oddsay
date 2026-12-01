@@ -37,7 +37,7 @@ import {
   sideOfWinner,
 } from "@/lib/rounds";
 import { openEvidenceFor, type RoundsResponse } from "@/lib/replay";
-import { receiptFromWalletDeltas, snapshotWallet } from "@/lib/receipt";
+import { receiptFromWalletDeltas, snapshotWallet, tokenBalanceMicros } from "@/lib/receipt";
 import type { ClaimablePosition, RoundView, TxReceipt } from "@/lib/views";
 import type { ShieldPrefill } from "@/components/PerpShieldPanel";
 import WalletBar from "@/components/WalletBar";
@@ -104,7 +104,12 @@ export default function TradeApp() {
   const [records, setRecords] = useState<RoundsResponse | null>(null);
   const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
   const [amountStr, setAmountStr] = useState("5");
-  const [guard, setGuard] = useState<{ side: "UP" | "DOWN"; minTokens: number } | null>(null);
+  const [guard, setGuard] = useState<{
+    side: "UP" | "DOWN";
+    minTokens: number;
+    marketPda: string;
+    wallet: string;
+  } | null>(null);
   const [receipts, setReceipts] = useState<TxReceipt[]>([]);
   const [claimable, setClaimable] = useState<ClaimablePosition[]>([]);
   const [claimScanState, setClaimScanState] = useState<"idle" | "scanning" | "ok">("idle");
@@ -112,7 +117,9 @@ export default function TradeApp() {
   const [buyBusy, setBuyBusy] = useState<"UP" | "DOWN" | null>(null);
   const [claimBusy, setClaimBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
   const polling = useRef(false);
+  const walletMutationBusy = useRef(false);
 
   // Clock tick for the countdown (display only — no RPC).
   useEffect(() => {
@@ -129,6 +136,7 @@ export default function TradeApp() {
       }
       if (resolved.length === 0) {
         setClaimable([]);
+        setClaimScanState("ok");
         return;
       }
       try {
@@ -300,9 +308,18 @@ export default function TradeApp() {
 
   const roundWindow = useMemo(() => currentRoundWindow(nowSecs), [nowSecs]);
   const strike = useMemo(() => {
-    if (!activeRound || !activeRound.oddsayRound || !records) return null;
-    return openEvidenceFor(records.rounds, roundIdAt(activeRound.startTs))?.price ?? null;
+    if (!activeRound || !activeRound.oddsayRound || !records || records.fixture) return null;
+    return (
+      openEvidenceFor(records.rounds, roundIdAt(activeRound.startTs), activeRound.pda)?.price ??
+      null
+    );
   }, [activeRound, records]);
+
+  const activeGuard = useMemo(() => {
+    if (!guard || !activeRound || !publicKey) return null;
+    if (guard.marketPda !== activeRound.pda || guard.wallet !== publicKey.toBase58()) return null;
+    return guard;
+  }, [guard, activeRound, publicKey]);
 
   // Claimable positions: winning tokens held across all resolved rounds in
   // view. Runs with EVERY poll (every 15 s) so a rate-limited read retries on
@@ -313,29 +330,33 @@ export default function TradeApp() {
 
   const buy = useCallback(
     async (side: "UP" | "DOWN") => {
-      if (!activeRound || !walletClient || !publicKey) return;
+      if (!activeRound || !walletClient || !publicKey || walletMutationBusy.current) return;
       const amount = Number(amountStr);
       if (!Number.isFinite(amount) || amount <= 0) return;
       const amountIn = Math.round(amount * Number(MICROS));
       const direction = directionFor(side);
       const pda = new PublicKey(activeRound.pda);
       const ticketMint = side === "UP" ? readClient.yesMint(pda) : readClient.noMint(pda);
+      walletMutationBusy.current = true;
       setBuyBusy(side);
       setActionError(null);
+      let signature: string | null = null;
       try {
         const q = quoteSwap(activeRound.account, direction, amountIn);
         const minTokensMicro =
-          guard && guard.side === side ? Math.floor(guard.minTokens * Number(MICROS)) : null;
+          activeGuard && activeGuard.side === side
+            ? Math.floor(activeGuard.minTokens * Number(MICROS))
+            : null;
         const minOut = minTokensMicro ?? minOutput(q, DEFAULT_SLIPPAGE_BPS);
         const before = await snapshotWallet(connection, publicKey, ticketMint);
-        const signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
+        signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
         const after = await snapshotWallet(connection, publicKey, ticketMint);
         const receipt = receiptFromWalletDeltas(before, after, q.out / 1e6);
         setReceipts((prev) =>
           [
             {
               kind: "swap" as const,
-              signature,
+              signature: signature as string,
               side,
               expectedTokensMicro: q.out,
               minTokensMicro: minOut,
@@ -353,42 +374,50 @@ export default function TradeApp() {
         await refreshAll();
       } catch (e) {
         const mapped = mapAnchorError(e);
+        const reason = mapped
+          ? `${mapped.name}: ${mapped.msg ?? "swap failed"}`
+          : e instanceof Error
+            ? e.message
+            : String(e);
         setActionError(
-          mapped
-            ? `${mapped.name}: ${mapped.msg ?? "swap failed"}`
-            : e instanceof Error
-              ? e.message
-              : String(e),
+          signature
+            ? `${reason} Transaction ${signature} was submitted, but the post-swap balance snapshot failed.`
+            : reason,
         );
       } finally {
+        walletMutationBusy.current = false;
         setBuyBusy(null);
       }
     },
-    [activeRound, walletClient, publicKey, amountStr, guard, readClient, connection, refreshAll],
+    [
+      activeRound,
+      walletClient,
+      publicKey,
+      amountStr,
+      activeGuard,
+      readClient,
+      connection,
+      refreshAll,
+    ],
   );
 
   const claim = useCallback(
     async (p: ClaimablePosition) => {
-      if (!walletClient || !publicKey) return;
+      if (!walletClient || !publicKey || walletMutationBusy.current) return;
+      walletMutationBusy.current = true;
       setClaimBusy(p.pda);
-      setActionError(null);
-      const usdc = async () => {
-        try {
-          const ata = getAssociatedTokenAddressSync(MUSDC_MINT, publicKey);
-          return BigInt((await connection.getTokenAccountBalance(ata)).value.amount);
-        } catch {
-          return 0n;
-        }
-      };
+      setClaimError(null);
+      let signature: string | null = null;
       try {
-        const before = await usdc();
-        const signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
-        const after = await usdc();
+        const ata = getAssociatedTokenAddressSync(MUSDC_MINT, publicKey);
+        const before = await tokenBalanceMicros(connection, ata);
+        signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
+        const after = await tokenBalanceMicros(connection, ata);
         setReceipts((prev) =>
           [
             {
               kind: "claim" as const,
-              signature,
+              signature: signature as string,
               actualTokens: p.tickets,
               payoutMusdc: p.payoutMusdc,
               receivedMicro: after - before,
@@ -400,24 +429,42 @@ export default function TradeApp() {
         await refreshAll();
       } catch (e) {
         const mapped = mapAnchorError(e);
-        setActionError(
-          mapped
-            ? `${mapped.name}: ${mapped.msg ?? "claim failed"}`
-            : e instanceof Error
-              ? e.message
-              : String(e),
+        const reason = mapped
+          ? `${mapped.name}: ${mapped.msg ?? "claim failed"}`
+          : e instanceof Error
+            ? e.message
+            : String(e);
+        setClaimError(
+          signature
+            ? `${reason} Transaction ${signature} was submitted, but the post-claim balance lookup failed.`
+            : reason,
         );
       } finally {
+        walletMutationBusy.current = false;
         setClaimBusy(null);
       }
     },
     [walletClient, publicKey, connection, refreshAll],
   );
 
-  const onPrefill = useCallback((p: ShieldPrefill) => {
-    setAmountStr(String(Number(p.amountMusdc.toFixed(6))));
-    setGuard({ side: p.side, minTokens: p.minTokens });
-    document.getElementById("live-round")?.scrollIntoView({ behavior: "smooth" });
+  const onPrefill = useCallback(
+    (p: ShieldPrefill) => {
+      if (!publicKey) return;
+      setAmountStr(String(Number(p.amountMusdc.toFixed(6))));
+      setGuard({
+        side: p.side,
+        minTokens: p.minTokens,
+        marketPda: p.marketPda,
+        wallet: publicKey.toBase58(),
+      });
+      document.getElementById("live-round")?.scrollIntoView({ behavior: "smooth" });
+    },
+    [publicKey],
+  );
+
+  const onAmountChange = useCallback((value: string) => {
+    setAmountStr(value);
+    setGuard(null);
   }, []);
 
   const nextRoundHint = ROUND_SECS - (nowSecs % ROUND_SECS);
@@ -457,11 +504,11 @@ export default function TradeApp() {
           nowSecs={nowSecs}
           strike={strike}
           amountStr={amountStr}
-          onAmountChange={setAmountStr}
-          minTokensGuard={guard?.minTokens ?? null}
+          onAmountChange={onAmountChange}
+          minTokensGuard={activeGuard}
           busy={buyBusy}
           onBuy={buy}
-          disabled={status !== "ready" || !walletClient}
+          disabled={status !== "ready" || !walletClient || claimBusy !== null}
           error={actionError}
           updatedAt={updatedAt}
         />
@@ -479,7 +526,8 @@ export default function TradeApp() {
         positions={claimable}
         scanState={claimScanState}
         busyPda={claimBusy}
-        error={claimBusy ? actionError : null}
+        disabled={buyBusy !== null}
+        error={claimError}
         receipts={receipts}
         onClaim={claim}
       />

@@ -56,8 +56,16 @@ export interface RoundsResponse {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
 function num(v: unknown): number | undefined {
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  if (typeof v !== "string" || v.trim() === "") return undefined;
   const n = Number(v);
   return Number.isFinite(n) ? n : undefined;
+}
+
+// JavaScript Date supports +/-8.64e15 ms, i.e. +/-8.64e12 unix seconds.
+function unixSeconds(v: unknown): number | undefined {
+  const n = num(v);
+  return n !== undefined && Math.abs(n) <= 8.64e12 ? n : undefined;
 }
 
 function str(v: unknown): string | undefined {
@@ -67,7 +75,7 @@ function str(v: unknown): string | undefined {
 function evidence(v: unknown): ReplayEvidence | undefined {
   if (!isObj(v)) return undefined;
   const price = str(v.priceDecimal) ?? str(v.price);
-  const publishTime = num(v.publishTime);
+  const publishTime = unixSeconds(v.publishTime);
   if (price === undefined || publishTime === undefined) return undefined;
   return {
     price,
@@ -83,8 +91,8 @@ function evidence(v: unknown): ReplayEvidence | undefined {
 /** Normalize one operator round record; returns null when it is unusable. */
 export function normalizeRound(v: unknown): ReplayRound | null {
   if (!isObj(v)) return null;
-  const T = num(v.T);
-  const endTs = num(v.endTs);
+  const T = unixSeconds(v.T);
+  const endTs = unixSeconds(v.endTs);
   const roundId = num(v.roundId);
   if (T === undefined || endTs === undefined || roundId === undefined) return null;
   return {
@@ -134,6 +142,13 @@ export function missingDataExample(rounds: ReplayRound[]): ReplayRound | null {
 }
 
 /** The open evidence (strike) for a round ID, when the operator published it. */
-export function openEvidenceFor(rounds: ReplayRound[], roundId: number): ReplayEvidence | null {
-  return rounds.find((r) => r.roundId === roundId)?.open ?? null;
+export function openEvidenceFor(
+  rounds: ReplayRound[],
+  roundId: number,
+  market?: string,
+): ReplayEvidence | null {
+  const round = rounds.find((r) => r.roundId === roundId);
+  if (!round) return null;
+  if (market !== undefined && round.market !== market) return null;
+  return round.open ?? null;
 }
