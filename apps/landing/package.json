@@ -1,0 +1,16 @@
+{
+  "name": "@oddsay/landing",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ODDSAY landing page - static, zero-dependency, served at https://oddsay.sieralabs.com",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node e2e/link-check.mjs",
+    "test:e2e": "node e2e/link-check.mjs",
+    "preview": "node build.mjs && node e2e/serve.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

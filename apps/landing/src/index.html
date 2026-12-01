@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>
+      ODDSAY — 15-minute SOL/USD protection markets on Solana devnet
+    </title>
+    <meta
+      name="description"
+      content="ODDSAY runs 15-minute SOL/USD rounds on Solana devnet, built on the PREDICT pm-AMM with Pyth as the price reference. Protect a simulated SOL perp position at a known, fee-inclusive cost — and audit every round with a Decision Proof."
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      property="og:title"
+      content="ODDSAY — 15-minute SOL/USD protection markets"
+    />
+    <meta
+      property="og:description"
+      content="SOL/USD rounds every 15 minutes on Solana devnet. Perp Shield + Decision Proof. Open the demo, trade with a burner wallet, watch the round settle against a signed Pyth price."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://oddsay.sieralabs.com/" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="ODDSAY home">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>ODDSAY</span>
+        </a>
+        <nav aria-label="Primary">
+          <a href="https://oddsay.sieralabs.com/app">Demo</a>
+          <a href="#how-it-works">How it works</a>
+          <a href="#videos">Videos</a>
+          <a href="https://oddsay.sieralabs.com/stats">Stats</a>
+          <a href="https://github.com/sieralabs/oddsay">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="container">
+          <p class="eyebrow">
+            Solana devnet &middot; built on the PREDICT pm-AMM &middot; Pyth
+            price reference
+          </p>
+          <h1>15-minute SOL/USD protection markets</h1>
+          <p class="lead">
+            ODDSAY opens a SOL/USD round every 15 minutes, on the clock. Buy UP
+            or DOWN tickets sized to a simulated perp position at a known,
+            fee-inclusive maximum cost &mdash; then watch the round settle
+            against a signed Pyth price and claim from the same page.
+          </p>
+          <div class="cta-row">
+            <a
+              class="button button-primary"
+              href="https://oddsay.sieralabs.com/app"
+              >Open the live demo</a
+            >
+            <a
+              class="button button-secondary"
+              href="https://oddsay.sieralabs.com/stats"
+              >See the stats</a
+            >
+          </div>
+          <p class="badges">
+            <span class="badge">$0 &middot; devnet only</span>
+            <span class="badge">burner wallets &middot; one-tap trade</span>
+            <span class="badge">no wallet install needed</span>
+          </p>
+          <p class="round-clock" aria-live="polite">
+            Rounds open every 15 minutes at :00, :15, :30 and :45 UTC.
+            <span id="next-round">Next round starts soon.</span>
+          </p>
+        </div>
+      </section>
+
+      <section class="section" id="the-wedge">
+        <div class="container">
+          <h2>One product, two things nobody else gives you</h2>
+          <div class="card-grid card-grid-2">
+            <article class="card">
+              <h3>Perp Shield</h3>
+              <p>
+                Protect a simulated SOL perp position for the next 15 minutes
+                without closing it. ODDSAY sizes DOWN tickets to your exposure
+                and shows the exact all-in debit &mdash; the 2% fee included
+                &mdash; before you commit. The ticket debit is the maximum you
+                can lose on the hedge, and the payout is fixed at expiry. Not a
+                stop-loss, not a margin top-up.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Decision Proof</h3>
+              <p>
+                Every round leaves an auditable record: the forecast committed
+                before expiry, the fee-inclusive fill, the two signed Pyth
+                SOL/USD payloads that set the open and the close, and the
+                operator's resolve and claim signatures. Status chain: closed
+                &rarr; evidence verified &rarr; authority resolved &rarr;
+                claimed. Brier score and PnL stay separate.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section-alt" id="who-its-for">
+        <div class="container">
+          <h2>Built for three people</h2>
+          <div class="card-grid card-grid-3">
+            <article class="card">
+              <h3>The SOL perp trader</h3>
+              <p>
+                Hold your position through the next 15 minutes at a known cost.
+                Perp Shield shows hedged vs unhedged P&amp;L on your simulated
+                size, with the exact pm-AMM quote before you trade &mdash; the
+                premium is priced, not guessed.
+              </p>
+            </article>
+            <article class="card">
+              <h3>The AI model builder</h3>
+              <p>
+                Test forecasts where they can be checked. Your probability is
+                committed before expiry, the round stores your fill and the Pyth
+                reference price, and your Brier score is published next to your
+                PnL &mdash; never blended into it.
+              </p>
+            </article>
+            <article class="card">
+              <h3>The bot operator</h3>
+              <p>
+                Know whether a trade is worth its cost before taking it. The
+                exact fee-inclusive quote against your model probability
+                decides: trade or abstain. Every skip is checkable against the
+                same pool, the same Pyth settlement and the payoff you passed
+                on.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="how-it-works">
+        <div class="container">
+          <h2>How the demo works</h2>
+          <p class="section-lead">
+            The whole judge path takes about five minutes. Live steps run live;
+            replays of already-settled rounds are labelled as replays.
+          </p>
+          <ol class="steps">
+            <li>
+              <strong>Open the demo link.</strong> A burner wallet is created in
+              the page and funded with 1,000 mUSDC on devnet. Nothing to
+              install, nothing to pay.
+            </li>
+            <li>
+              <strong>See the live round.</strong> The strike (the round's Pyth
+              SOL/USD open), the countdown, and an exact quote that includes the
+              2% fee.
+            </li>
+            <li>
+              <strong>Enter a simulated SOL perp position.</strong> Perp Shield
+              proposes the DOWN ticket size and your maximum all-in cost.
+            </li>
+            <li>
+              <strong>Buy in one tap.</strong> Your transaction opens on Solscan
+              (devnet) and settles when the round ends.
+            </li>
+            <li>
+              <strong>Watch a round resolve (replay).</strong> The last settled
+              round shows the signed Pyth price and confidence, and the
+              operator's resolve signature. If the close evidence is missing,
+              the round shows PENDING under the published void rule &mdash;
+              never a winner picked from bad data.
+            </li>
+            <li>
+              <strong>Claim.</strong> Winning positions pay 1 mUSDC per winning
+              token, with no claim fee.
+            </li>
+          </ol>
+          <p class="note">
+            Live rounds settle 15 minutes after they open; the five-minute path
+            above uses the latest resolved round for the settle-and-claim steps.
+          </p>
+          <div class="rule-box">
+            <h3>One rule, locked</h3>
+            <p>
+              Rounds run on 900-second boundaries at :00, :15, :30 and :45 UTC.
+              UP wins if close &ge; open &mdash; a tie goes to UP. Resolution
+              posts the signed Pyth Pro SOL/USD evidence for both timestamps,
+              every round.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section-alt" id="videos">
+        <div class="container">
+          <h2>Videos</h2>
+          <p class="section-lead">
+            Recorded walkthroughs of the live demo &mdash; coming soon.
+          </p>
+          <div class="card-grid card-grid-2">
+            <!--
+              VIDEO PLACEHOLDER — PITCH (owner: the ODDSAY team, not this build).
+              Replace the contents of this <article> with an embed when the video is ready,
+              e.g. <iframe src="..." title="ODDSAY pitch video" ...></iframe>.
+              Pitch video maximum length: 3 minutes.
+            -->
+            <article class="card card-video">
+              <h3>Pitch video</h3>
+              <p class="video-placeholder">
+                Pitch video &mdash; coming soon (max 3:00)
+              </p>
+            </article>
+            <!--
+              VIDEO PLACEHOLDER — TECHNICAL (owner: the ODDSAY team, not this build).
+              Replace the contents of this <article> with an embed when the video is ready,
+              e.g. <iframe src="..." title="ODDSAY technical video" ...></iframe>.
+              Technical video maximum length: 5 minutes.
+            -->
+            <article class="card card-video">
+              <h3>Technical video</h3>
+              <p class="video-placeholder">
+                Technical video &mdash; coming soon (max 5:00)
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="built-on">
+        <div class="container">
+          <h2>Built on</h2>
+          <ul class="pill-list">
+            <li class="pill">Solana devnet</li>
+            <li class="pill">PREDICT pm-AMM</li>
+            <li class="pill">Pyth SOL/USD (feed 5)</li>
+            <li class="pill">Phoenix</li>
+            <li class="pill">Solflare</li>
+            <li class="pill">OrbitFlare RPC</li>
+            <li class="pill">TypeScript end to end</li>
+          </ul>
+          <p class="section-lead">
+            The pm-AMM's liquidity follows a fixed-expiry schedule, so a
+            15-minute SOL/USD market has a live price from open to close &mdash;
+            no order book to bootstrap, no parimutuel blind spot.
+          </p>
+        </div>
+      </section>
+
+      <section class="section section-alt" id="explore">
+        <div class="container">
+          <h2>Explore</h2>
+          <div class="cta-row cta-row-left">
+            <a
+              class="button button-primary"
+              href="https://oddsay.sieralabs.com/app"
+              >Open the live demo</a
+            >
+            <a
+              class="button button-secondary"
+              href="https://oddsay.sieralabs.com/stats"
+              >Devnet stats page</a
+            >
+            <a
+              class="button button-secondary"
+              href="https://github.com/sieralabs/oddsay"
+              >GitHub repo</a
+            >
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <p class="disclosure">
+          ODDSAY is a hackathon build for the Solana Foundation
+          <a
+            href="https://hackathons.solana.com/hackathons/perps-and-prediction-markets"
+            >Perps &amp; Prediction Markets</a
+          >
+          event. Everything runs on Solana devnet with test tokens: all user,
+          trade, volume and fee numbers are devnet numbers, labelled as such,
+          and test trades are never presented as paying demand.
+        </p>
+        <nav class="footer-links" aria-label="Footer">
+          <a href="https://oddsay.sieralabs.com/app">Demo</a>
+          <a href="https://oddsay.sieralabs.com/stats">Stats</a>
+          <a href="https://github.com/sieralabs/oddsay">GitHub</a>
+          <a href="https://predict-pm-amm.dev/">pm-AMM docs</a>
+          <a href="https://www.pyth.network/">Pyth</a>
+        </nav>
+        <p class="fineprint">&copy; 2026 ODDSAY &middot; sieralabs</p>
+      </div>
+    </footer>
+
+    <script src="script.js" defer></script>
+  </body>
+</html>
