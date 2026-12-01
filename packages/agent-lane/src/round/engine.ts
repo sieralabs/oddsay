@@ -784,16 +784,25 @@ export async function runRound(
         state.pendingSwap.startedAt,
       );
       if (!existingSig) {
-        const replacementAmount = Math.floor(state.decisionB.declaredSizeUsdc * 1_000_000);
-        const replacementDirection = state.decisionB.side === "UP" ? "usdcToYes" : "usdcToNo";
-        const replacementQuote = quoteSwap(market, replacementDirection, replacementAmount, ts);
-        if (replacementAmount / replacementQuote.out > 0.48) {
+        if (ts >= state.endTs) {
           state.pendingSwap = null;
           state.warnings.push(
-            "B replacement quote exceeded the committed 0.48 all-in limit; recorded BUY left unfilled",
+            "B order had no chain outcome after transaction expiry; recorded BUY left unfilled",
           );
           state.phase = "decidedB";
           save();
+        } else {
+          const replacementAmount = Math.floor(state.decisionB.declaredSizeUsdc * 1_000_000);
+          const replacementDirection = state.decisionB.side === "UP" ? "usdcToYes" : "usdcToNo";
+          const replacementQuote = quoteSwap(market, replacementDirection, replacementAmount, ts);
+          if (replacementAmount / replacementQuote.out > 0.48) {
+            state.pendingSwap = null;
+            state.warnings.push(
+              "B replacement quote exceeded the committed 0.48 all-in limit; recorded BUY left unfilled",
+            );
+            state.phase = "decidedB";
+            save();
+          }
         }
       }
       if (state.phase === "decidedB") {

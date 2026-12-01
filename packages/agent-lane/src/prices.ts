@@ -72,10 +72,11 @@ export async function fetchKrakenSpot(): Promise<PricePoint> {
  * Without a key the lane records the gap and falls back to exchange evidence —
  * it never invents a Pyth price.
  */
-export async function fetchPyth(): Promise<PricePoint | null> {
+export async function fetchPyth(publishTime?: number): Promise<PricePoint | null> {
   const key = process.env.HERMES_API_KEY;
   if (!key) return null;
-  const url = `https://hermes.pyth.network/v2/updates/price/latest?ids%5B%5D=${SOL_USD_PYTH_FEED}`;
+  const endpoint = publishTime ? `v2/updates/price/${publishTime}` : "v2/updates/price/latest";
+  const url = `https://hermes.pyth.network/${endpoint}?ids%5B%5D=${SOL_USD_PYTH_FEED}`;
   const body = (await retry("pyth hermes", async () => {
     const res = await fetch(url, { headers: { authorization: `Bearer ${key}` } });
     if (!res.ok) throw new Error(`pyth hermes HTTP ${res.status}`);
@@ -160,11 +161,22 @@ export async function spotEvidence(window: EvidenceWindow = {}): Promise<SpotEvi
     warnings.push(
       `pyth evidence timestamp ${pyth.ts} outside settlement window; exchange evidence used`,
     );
-  const live = await fetchCoinbaseSpot();
   const strictWindow =
     window.expectedTs === undefined
       ? null
       : { expectedTs: window.expectedTs, toleranceSec: window.toleranceSec ?? 120 };
+  if (strictWindow) {
+    const historicalPyth = await fetchPyth(strictWindow.expectedTs).catch(() => null);
+    if (historicalPyth && inEvidenceWindow(historicalPyth, window)) {
+      return {
+        point: historicalPyth,
+        crossCheck: null,
+        pyth: { status: "used", feedId: SOL_USD_PYTH_FEED },
+        warnings,
+      };
+    }
+  }
+  const live = await fetchCoinbaseSpot();
   const point = inEvidenceWindow(live, window)
     ? live
     : strictWindow
@@ -178,7 +190,10 @@ export async function spotEvidence(window: EvidenceWindow = {}): Promise<SpotEvi
   }
   let crossCheck: SpotEvidence["crossCheck"] = null;
   try {
-    let kraken = await fetchKrakenSpot();
+    let kraken =
+      historical && strictWindow
+        ? await krakenHistoricalEvidence(strictWindow)
+        : await fetchKrakenSpot();
     if (!inEvidenceWindow(kraken, window)) {
       if (strict && historical && strictWindow) {
         kraken = await krakenHistoricalEvidence(strictWindow);
