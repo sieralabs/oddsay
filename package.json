@@ -5,7 +5,8 @@
   "description": "ODDSAY - 15-minute SOL/USD protection markets on Solana devnet",
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "packages/phoenix-price"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && node scripts/workspace-run.mjs typecheck",
