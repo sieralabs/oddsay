@@ -46,6 +46,7 @@ export class JsonFileProofStore implements ProofStore {
   private cache = new Map<string, ProofRecord>();
   private loaded = false;
   private writes = 0;
+  private closed = false;
 
   constructor(private readonly filePath: string) {
     this.writerKey = resolve(filePath);
@@ -57,9 +58,23 @@ export class JsonFileProofStore implements ProofStore {
     activeWriters.add(this.writerKey);
   }
 
-  /** Release the single-writer claim so another store may open the path. */
+  /**
+   * Release the single-writer claim so another store may open the path.
+   * The first call marks this instance closed and disables it; later calls
+   * are no-ops, so an old instance cannot release a newer instance's claim.
+   */
   close(): void {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
     activeWriters.delete(this.writerKey);
+  }
+
+  private assertOpen(): void {
+    if (this.closed) {
+      throw new Error(`proof store ${this.writerKey} is closed`);
+    }
   }
 
   private load(): void {
@@ -95,23 +110,23 @@ export class JsonFileProofStore implements ProofStore {
       throw new Error(`proof store ${this.filePath} must hold a JSON array`);
     }
     for (const entry of parsed) {
-      try {
-        const record = parseProofRecord(entry);
-        rounds.set(record.roundId, record);
-      } catch {
-        // Skip malformed entries; the file may be edited by hand.
-      }
+      // A malformed entry fails the whole load (fail-closed): silently
+      // skipping it would let a later put rewrite the file without it.
+      const record = parseProofRecord(entry);
+      rounds.set(record.roundId, record);
     }
     return rounds;
   }
 
   get(roundId: string): ProofRecord | null {
+    this.assertOpen();
     this.load();
     const record = this.cache.get(roundId);
     return record === undefined ? null : snapshot(record);
   }
 
   put(record: ProofRecord): void {
+    this.assertOpen();
     this.load();
     const stored = snapshot(record);
     // Merge into a fresh read so a concurrent writer's rounds are not lost,
@@ -123,6 +138,7 @@ export class JsonFileProofStore implements ProofStore {
   }
 
   list(): ProofRecord[] {
+    this.assertOpen();
     this.load();
     return [...this.cache.values()].map(snapshot);
   }

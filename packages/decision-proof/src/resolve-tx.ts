@@ -203,8 +203,12 @@ export async function checkResolveMemo(
     if (tx.err !== null && tx.err !== undefined) {
       return { memoMatched: false, reason: "transaction failed on chain" };
     }
-    if (options.expectedMemo !== undefined && !(tx.memoText ?? "").includes(options.expectedMemo)) {
-      return { memoMatched: false, reason: `memo does not contain ${options.expectedMemo}` };
+    const expectedMemo = options.expectedMemo;
+    if (expectedMemo === undefined || expectedMemo === "") {
+      return { memoMatched: false, reason: "no expected memo configured" };
+    }
+    if (!(tx.memoText ?? "").includes(expectedMemo)) {
+      return { memoMatched: false, reason: `memo does not contain ${expectedMemo}` };
     }
     return { memoMatched: true, slot: tx.slot };
   } catch (error) {

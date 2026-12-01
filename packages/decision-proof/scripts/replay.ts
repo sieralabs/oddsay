@@ -113,6 +113,14 @@ async function checkResolveTxMemo(): Promise<void> {
     },
   });
   check("missing transaction is refused", !missing.memoMatched);
+  const noExpected = await checkResolveMemo(round.record.resolution.resolveTx!.signature, {
+    transport: {
+      async getTransaction() {
+        return { slot: 7, blockTime: 0, err: null, memoText: memo };
+      },
+    },
+  });
+  check("a memo match without an expected memo is refused", !noExpected.memoMatched);
   const failedTx = await checkResolveMemo(round.record.resolution.resolveTx!.signature, {
     transport: {
       async getTransaction() {
@@ -502,11 +510,46 @@ function checkHardening(): void {
   }
   check("a second writer for the same store file is refused", secondWriterRefused);
   storeA.close();
+  let closedGetThrows = false;
+  try {
+    storeA.get(base.roundId);
+  } catch {
+    closedGetThrows = true;
+  }
+  check("a closed store rejects get()", closedGetThrows);
+  let closedPutThrows = false;
+  try {
+    storeA.put(base.record);
+  } catch {
+    closedPutThrows = true;
+  }
+  check("a closed store rejects put()", closedPutThrows);
+  let closedListThrows = false;
+  try {
+    storeA.list();
+  } catch {
+    closedListThrows = true;
+  }
+  check("a closed store rejects list()", closedListThrows);
   const reopened = new JsonFileProofStore(storeFile);
   check(
     "a reopened store sees the accepted round",
     reopened.list().length === 1 && reopened.get(base.roundId) !== null,
   );
+  let repeatCloseOk = true;
+  try {
+    storeA.close();
+  } catch {
+    repeatCloseOk = false;
+  }
+  check("a repeated close() is a no-op", repeatCloseOk);
+  let thirdWriterRefused = false;
+  try {
+    new JsonFileProofStore(storeFile);
+  } catch {
+    thirdWriterRefused = true;
+  }
+  check("a repeated close() cannot release the new writer's claim", thirdWriterRefused);
   reopened.close();
   writeFileSync(storeFile, "{not json");
   let corruptRefused = false;
@@ -519,6 +562,17 @@ function checkHardening(): void {
     corruptStore.close();
   }
   check("a corrupt store file throws instead of reading as empty", corruptRefused);
+  writeFileSync(storeFile, "[{}]");
+  let malformedRefused = false;
+  const malformedStore = new JsonFileProofStore(storeFile);
+  try {
+    malformedStore.get(base.roundId);
+  } catch {
+    malformedRefused = true;
+  } finally {
+    malformedStore.close();
+  }
+  check("a malformed entry throws instead of loading as empty", malformedRefused);
   unlinkSync(storeFile);
 }
 
