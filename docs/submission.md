@@ -48,7 +48,7 @@ Everything is devnet-only and open source.
 ## Links
 
 - GitHub repository: https://github.com/sieralabs/oddsay
-- Live demo: https://oddsay.sieralabs.com
+- Live demo: https://oddsay.sieralabs.com (deployment pending at the time of this documentation PR; the link must serve the trading and claim flow before final submission)
 - Demo video: `<VIDEO_URL_TO_BE_FILLED_IN>`
 
 ## Disclosure

@@ -13,12 +13,12 @@ The PREDICT pm-AMM fits those requirements better than an order book, LMSR, a co
 
 ## What pm-AMM gives ODDSAY
 
-pm-AMM is designed for fixed-expiry markets. Its effective liquidity follows the Paradigm schedule \(L_{\mathrm{eff}} = L_0\sqrt{T-t}\): liquidity is highest when time remains and decays as expiry approaches. The pm-AMM documentation states that expected losses to arbitrage are constant over the life of the market and that LPs end with half of their initial wealth in expectation, rather than losing it all. That is exactly the trade-off ODDSAY needs: liquidity is offered early, when a hedger needs a price, while the LP is not left supplying the same passive quote into the most information-sensitive final seconds.
+pm-AMM is designed for fixed-expiry markets. Its effective liquidity follows the Paradigm schedule $L_{\mathrm{eff}} = L_0\sqrt{T-t}$: liquidity is highest when time remains and decays as expiry approaches. The pm-AMM documentation states that expected losses to arbitrage are constant over the life of the market and that LPs end with half of their initial wealth in expectation, rather than losing it all. Those are model results under the paper's assumptions — including Gaussian score dynamics and continuous arbitrage without fees or other frictions — not guarantees or forecasts of actual LP returns in any ODDSAY round. The useful design trade-off is that liquidity is offered early, when a hedger needs a price, while the LP is not left supplying the same passive quote into the most information-sensitive final seconds.
 
 For ODDSAY this means:
 
 - **A quote without waiting for a market maker.** A trader can request the price for one ticket or for the full Perp Shield size and receive a deterministic size-aware quote from the pool.
-- **A fair price from the first trade.** A new 15-minute market does not need an external market-making desk or a crowded book before the first user can trade.
+- **An available, size-aware price from the first trade.** A new 15-minute market does not need an external market-making desk or a crowded book before the first user can trade. That quote is executable liquidity, not a guaranteed correct probability; informed traders may move it toward the outcome probability.
 - **Bounded, explicit LP risk.** The liquidity schedule is designed around expiry instead of pretending a binary outcome market is a permanent asset pair.
 - **On-chain execution and settlement.** Trades, market state, resolution, and claims are Solana transactions rather than off-chain database entries.
 - **Permissionless round creation.** ODDSAY can create a market for each 900-second window without asking a central venue to list that window.
@@ -48,19 +48,19 @@ Because ODDSAY creates its own markets, the market-creator half of the swap fee 
 
 ## Why not LMSR?
 
-**Mechanism.** A logarithmic market scoring rule uses a cost function such as \(C(q)=b\ln\sum_i e^{q_i/b}\). The liquidity parameter \(b\) controls both market depth and the operator's maximum subsidy. In the binary case, the standard worst-case subsidy is \(b\ln 2\).
+**Mechanism.** A logarithmic market scoring rule uses a cost function such as $C(q)=b\ln\sum_i e^{q_i/b}$. The liquidity parameter $b$ controls both market depth and the operator's maximum subsidy. In the binary case, the standard worst-case subsidy is $b\ln 2$.
 
-**Weakness for ODDSAY.** LMSR is a strong fit for long-lived markets where an operator is willing to subsidize information discovery over time. But its liquidity parameter is a fixed subsidy choice; it does not, by itself, implement ODDSAY's desired time-to-expiry liquidity schedule. A small \(b\) makes early micro-trades move the price too much. A large \(b\) improves depth but increases the subsidy exposed to informed traders near expiry. The market creator must tune that trade-off for every round, and the loss profile is still driven by the chosen subsidy rather than by the fixed-expiry structure of the market.
+**Weakness for ODDSAY.** LMSR is a strong fit for long-lived markets where an operator is willing to subsidize information discovery over time. But its liquidity parameter is a fixed subsidy choice; it does not, by itself, implement ODDSAY's desired time-to-expiry liquidity schedule. A small $b$ makes early micro-trades move the price too much. A large $b$ improves depth but increases the subsidy exposed to informed traders near expiry. The market creator must tune that trade-off for every round, and the loss profile is still driven by the chosen subsidy rather than by the fixed-expiry structure of the market.
 
-**Why pm-AMM avoids it.** pm-AMM starts from the expiry itself. Its \(L_0\sqrt{T-t}\) liquidity decay is designed for a fixed-horizon binary market, so ODDSAY does not have to approximate that behavior by manually retuning an LMSR subsidy every 15 minutes. Both mechanisms can offer automated quotes, but pm-AMM's loss and liquidity profile is the one designed for ODDSAY's exact market duration.
+**Why pm-AMM avoids it.** pm-AMM starts from the expiry itself. Its $L_0\sqrt{T-t}$ liquidity decay is designed for a fixed-horizon binary market, so ODDSAY does not have to approximate that behavior by manually retuning an LMSR subsidy every 15 minutes. Both mechanisms can offer automated quotes, but pm-AMM's loss and liquidity profile is the one designed for ODDSAY's exact market duration.
 
 ## Why not a constant-product AMM?
 
-**Mechanism.** A constant-product AMM keeps an invariant such as \(x y=k\). Trades move along the curve, with larger trades receiving worse average prices as they consume more liquidity.
+**Mechanism.** A constant-product AMM keeps an invariant such as $x y=k$. Trades move along the curve, with larger trades receiving worse average prices as they consume more liquidity.
 
 **Weakness for ODDSAY.** Constant-product liquidity is designed for continuing asset pairs, not a binary token whose value collapses to 0 or 1 at a known time. The LP is passively long whatever the pool accumulates. As expiry approaches, informed flow can buy the likely winning side from the curve, leaving the LP concentrated in the losing side. Small pools also create large slippage, while larger pools increase the capital exposed to that endgame adverse selection. This is the impermanent-loss problem in a particularly sharp form: the final settlement is binary and imminent, so the LP cannot rely on the price eventually reverting.
 
-**Why pm-AMM avoids it.** pm-AMM does not treat the market as a permanent two-asset pool. Its liquidity schedule is explicitly tied to the remaining time \(T-t\), and its documented LP loss profile is built for fixed-expiry trading. ODDSAY still has slippage — the quote is size-aware — but the liquidity mechanism is not the wrong invariant for a market whose outcome collapses to 0 or 1.
+**Why pm-AMM avoids it.** pm-AMM does not treat the market as a permanent two-asset pool. Its liquidity schedule is explicitly tied to the remaining time $T-t$, and its documented LP loss profile is built for fixed-expiry trading. ODDSAY still has slippage — the quote is size-aware — but the liquidity mechanism is not the wrong invariant for a market whose outcome collapses to 0 or 1.
 
 ## Why not parimutuel?
 
@@ -68,7 +68,7 @@ Because ODDSAY creates its own markets, the market-creator half of the swap fee 
 
 **Weakness for ODDSAY.** A hedger needs the opposite property. The entire Perp Shield decision is “pay this known premium now for this fixed payout if the adverse move happens.” In a parimutuel pool, the effective odds change as later money enters. A participant late in the round has more information and can dilute earlier entries, while the earlier hedger did not know the final payout multiple when committing. That is a poor experience for a user whose requirement is a fair, checkable price at any time during the round.
 
-**Why pm-AMM avoids it.** The trader receives a quote before signing and the fill is a real swap at that pool state. The cost and ticket count are known immediately, and the Decision Proof can record the actual fill rather than a contingent share of an unknown final pool.
+**Why pm-AMM avoids it.** The trader receives a size-aware quote before signing, protected by a minimum-output or minimum-token constraint. If another trade changes the pool before confirmation, the fill can deliver a different ticket count or fail that constraint instead of silently executing at an unacceptable price. The confirmed cost and ticket count therefore come from the actual fill, not necessarily from the earlier quote; Perp Shield records expected, minimum, and actual tokens separately. The Decision Proof can record that confirmed fill rather than a contingent share of an unknown final pool.
 
 ## Comparison summary
 
@@ -82,4 +82,4 @@ Because ODDSAY creates its own markets, the market-creator half of the swap fee 
 
 ## What pm-AMM enables for ODDSAY
 
-pm-AMM lets ODDSAY create a permissionless market for any 15-minute SOL/USD window, offer a fair and computable price from the first trade, and give the user a receipt they can verify afterward. The trader does not need to wait for a market maker, trust a changing parimutuel multiple, or rely on liquidity designed for a permanent asset pair. The market engine, the protection use case, and the auditable receipt all assume the same thing: a short-lived binary market whose price must exist now and whose settlement must be inspectable later.
+pm-AMM lets ODDSAY create a permissionless market for any 15-minute SOL/USD window, offer an available and computable size-aware quote from the first trade, and give the user a receipt they can verify afterward. That quote is not presented as a guaranteed correct probability; it is executable liquidity that informed trading can reprice. The trader does not need to wait for a market maker, trust a changing parimutuel multiple, or rely on liquidity designed for a permanent asset pair. The market engine, the protection use case, and the auditable receipt all assume the same thing: a short-lived binary market whose price must exist now and whose settlement must be inspectable later.
