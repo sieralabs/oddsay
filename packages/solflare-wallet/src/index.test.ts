@@ -103,6 +103,46 @@ test("rejects clearly when connecting without Solflare installed", async () => {
   });
 });
 
+test("rejects a base58-looking key that does not decode to 32 bytes", async () => {
+  const provider = baseProvider();
+  provider.connect = async () => {
+    provider.isConnected = true;
+    provider.publicKey = "1".repeat(33);
+  };
+  installProvider(provider);
+
+  await assert.rejects(connectSolflare(), (error: unknown) => {
+    assert.ok(error instanceof SolflareWalletError);
+    assert.equal(error.code, "INVALID_PUBLIC_KEY");
+    return true;
+  });
+});
+
+test("disconnects an explicitly connected provider even when its key is invalid", async () => {
+  const provider = baseProvider();
+  let disconnectCalls = 0;
+  provider.connect = async () => {
+    provider.isConnected = true;
+    provider.publicKey = "bad";
+  };
+  provider.disconnect = async () => {
+    disconnectCalls += 1;
+    provider.isConnected = false;
+    provider.publicKey = null;
+  };
+  installProvider(provider);
+
+  await assert.rejects(connectSolflare(), (error: unknown) => {
+    assert.ok(error instanceof SolflareWalletError);
+    assert.equal(error.code, "INVALID_PUBLIC_KEY");
+    return true;
+  });
+  await disconnectSolflare();
+
+  assert.equal(disconnectCalls, 1);
+  assert.equal(getSolflarePublicKey(), null);
+});
+
 test("disconnects cleanly and clears the exposed public key", async () => {
   installProvider(baseProvider());
   await connectSolflare();

@@ -37,7 +37,9 @@ type SolflareWindow = Window & {
   solana?: unknown;
 };
 
-const BASE58_PUBLIC_KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const BASE58_PATTERN = /^[1-9A-HJ-NP-Za-km-z]+$/;
+const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const SOLANA_PUBLIC_KEY_BYTES = 32;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -84,6 +86,35 @@ function requireSolflareProvider(): SolflareProvider {
   return provider;
 }
 
+function decodeBase58(value: string): Uint8Array | null {
+  if (!BASE58_PATTERN.test(value) || value.length > 44) return null;
+
+  let decoded = 0n;
+  for (const character of value) {
+    const digit = BASE58_ALPHABET.indexOf(character);
+    if (digit < 0) return null;
+    decoded = decoded * 58n + BigInt(digit);
+  }
+
+  const bytes: number[] = [];
+  while (decoded > 0n) {
+    bytes.unshift(Number(decoded & 0xffn));
+    decoded >>= 8n;
+  }
+
+  let leadingZeroes = 0;
+  for (const character of value) {
+    if (character !== "1") break;
+    leadingZeroes += 1;
+  }
+
+  return Uint8Array.from([...Array<number>(leadingZeroes).fill(0), ...bytes]);
+}
+
+function isBase58PublicKey(candidate: string): boolean {
+  return decodeBase58(candidate)?.length === SOLANA_PUBLIC_KEY_BYTES;
+}
+
 function base58FromUnknown(value: unknown): string | null {
   let candidate: unknown = value;
 
@@ -103,7 +134,7 @@ function base58FromUnknown(value: unknown): string | null {
     }
   }
 
-  return typeof candidate === "string" && BASE58_PUBLIC_KEY.test(candidate) ? candidate : null;
+  return typeof candidate === "string" && isBase58PublicKey(candidate) ? candidate : null;
 }
 
 function connectedPublicKey(provider: SolflareProvider): string | null {
@@ -181,7 +212,10 @@ export async function connectSolflare(): Promise<string> {
 /** Disconnects Solflare cleanly. Calling this while already disconnected is a no-op. */
 export async function disconnectSolflare(): Promise<void> {
   const provider = requireSolflareProvider();
-  if (!hasActiveConnection(provider)) return;
+  const explicitlyConnected = provider.isConnected === true;
+  if (provider.isConnected === false || (!explicitlyConnected && !hasActiveConnection(provider))) {
+    return;
+  }
 
   try {
     await provider.disconnect();
