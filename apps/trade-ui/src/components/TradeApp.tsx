@@ -752,6 +752,7 @@ export default function TradeApp() {
               .
             </>
           )}
+          {actionError && <div className="fine">{actionError}</div>}
           <button type="button" className="ghost" onClick={() => void acknowledgeUncertain()}>
             I verified the outcome — unlock trading
           </button>
@@ -794,7 +795,7 @@ export default function TradeApp() {
             uncertainTx !== null ||
             (activeRound?.directLink === true && !activeRound.oddsayRound && !customMarketAccepted)
           }
-          error={actionError}
+          error={uncertainTx ? null : actionError}
           updatedAt={updatedAt}
         />
       </div>
