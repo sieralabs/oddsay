@@ -2011,10 +2011,30 @@ button.danger.ghost {
     transform 0.16s var(--ease);
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .explore-card:hover {
   background: rgba(255, 255, 255, 0.055);
   border-color: rgba(255, 255, 255, 0.18);
+  text-decoration: none;
   transform: translateY(-2px);
+}
+
+.explore-card:hover h3,
+.explore-card:hover p,
+.explore-card:hover .explore-eyebrow,
+.explore-card:hover .explore-link {
+  text-decoration: none;
 }
 
 .explore-eyebrow {

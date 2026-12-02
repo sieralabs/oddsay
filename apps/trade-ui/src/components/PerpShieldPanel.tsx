@@ -122,6 +122,14 @@ export default function PerpShieldPanel({
     [shield, openPrice],
   );
 
+  const quoteStatusMessage = !round
+    ? loading
+      ? "Syncing live 15m SOL/USD pool reserves from Solana devnet."
+      : "Awaiting the next 15m SOL/USD round on Solana devnet."
+    : !shield
+      ? "Enter a size and entry price to size the Perp Shield quote."
+      : `Quote ready: ${shield.tickets} ${side} tickets for ${(shield.exactGrossMicro / 1e6).toFixed(6)} mUSDC.`;
+
   return (
     <section className="card" aria-label="Perp Shield">
       <div className="card-title">
@@ -177,6 +185,10 @@ export default function PerpShieldPanel({
             </button>
           </div>
         </div>
+      </div>
+
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {quoteStatusMessage}
       </div>
 
       {!round ? (
