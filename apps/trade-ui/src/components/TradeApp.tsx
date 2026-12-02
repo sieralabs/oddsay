@@ -12,6 +12,7 @@
  *   - the REPLAY panel from the operator's round records (/api/rounds).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   type Connection,
@@ -58,7 +59,8 @@ import ReceiptCard from "@/components/ReceiptCard";
 import ClaimPanel from "@/components/ClaimPanel";
 import PerpShieldPanel from "@/components/PerpShieldPanel";
 import ReplayPanel from "@/components/ReplayPanel";
-import ShowcaseSections, { PartnerTicker } from "@/components/ShowcaseSections";
+import { PartnerTicker } from "@/components/ShowcaseSections";
+import SiteFooter from "@/components/SiteFooter";
 
 const TRADED_KEY = "oddsay-traded-markets";
 const UNCERTAIN_TX_KEY = "oddsay-uncertain-transaction";
@@ -1639,10 +1641,10 @@ export default function TradeApp() {
 
           <nav className="topbar-nav" aria-label="Workspace sections">
             <a href="#live-desk">Terminal</a>
-            <a href="#pillars">Architecture</a>
-            <a href="#how-it-works">Workflow</a>
-            <a href="#demo">Demo</a>
-            <a href="#faq">FAQ</a>
+            <Link href="/docs#pillars">Architecture</Link>
+            <Link href="/docs#how-it-works">Workflow</Link>
+            <Link href="/docs#demo">Demo</Link>
+            <Link href="/docs#faq">FAQ</Link>
             <a href="https://oddsay-stats.sieralabs.com" target="_blank" rel="noreferrer noopener">
               Stats ↗
             </a>
@@ -1680,15 +1682,15 @@ export default function TradeApp() {
             <a className="cta-primary" href="#live-desk">
               Open Trading Terminal ↓
             </a>
-            <a className="cta-secondary" href="#how-it-works">
-              How It Works
-            </a>
-            <a className="cta-secondary" href="#demo">
-              Demo &amp; Walkthroughs
-            </a>
-            <a className="cta-secondary" href="#faq">
-              FAQ
-            </a>
+            <Link className="cta-secondary" href="/docs#how-it-works">
+              How It Works →
+            </Link>
+            <Link className="cta-secondary" href="/docs#demo">
+              Demo &amp; Walkthroughs →
+            </Link>
+            <Link className="cta-secondary" href="/docs">
+              Docs &amp; FAQ →
+            </Link>
           </div>
           <div className="hero-facts">
             <span>Rounds open :00 / :15 / :30 / :45 UTC</span>
@@ -1940,21 +1942,7 @@ export default function TradeApp() {
           </div>
         </div>
 
-        <ShowcaseSections />
-
-        <footer className="footer">
-          <p className="fine">
-            Devnet only. mUSDC and tickets have no real value; devnet trades are not paying demand.
-            Resolution is authority-only (the operator resolves and posts the Pyth proof); rounds
-            with missing oracle data stay PENDING.
-          </p>
-          <p className="fine">
-            Next round opens in {nextRoundHint}s · markets every 15 minutes at UTC boundaries ·{" "}
-            <a href="https://github.com/sieralabs/oddsay" target="_blank" rel="noreferrer noopener">
-              github.com/sieralabs/oddsay
-            </a>
-          </p>
-        </footer>
+        <SiteFooter showExplore nextRoundHint={nextRoundHint} />
       </main>
     </>
   );
