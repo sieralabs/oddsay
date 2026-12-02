@@ -25,7 +25,8 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { Connection, PublicKey } = require("@solana/web3.js");
 const { PmAmmClient } = require("@pm-amm/sdk");
-const base58 = require("bs58");
+// bs58 v6 is ESM-only: require() returns a namespace object, so the API lives on .default.
+const base58 = require("bs58").default ?? require("bs58");
 
 const PROG = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 const USDC = "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ";

@@ -8,12 +8,17 @@
  * 4. asserts the page loads in under 3 seconds and shows the honest devnet
  *    labelling,
  * 5. runs e2e/verify-chain.mjs (an independent direct-RPC read) and asserts
- *    the page's swap count, volume, fees, wallets and rounds match it,
+ *    the page's swap count, volume, fees, wallets and rounds match it
+ *    (rounds and resolved rounds tolerate +-1 — see below),
  * 6. shuts the server down.
  *
  * The page's collector refreshes every 60 s, so if the chain moved between
  * the two reads the comparison is retried until the page catches up (max 3
- * minutes).
+ * minutes). Rounds settle every 15 minutes, so the page and the
+ * independent RPC read can legitimately differ by one round (or one
+ * resolved round) when a round settles between the two reads — the
+ * comparison therefore tolerates +-1 on rounds and resolved, while swaps,
+ * volume, fees, wallets and cohorts must match exactly.
  *
  * Usage: node e2e/run-e2e.mjs   (or `npm test` in apps/stats)
  */
@@ -37,6 +42,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function fail(message) {
   console.error(`E2E FAIL: ${message}`);
   process.exitCode = 1;
+}
+
+// Rounds settle every 15 minutes while the page collector refreshes every
+// 60 s, so two reads taken moments apart can legitimately be one round
+// (or one resolved round) apart. Money and wallet counts only move on
+// trades, so those stay exact.
+function withinOne(a, b) {
+  return Math.abs(a - b) <= 1;
 }
 
 async function allocatePort() {
@@ -252,8 +265,11 @@ async function main() {
         BigInt(Math.round(actual.totals.volumeMusdc * 1_000_000)) === BigInt(expected.volumeRaw) &&
         BigInt(Math.round(actual.totals.feesMusdc * 1_000_000)) === BigInt(expected.feeRaw) &&
         actual.totals.wallets === expected.wallets &&
-        actual.totals.rounds === expected.marketsTracked &&
-        actual.totals.roundsResolved + actual.totals.roundsClaimed === expected.roundsResolved &&
+        withinOne(actual.totals.rounds, expected.marketsTracked) &&
+        withinOne(
+          actual.totals.roundsResolved + actual.totals.roundsClaimed,
+          expected.roundsResolved,
+        ) &&
         actual.cohorts.builder.wallets === expected.cohorts.builder &&
         actual.cohorts.agent.wallets === expected.cohorts.agent &&
         actual.cohorts.external.wallets === expected.cohorts.external;
@@ -271,7 +287,7 @@ async function main() {
         return;
       }
       console.log(
-        `[e2e] mismatch: page {swaps=${actual.totals.swaps}/${expected.swaps}, volume=${actual.totals.volumeMusdc}/${Number(expected.volumeRaw) / 1e6}, fees=${actual.totals.feesMusdc}/${Number(expected.feeRaw) / 1e6}, wallets=${actual.totals.wallets}/${expected.wallets}, rounds=${actual.totals.rounds}/${expected.marketsTracked}, resolved=${actual.totals.roundsResolved + actual.totals.roundsClaimed}/${expected.roundsResolved}, cohorts=${actual.cohorts.builder.wallets}/${actual.cohorts.agent.wallets}/${actual.cohorts.external.wallets} vs ${expected.cohorts.builder}/${expected.cohorts.agent}/${expected.cohorts.external}} (page/chain); chain may have moved while the page refreshes`,
+        `[e2e] mismatch: page {swaps=${actual.totals.swaps}/${expected.swaps}, volume=${actual.totals.volumeMusdc}/${Number(expected.volumeRaw) / 1e6}, fees=${actual.totals.feesMusdc}/${Number(expected.feeRaw) / 1e6}, wallets=${actual.totals.wallets}/${expected.wallets}, rounds=${actual.totals.rounds}/${expected.marketsTracked}, resolved=${actual.totals.roundsResolved + actual.totals.roundsClaimed}/${expected.roundsResolved}, cohorts=${actual.cohorts.builder.wallets}/${actual.cohorts.agent.wallets}/${actual.cohorts.external.wallets} vs ${expected.cohorts.builder}/${expected.cohorts.agent}/${expected.cohorts.external}} (page/chain); chain may have moved while the page refreshes (rounds/resolved tolerate +-1)`,
       );
       if (Date.now() > deadline) {
         fail(
