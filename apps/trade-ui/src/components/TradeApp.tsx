@@ -1866,6 +1866,8 @@ export default function TradeApp() {
 
             {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
 
+            <MarketSelector />
+
             <div className="cockpit">
               <div className="cockpit-main">
                 <div id="live-round">
