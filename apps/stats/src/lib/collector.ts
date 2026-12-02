@@ -17,6 +17,7 @@ import {
   MUSDC_MINT,
   PM_AMM_PROGRAM_ID,
   REFRESH_MS,
+  RPC_HEADERS,
   RPC_URL,
   cohortOf,
   getCohortConfig,
@@ -99,7 +100,10 @@ class StatsCollector {
     // import resolves to the SDK's CJS build (dist/index.cjs) in the built
     // server - its ESM build does a named BN import from CommonJS
     // @anchor-lang/core, which Node 22 rejects.
-    const connection = new Connection(RPC_URL, { commitment: "confirmed" });
+    const connection = new Connection(RPC_URL, {
+      commitment: "confirmed",
+      httpHeaders: RPC_HEADERS,
+    });
     this.client = PmAmmClient.readOnly(
       connection,
       new PublicKey(PM_AMM_PROGRAM_ID),

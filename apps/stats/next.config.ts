@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // The workspace package @oddsay/rpc-config ships raw TypeScript (main points
+  // at src/index.ts), so the bundler must transpile it like app code.
+  transpilePackages: ["@oddsay/rpc-config"],
   // Keep the Solana/Anchor stack out of the bundler - these are server-only,
   // CJS-heavy packages loaded by the stats collector at runtime.
   serverExternalPackages: [

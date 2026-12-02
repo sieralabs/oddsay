@@ -2,7 +2,8 @@
 /**
  * Independent devnet verification for the ODDSAY stats page.
  *
- * Reads the same public devnet RPC the page reads, with its own decoding
+ * Reads the same devnet RPC the page reads (OrbitFlare when
+ * ORBITFLARE_API_KEY is set, the public devnet RPC otherwise), with its own decoding
  * path (raw JSON-RPC for signatures/transactions, the @pm-amm/sdk IDL coder
  * for instruction decode, and aggregation logic written separately from the
  * app's collector). Prints a JSON summary on stdout; run-e2e.mjs compares it
@@ -21,6 +22,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getOrbitflareHeaders, getRpcUrl } from "@oddsay/rpc-config";
 
 const require = createRequire(import.meta.url);
 const { Connection, PublicKey } = require("@solana/web3.js");
@@ -31,7 +33,8 @@ const base58 = require("bs58").default ?? require("bs58");
 const PROG = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 const USDC = "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-const RPC_URL = process.env.ODDSAY_RPC_URL || "https://api.devnet.solana.com";
+const RPC_URL = getRpcUrl();
+const RPC_HEADERS = getOrbitflareHeaders();
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cohorts = JSON.parse(readFileSync(path.join(here, "..", "config", "cohorts.json"), "utf8"));
@@ -45,7 +48,7 @@ async function rpc(method, params, tries = 8) {
     try {
       const response = await fetch(RPC_URL, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...RPC_HEADERS },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       });
       if (response.status === 429 || response.status === 503) throw new Error("rate limited");
@@ -81,7 +84,7 @@ function splTransferAmount(info) {
 }
 
 async function main() {
-  const connection = new Connection(RPC_URL, "confirmed");
+  const connection = new Connection(RPC_URL, { commitment: "confirmed", httpHeaders: RPC_HEADERS });
   const client = PmAmmClient.readOnly(connection, new PublicKey(PROG), new PublicKey(USDC));
   const program = client.program;
   const swapDef = program.idl.instructions.find((ix) => ix.name === "swap");

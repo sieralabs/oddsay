@@ -1,11 +1,19 @@
+import { getOrbitflareHeaders, getRpcUrl } from "@oddsay/rpc-config";
+
 /** Shared on-chain constants (ODDSAY shared contract, devnet). */
 export const PM_AMM_PROGRAM_ID = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 export const MUSDC_MINT = "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ";
 export const MUSDC_DECIMALS = 6;
 export const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
-/** Public devnet RPC. Overridable for tests via ODDSAY_RPC_URL. */
-export const RPC_URL = process.env.ODDSAY_RPC_URL ?? "https://api.devnet.solana.com";
+/**
+ * Devnet RPC endpoint: OrbitFlare when ORBITFLARE_API_KEY is set, the public
+ * devnet RPC otherwise (see @oddsay/rpc-config).
+ */
+export const RPC_URL = getRpcUrl();
+
+/** Auth headers for the RPC endpoint (empty for the public fallback). */
+export const RPC_HEADERS = getOrbitflareHeaders();
 
 /**
  * How often the server collector polls the public RPC (must be >= 15 s per the
