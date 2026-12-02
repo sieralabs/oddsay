@@ -277,7 +277,12 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
             — it never silently under-delivers.
           </p>
 
-          {table && <pre className="table-pre">{table.text}</pre>}
+          {table && (
+            <details className="shield-matrix">
+              <summary>Simulated payoff scenarios ({table.rows.length} prices)</summary>
+              <pre className="table-pre">{table.text}</pre>
+            </details>
+          )}
           <p className="fine">
             Simulated: {HONESTY.simulated.join(", ")}. Excluded: {HONESTY.excluded.join(", ")}.
           </p>
