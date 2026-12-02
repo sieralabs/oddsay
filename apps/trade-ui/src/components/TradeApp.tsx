@@ -1904,7 +1904,12 @@ export default function TradeApp() {
 
               <div className="cockpit-side">
                 <div id="perp-shield">
-                  <PerpShieldPanel round={activeRound} strike={strike} onPrefill={onPrefill} />
+                  <PerpShieldPanel
+                    round={activeRound}
+                    strike={strike}
+                    loading={updatedAt === null && pollError === null}
+                    onPrefill={onPrefill}
+                  />
                 </div>
               </div>
             </div>
