@@ -74,11 +74,16 @@ export async function transactionTokenDeltas(
   owner: PublicKey,
   mints: PublicKey[],
 ): Promise<Map<string, bigint>> {
-  const tx = await connection.getParsedTransaction(signature, {
-    commitment: "confirmed",
-    maxSupportedTransactionVersion: 0,
-  });
-  if (!tx?.meta) throw new Error(`transaction ${signature} is not available yet`);
+  let tx = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    tx = await connection.getParsedTransaction(signature, {
+      commitment: "confirmed",
+      maxSupportedTransactionVersion: 0,
+    });
+    if (tx?.meta) break;
+    await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
+  }
+  if (!tx?.meta) throw new Error(`transaction ${signature} metadata is unavailable`);
   if (tx.meta.err) throw new Error(`transaction ${signature} failed on chain`);
   const owner58 = owner.toBase58();
   const wanted = new Set(mints.map((m) => m.toBase58()));

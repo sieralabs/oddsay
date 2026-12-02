@@ -92,12 +92,13 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
 
   /** Re-read balances (call after a trade). */
   const refresh = useCallback(async () => {
-    if (!keypair) return;
+    if (!keypair) return false;
     const wallet = keypair;
     const seq = ++refreshSeq.current;
     const next = await getBalances(connection, wallet.publicKey);
-    if (seq !== refreshSeq.current || keypairRef.current !== wallet) return;
+    if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
     setBalances(next);
+    return true;
   }, [connection, keypair]);
 
   // Keypair.publicKey is a getter that returns a NEW PublicKey on every access:

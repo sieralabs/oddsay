@@ -253,7 +253,7 @@ test("replay: normalization, last resolved, and the missing-data example", () =>
   assert.equal(normalizeRound({ roundId: 1, T: null, endTs: 1_800_000_900 }), null);
   assert.equal(normalizeRound({ roundId: 1, T: 1_800_000_000, endTs: null }), null);
   assert.equal(normalizeRound({ roundId: 1, T: 8.64e12 + 1, endTs: 8.64e12 + 901 }), null);
-  assert.ok(normalizeRound({ roundId: 1, T: 1_800_000_000, endTs: 1_800_000_900 }));
+  assert.ok(normalizeRound({ roundId: 2_000_000, T: 1_800_000_000, endTs: 1_800_000_900 }));
 });
 
 test("open evidence is keyed by round and verified market", () => {
@@ -289,7 +289,7 @@ test("open evidence is keyed by round and verified market", () => {
 });
 
 test("replay preserves missing oracle metadata and accepts closed winner records", () => {
-  const base = { roundId: 7, T: 1_800_000_000, endTs: 1_800_000_900, market: "market-a" };
+  const base = { roundId: 2_000_000, T: 1_800_000_000, endTs: 1_800_000_900, market: "market-a" };
   const missingMeta = normalizeRound({
     ...base,
     open: { price: "100.1", publishTime: 1_800_000_000 },

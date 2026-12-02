@@ -71,7 +71,7 @@ function rememberTraded(pda: string) {
     const list = (JSON.parse(localStorage.getItem(TRADED_KEY) ?? "[]") as TradedMarket[]).filter(
       (t) => t && typeof t.pda === "string",
     );
-    const next = [{ pda, at: Date.now() }, ...list.filter((t) => t.pda !== pda)];
+    const next = [{ pda, at: Date.now() }, ...list.filter((t) => t.pda !== pda)].slice(0, 90);
     localStorage.setItem(TRADED_KEY, JSON.stringify(next));
   } catch {
     // localStorage unavailable: claim discovery still covers the recent rounds
@@ -282,9 +282,10 @@ export default function TradeApp() {
       }
       if (walletRefreshNeeded.current) {
         try {
-          await refreshWallet();
-          walletRefreshNeeded.current = false;
-          setReconciliationPending(false);
+          if (await refreshWallet()) {
+            walletRefreshNeeded.current = false;
+            setReconciliationPending(false);
+          }
         } catch {
           // retried on the next poll tick
         }
@@ -347,10 +348,12 @@ export default function TradeApp() {
   const roundWindow = useMemo(() => currentRoundWindow(nowSecs), [nowSecs]);
   const strike = useMemo(() => {
     if (!activeRound || !activeRound.oddsayRound || !records || records.fixture) return null;
-    return (
-      trustedOpenEvidenceFor(records.rounds, roundIdAt(activeRound.startTs), activeRound.pda)
-        ?.price ?? null
+    const open = trustedOpenEvidenceFor(
+      records.rounds,
+      roundIdAt(activeRound.startTs),
+      activeRound.pda,
     );
+    return open && open.publishTime >= activeRound.startTs ? open.price : null;
   }, [activeRound, records]);
 
   const activeGuard = useMemo(() => {
@@ -364,7 +367,7 @@ export default function TradeApp() {
   // the next tick instead of leaving a stale "no winning tickets" state.
   const refreshAll = useCallback(async () => {
     const [, walletResult] = await Promise.allSettled([poll(), refreshWallet()]);
-    return walletResult.status === "fulfilled";
+    return walletResult.status === "fulfilled" && walletResult.value === true;
   }, [poll, refreshWallet]);
 
   const buy = useCallback(
@@ -382,6 +385,8 @@ export default function TradeApp() {
       const amountIn = Math.round(amount * Number(MICROS));
       const direction = directionFor(side);
       const pda = new PublicKey(activeRound.pda);
+      const walletAtStart = publicKey;
+      const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
       const ticketMint = side === "UP" ? readClient.yesMint(pda) : readClient.noMint(pda);
       walletMutationBusy.current = true;
       setBuyBusy(side);
@@ -408,6 +413,7 @@ export default function TradeApp() {
           { mUsdc: 0n, tickets: ticketDelta },
           q.out / 1e6,
         );
+        if (!isCurrentWallet()) return;
         setReceipts((prev) =>
           [
             {
@@ -429,9 +435,11 @@ export default function TradeApp() {
           setGuard((current) => (current === guardForBuy ? null : current));
         }
         const swapRefreshed = await refreshAll();
+        if (!isCurrentWallet()) return;
         walletRefreshNeeded.current = !swapRefreshed;
         setReconciliationPending(!swapRefreshed);
       } catch (e) {
+        if (!isCurrentWallet()) return;
         const mapped = mapAnchorError(e);
         const reason = mapped
           ? `${mapped.name}: ${mapped.msg ?? "swap failed"}`
@@ -471,6 +479,8 @@ export default function TradeApp() {
     async (p: ClaimablePosition) => {
       if (!walletClient || !publicKey || walletMutationBusy.current || walletRefreshNeeded.current)
         return;
+      const walletAtStart = publicKey;
+      const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
       walletMutationBusy.current = true;
       setClaimBusy(p.pda);
       setClaimError(null);
@@ -479,6 +489,7 @@ export default function TradeApp() {
         signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
         const deltas = await transactionTokenDeltas(connection, signature, publicKey, [MUSDC_MINT]);
         const received = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
+        if (!isCurrentWallet()) return;
         setReceipts((prev) =>
           [
             {
@@ -493,9 +504,11 @@ export default function TradeApp() {
           ].slice(0, 5),
         );
         const claimRefreshed = await refreshAll();
+        if (!isCurrentWallet()) return;
         walletRefreshNeeded.current = !claimRefreshed;
         setReconciliationPending(!claimRefreshed);
       } catch (e) {
+        if (!isCurrentWallet()) return;
         const mapped = mapAnchorError(e);
         const reason = mapped
           ? `${mapped.name}: ${mapped.msg ?? "claim failed"}`
