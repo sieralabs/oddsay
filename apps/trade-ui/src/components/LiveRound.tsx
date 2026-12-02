@@ -95,138 +95,139 @@ export default function LiveRound({
         </div>
       </div>
 
-      {!round ? (
-        <>
-          <div className="epoch-track" aria-hidden="true">
+      <div className="prob-wrap">
+        <div className="prob-head">
+          <span className="prob-up">UP {upPct.toFixed(2)}%</span>
+          <span className="label">
+            {round
+              ? round.oddsayRound
+                ? "UP if close ≥ open · tie → UP"
+                : "unverified custom market"
+              : "50/50 opening reference · awaiting on-chain market"}
+          </span>
+          <span className="prob-down">DOWN {downPct.toFixed(2)}%</span>
+        </div>
+        {round ? (
+          <div className="prob-track" aria-label="Market implied probability split">
+            <div className="prob-fill" style={{ width: `${upPct}%` }} />
+          </div>
+        ) : (
+          <div className="epoch-track" aria-label="Epoch timer progress">
             <div className="epoch-fill" style={{ width: `${epochProgress.toFixed(1)}%` }} />
           </div>
-          <div className="notice">
-            {expired
-              ? "This window has closed. The next round opens at the next 15-minute UTC boundary."
-              : "The round market is not on chain yet — the keeper creates each round at the UTC boundary. The window and countdown are fixed by the clock, and quotes appear as soon as the market exists."}
+        )}
+      </div>
+
+      <div className="amount-block">
+        <div className="amount-row">
+          <label htmlFor="amount" className="label">
+            Amount (mUSDC, exact input)
+          </label>
+          <input
+            id="amount"
+            inputMode="decimal"
+            value={amountStr}
+            onChange={(e) => onAmountChange(e.target.value.replace(/[^0-9.]/g, ""))}
+            placeholder="5"
+          />
+        </div>
+        <div className="preset-row" aria-label="Quick stake presets">
+          {["1", "5", "10", "25"].map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className={`preset-chip ${amountStr === preset ? "active" : ""}`}
+              onClick={() => onAmountChange(preset)}
+            >
+              {preset} mUSDC
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {!round ? (
+        <div className="notice">
+          {expired
+            ? "This window has closed. The next round opens at the next 15-minute UTC boundary."
+            : "The round market is not on chain yet — the keeper opens rounds on the UTC quarter-hour boundary (:00 / :15 / :30 / :45). Buy buttons unlock automatically once initialized."}
+        </div>
+      ) : quotes ? (
+        <div className="quote-table" role="table" aria-label="Exact quotes, 2% fee included">
+          <div className="quote-row" role="row">
+            <span role="rowheader" />
+            <span role="columnheader">UP</span>
+            <span role="columnheader">DOWN</span>
           </div>
-        </>
+          <div className="quote-row" role="row">
+            <span className="label" role="rowheader">
+              Expected tokens
+            </span>
+            <span role="cell">{formatMusdc(quotes.up.out)}</span>
+            <span role="cell">{formatMusdc(quotes.down.out)}</span>
+          </div>
+          <div className="quote-row" role="row">
+            <span className="label" role="rowheader">
+              Minimum accepted
+            </span>
+            <span role="cell">
+              {formatMusdc(
+                minTokensGuard?.side === "UP"
+                  ? Math.floor(minTokensGuard.minTokens * Number(MICROS))
+                  : minOutput(quotes.up, DEFAULT_SLIPPAGE_BPS),
+              )}
+              {minTokensGuard?.side === "UP" ? " (guard)" : " (1% slippage)"}
+            </span>
+            <span role="cell">
+              {formatMusdc(
+                minTokensGuard?.side === "DOWN"
+                  ? Math.floor(minTokensGuard.minTokens * Number(MICROS))
+                  : minOutput(quotes.down, DEFAULT_SLIPPAGE_BPS),
+              )}
+              {minTokensGuard?.side === "DOWN" ? " (guard)" : " (1% slippage)"}
+            </span>
+          </div>
+          <div className="quote-row" role="row">
+            <span className="label" role="rowheader">
+              2% fee (USDC leg)
+            </span>
+            <span role="cell">{formatMusdc(quotes.up.fee)}</span>
+            <span role="cell">{formatMusdc(quotes.down.fee)}</span>
+          </div>
+          <div className="quote-row" role="row">
+            <span className="label" role="rowheader">
+              Avg cost / token
+            </span>
+            <span role="cell">{(amountMicro / quotes.up.out).toFixed(4)}</span>
+            <span role="cell">{(amountMicro / quotes.down.out).toFixed(4)}</span>
+          </div>
+        </div>
       ) : (
-        <>
-          <div className="prob-wrap">
-            <div className="prob-head">
-              <span className="prob-up">UP {upPct.toFixed(2)}%</span>
-              <span className="label">
-                {round.oddsayRound ? "UP if close ≥ open · tie → UP" : "unverified custom market"}
-              </span>
-              <span className="prob-down">DOWN {downPct.toFixed(2)}%</span>
-            </div>
-            <div className="prob-track" aria-label="Market implied probability split">
-              <div className="prob-fill" style={{ width: `${upPct}%` }} />
-            </div>
-          </div>
-
-          <div className="amount-block">
-            <div className="amount-row">
-              <label htmlFor="amount" className="label">
-                Amount (mUSDC, exact input)
-              </label>
-              <input
-                id="amount"
-                inputMode="decimal"
-                value={amountStr}
-                onChange={(e) => onAmountChange(e.target.value.replace(/[^0-9.]/g, ""))}
-                placeholder="5"
-              />
-            </div>
-            <div className="preset-row" aria-label="Quick stake presets">
-              {["1", "5", "10", "25"].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className={`preset-chip ${amountStr === preset ? "active" : ""}`}
-                  onClick={() => onAmountChange(preset)}
-                >
-                  {preset} mUSDC
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {quotes ? (
-            <div className="quote-table" role="table" aria-label="Exact quotes, 2% fee included">
-              <div className="quote-row" role="row">
-                <span role="rowheader" />
-                <span role="columnheader">UP</span>
-                <span role="columnheader">DOWN</span>
-              </div>
-              <div className="quote-row" role="row">
-                <span className="label" role="rowheader">
-                  Expected tokens
-                </span>
-                <span role="cell">{formatMusdc(quotes.up.out)}</span>
-                <span role="cell">{formatMusdc(quotes.down.out)}</span>
-              </div>
-              <div className="quote-row" role="row">
-                <span className="label" role="rowheader">
-                  Minimum accepted
-                </span>
-                <span role="cell">
-                  {formatMusdc(
-                    minTokensGuard?.side === "UP"
-                      ? Math.floor(minTokensGuard.minTokens * Number(MICROS))
-                      : minOutput(quotes.up, DEFAULT_SLIPPAGE_BPS),
-                  )}
-                  {minTokensGuard?.side === "UP" ? " (guard)" : " (1% slippage)"}
-                </span>
-                <span role="cell">
-                  {formatMusdc(
-                    minTokensGuard?.side === "DOWN"
-                      ? Math.floor(minTokensGuard.minTokens * Number(MICROS))
-                      : minOutput(quotes.down, DEFAULT_SLIPPAGE_BPS),
-                  )}
-                  {minTokensGuard?.side === "DOWN" ? " (guard)" : " (1% slippage)"}
-                </span>
-              </div>
-              <div className="quote-row" role="row">
-                <span className="label" role="rowheader">
-                  2% fee (USDC leg)
-                </span>
-                <span role="cell">{formatMusdc(quotes.up.fee)}</span>
-                <span role="cell">{formatMusdc(quotes.down.fee)}</span>
-              </div>
-              <div className="quote-row" role="row">
-                <span className="label" role="rowheader">
-                  Avg cost / token
-                </span>
-                <span role="cell">{(amountMicro / quotes.up.out).toFixed(4)}</span>
-                <span role="cell">{(amountMicro / quotes.down.out).toFixed(4)}</span>
-              </div>
-            </div>
-          ) : (
-            <div className="notice">Enter an amount to see exact quotes (fee included).</div>
-          )}
-
-          <div className="buy-row">
-            <button
-              type="button"
-              className="primary up"
-              disabled={disabled || busy !== null || !quotes || expired}
-              onClick={() => onBuy("UP")}
-            >
-              {busy === "UP" ? "Signing…" : "Buy UP"}
-            </button>
-            <button
-              type="button"
-              className="primary down"
-              disabled={disabled || busy !== null || !quotes || expired}
-              onClick={() => onBuy("DOWN")}
-            >
-              {busy === "DOWN" ? "Signing…" : "Buy DOWN"}
-            </button>
-          </div>
-          {error && <div className="error-text">{error}</div>}
-          <p className="fine">
-            Exact-input swap with a minimum-output guard: the transaction fails rather than fill
-            below the minimum. A winning token pays 1.000000 mUSDC on claim, no protocol fee.
-          </p>
-        </>
+        <div className="notice">Enter an amount to see exact quotes (fee included).</div>
       )}
+
+      <div className="buy-row">
+        <button
+          type="button"
+          className="primary up"
+          disabled={!round || disabled || busy !== null || !quotes || expired}
+          onClick={() => onBuy("UP")}
+        >
+          {busy === "UP" ? "Signing…" : round ? "Buy UP" : "Buy UP · Awaiting Round"}
+        </button>
+        <button
+          type="button"
+          className="primary down"
+          disabled={!round || disabled || busy !== null || !quotes || expired}
+          onClick={() => onBuy("DOWN")}
+        >
+          {busy === "DOWN" ? "Signing…" : round ? "Buy DOWN" : "Buy DOWN · Awaiting Round"}
+        </button>
+      </div>
+      {error && <div className="error-text">{error}</div>}
+      <p className="fine">
+        Exact-input swap with a minimum-output guard: the transaction fails rather than fill below
+        the minimum. A winning token pays 1.000000 mUSDC on claim, no protocol fee.
+      </p>
       {round && updatedAt && (
         <p className="fine">
           Devnet market {round.pda} · data refreshed every 15 s (last{" "}

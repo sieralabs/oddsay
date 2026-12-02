@@ -9,19 +9,22 @@
 import { useMemo, useState } from "react";
 
 type MarketCategory = "crypto" | "fx-gold";
-type FilterTab = "all" | "live" | MarketCategory;
+type FilterTab = "featured" | "all" | "live" | MarketCategory;
 
 export interface MarketCatalogItem {
   pair: string;
   category: MarketCategory;
   status: "live" | "in-build";
+  featured?: boolean;
   tag?: string;
 }
 
 export const MARKET_CATALOG: readonly MarketCatalogItem[] = [
-  { pair: "SOL/USD", category: "crypto", status: "live" },
-  { pair: "BTC/USD", category: "crypto", status: "in-build" },
-  { pair: "ETH/USD", category: "crypto", status: "in-build" },
+  { pair: "SOL/USD", category: "crypto", status: "live", featured: true },
+  { pair: "BTC/USD", category: "crypto", status: "in-build", featured: true },
+  { pair: "ETH/USD", category: "crypto", status: "in-build", featured: true },
+  { pair: "XAU/USD", category: "fx-gold", status: "in-build", featured: true, tag: "Gold" },
+  { pair: "EUR/USD", category: "fx-gold", status: "in-build", featured: true, tag: "FX" },
   { pair: "XRP/USD", category: "crypto", status: "in-build" },
   { pair: "DOGE/USD", category: "crypto", status: "in-build" },
   { pair: "ADA/USD", category: "crypto", status: "in-build" },
@@ -48,15 +51,14 @@ export const MARKET_CATALOG: readonly MarketCatalogItem[] = [
   { pair: "OP/USD", category: "crypto", status: "in-build" },
   { pair: "FIL/USD", category: "crypto", status: "in-build" },
   { pair: "ALGO/USD", category: "crypto", status: "in-build" },
-  { pair: "EUR/USD", category: "fx-gold", status: "in-build", tag: "FX" },
-  { pair: "XAU/USD", category: "fx-gold", status: "in-build", tag: "Gold" },
 ] as const;
 
 export default function MarketSelector() {
-  const [filter, setFilter] = useState<FilterTab>("all");
+  const [filter, setFilter] = useState<FilterTab>("featured");
   const [selectedPair, setSelectedPair] = useState<string>("SOL/USD");
 
   const visible = useMemo(() => {
+    if (filter === "featured") return MARKET_CATALOG.filter((m) => m.featured);
     if (filter === "all") return MARKET_CATALOG;
     if (filter === "live") return MARKET_CATALOG.filter((m) => m.status === "live");
     return MARKET_CATALOG.filter((m) => m.category === filter);
@@ -81,6 +83,15 @@ export default function MarketSelector() {
         </div>
 
         <div className="market-tabs" role="tablist" aria-label="Filter market feeds">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === "featured"}
+            className={`market-tab ${filter === "featured" ? "active" : ""}`}
+            onClick={() => setFilter("featured")}
+          >
+            Top (5)
+          </button>
           <button
             type="button"
             role="tab"
@@ -120,7 +131,7 @@ export default function MarketSelector() {
         </div>
       </div>
 
-      <div className="market-chips">
+      <div className="market-grid">
         {visible.map((m) => {
           const isSelected = selectedPair === m.pair;
           const isLive = m.status === "live";
@@ -136,10 +147,10 @@ export default function MarketSelector() {
                   : `${m.pair}${m.tag ? ` (${m.tag})` : ""} — Under listing`
               }
             >
-              {isLive && <span className="live-dot" aria-hidden="true" />}
-              <span className="market-chip-pair">
-                {m.pair}
-                {m.tag ? <span className="market-chip-tag"> · {m.tag}</span> : null}
+              <span className="market-chip-left">
+                {isLive && <span className="live-dot" aria-hidden="true" />}
+                <span className="market-chip-pair">{m.pair}</span>
+                {m.tag ? <span className="market-chip-tag">{m.tag}</span> : null}
               </span>
               <span className={`market-chip-pill ${isLive ? "live" : ""}`}>
                 {isLive ? "LIVE" : "LISTING"}

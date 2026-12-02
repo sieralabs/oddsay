@@ -2232,29 +2232,46 @@ button.danger.ghost {
   color: var(--heading);
 }
 
-.market-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.market-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .market-chip {
-  display: inline-flex;
+  width: 100%;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  padding: 5px 10px;
-  border-radius: 9px;
+  padding: 7px 11px;
+  border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.024);
+  background: rgba(255, 255, 255, 0.026);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.73rem;
   font-weight: 600;
   cursor: pointer;
+  min-width: 0;
   transition:
     border-color 0.18s var(--ease),
     background 0.18s var(--ease),
     color 0.18s var(--ease);
+}
+
+.market-chip-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.market-chip-pair {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .market-chip:hover {
@@ -2313,10 +2330,17 @@ button.danger.ghost {
   color: #cbb994;
 }
 
+@media (max-width: 980px) {
+  .market-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 680px) {
-  .market-chips {
-    max-height: 158px;
+  .market-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: 176px;
     overflow-y: auto;
-    padding-right: 4px;
+    padding-right: 2px;
   }
 }
