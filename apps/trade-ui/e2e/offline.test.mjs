@@ -302,6 +302,8 @@ test("replay preserves missing oracle metadata and accepts closed winner records
   assert.equal(lastResolved([closedWinner]), closedWinner);
   const pending = normalizeRound({ ...base, status: "pending", winner: "yes", close });
   assert.equal(lastResolved([pending]), null);
+  const incompleteResolved = normalizeRound({ ...base, status: "resolved", winner: "yes" });
+  assert.equal(missingDataExample([incompleteResolved]), incompleteResolved);
 });
 
 test("solscan links point at devnet", () => {

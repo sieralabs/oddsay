@@ -80,7 +80,7 @@ function rememberTraded(pda: string) {
 
 export default function TradeApp() {
   const burner = useBurnerWallet({ storageKey: "oddsay-burner", rpc: RPC_URL });
-  const { publicKey, client: walletClient, connection, status } = burner;
+  const { publicKey, client: walletClient, connection, status, refresh: refreshWallet } = burner;
 
   const readClient = useMemo(
     () => PmAmmClient.readOnly(connection, PROGRAM_ID, MUSDC_MINT),
@@ -120,6 +120,7 @@ export default function TradeApp() {
   const [claimError, setClaimError] = useState<string | null>(null);
   const polling = useRef(false);
   const walletMutationBusy = useRef(false);
+  const walletRefreshNeeded = useRef(false);
   const claimScanSeq = useRef(0);
 
   // Clock tick for the countdown (display only — no RPC).
@@ -264,6 +265,14 @@ export default function TradeApp() {
           }),
         );
       }
+      if (walletRefreshNeeded.current) {
+        try {
+          await refreshWallet();
+          walletRefreshNeeded.current = false;
+        } catch {
+          // retried on the next poll tick
+        }
+      }
       // claim scan on every tick (keeps retrying through devnet 429s)
       void scanClaimable(views.filter((v) => v.state.resolved && v.state.winner));
     } catch (e) {
@@ -271,7 +280,7 @@ export default function TradeApp() {
     } finally {
       polling.current = false;
     }
-  }, [readClient, override, scanClaimable]);
+  }, [readClient, override, scanClaimable, refreshWallet]);
 
   useEffect(() => {
     poll();
@@ -338,8 +347,9 @@ export default function TradeApp() {
   // view. Runs with EVERY poll (every 15 s) so a rate-limited read retries on
   // the next tick instead of leaving a stale "no winning tickets" state.
   const refreshAll = useCallback(async () => {
-    await Promise.allSettled([poll(), burner.refresh()]);
-  }, [poll, burner]);
+    const [, walletResult] = await Promise.allSettled([poll(), refreshWallet()]);
+    return walletResult.status === "fulfilled";
+  }, [poll, refreshWallet]);
 
   const buy = useCallback(
     async (side: "UP" | "DOWN") => {
@@ -354,11 +364,12 @@ export default function TradeApp() {
       setBuyBusy(side);
       setActionError(null);
       let signature: string | null = null;
+      const guardForBuy = activeGuard;
       try {
         const q = quoteSwap(activeRound.account, direction, amountIn);
         const minTokensMicro =
-          activeGuard && activeGuard.side === side
-            ? Math.floor(activeGuard.minTokens * Number(MICROS))
+          guardForBuy && guardForBuy.side === side
+            ? Math.floor(guardForBuy.minTokens * Number(MICROS))
             : null;
         const minOut = minTokensMicro ?? minOutput(q, DEFAULT_SLIPPAGE_BPS);
         const before = await snapshotWallet(connection, publicKey, ticketMint);
@@ -383,8 +394,10 @@ export default function TradeApp() {
             ...prev,
           ].slice(0, 5),
         );
-        setGuard(null);
-        await refreshAll();
+        if (guardForBuy) {
+          setGuard((current) => (current === guardForBuy ? null : current));
+        }
+        walletRefreshNeeded.current = !(await refreshAll());
       } catch (e) {
         const mapped = mapAnchorError(e);
         const reason = mapped
@@ -397,6 +410,10 @@ export default function TradeApp() {
             ? `${reason} Transaction ${signature} was submitted, but the post-swap balance snapshot failed.`
             : reason,
         );
+        if (signature) {
+          walletRefreshNeeded.current = true;
+          walletRefreshNeeded.current = !(await refreshAll());
+        }
       } finally {
         walletMutationBusy.current = false;
         setBuyBusy(null);
@@ -439,7 +456,7 @@ export default function TradeApp() {
             ...prev,
           ].slice(0, 5),
         );
-        await refreshAll();
+        walletRefreshNeeded.current = !(await refreshAll());
       } catch (e) {
         const mapped = mapAnchorError(e);
         const reason = mapped
@@ -452,6 +469,10 @@ export default function TradeApp() {
             ? `${reason} Transaction ${signature} was submitted, but the post-claim balance lookup failed.`
             : reason,
         );
+        if (signature) {
+          walletRefreshNeeded.current = true;
+          walletRefreshNeeded.current = !(await refreshAll());
+        }
       } finally {
         walletMutationBusy.current = false;
         setClaimBusy(null);
@@ -539,7 +560,7 @@ export default function TradeApp() {
         positions={claimable}
         scanState={claimScanState}
         busyPda={claimBusy}
-        disabled={buyBusy !== null}
+        disabled={buyBusy !== null || status === "funding"}
         error={claimError}
         receipts={receipts}
         onClaim={claim}

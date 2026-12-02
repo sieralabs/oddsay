@@ -140,8 +140,14 @@ export function lastResolved(rounds: ReplayRound[]): ReplayRound | null {
  */
 export function missingDataExample(rounds: ReplayRound[]): ReplayRound | null {
   return (
-    sortRounds(rounds).find((r) => (r.status === "pending" || r.status === "closed") && !r.close) ??
-    null
+    sortRounds(rounds).find(
+      (r) =>
+        (r.status === "pending" ||
+          r.status === "closed" ||
+          r.status === "resolved" ||
+          r.status === "claimed") &&
+        !r.close,
+    ) ?? null
   );
 }
 
