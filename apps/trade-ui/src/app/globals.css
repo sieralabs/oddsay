@@ -2010,3 +2010,150 @@ button.danger.ghost {
     gap: 2px;
   }
 }
+
+/* ---------- branded infrastructure logo marquee ticker ---------- */
+.ticker-wrap {
+  position: relative;
+  overflow: hidden;
+  margin: 0 0 26px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+
+.ticker-track {
+  display: flex;
+  width: max-content;
+  animation: tickerScroll 36s linear infinite;
+}
+
+.ticker-wrap:hover .ticker-track {
+  animation-play-state: paused;
+}
+
+@keyframes tickerScroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.ticker-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-right: 14px;
+}
+
+.ticker-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.032);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+
+.ticker-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.ticker-name {
+  font-family: var(--font-display);
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--heading);
+}
+
+.ticker-tag {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--faint);
+}
+
+/* ---------- refined bettor ergonomics inside workstation ---------- */
+.wallet {
+  padding: 14px 18px;
+}
+
+.wallet-status .mono {
+  display: inline-block;
+  max-width: 15ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.wallet-note-pill {
+  margin: 0;
+  padding: 6px 11px;
+  border-radius: var(--r-sm);
+  background: rgba(216, 184, 120, 0.055);
+  border-left: 2px solid rgba(216, 184, 120, 0.5);
+  color: #b8a885;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.wallet-meta-row {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.wallet-meta-row .fine {
+  margin: 0;
+  font-size: 0.72rem;
+}
+
+.market-title-row {
+  justify-content: space-between;
+}
+
+.market-title-left {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.market-rule-chip {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.claim-empty {
+  padding: 10px 13px;
+  border-radius: var(--r-md);
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track {
+    animation: none;
+  }
+}

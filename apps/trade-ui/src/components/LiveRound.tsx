@@ -65,9 +65,14 @@ export default function LiveRound({
 
   return (
     <section className="card card-featured" aria-label="Live round">
-      <div className="card-title">
-        <span className="live-dot" aria-hidden="true" />
-        Current round <span className="badge live">LIVE</span>
+      <div className="card-title market-title-row">
+        <span className="market-title-left">
+          <span className="live-dot" aria-hidden="true" />
+          SOL/USD · Will close &ge; open? <span className="badge live">LIVE</span>
+        </span>
+        <span className="market-rule-chip">
+          {round ? (round.oddsayRound ? "UP ≥ Strike" : "Custom Market") : "900s Epoch"}
+        </span>
       </div>
       <div className="grid trio">
         <div className="stat-tile">

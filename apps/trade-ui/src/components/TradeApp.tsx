@@ -57,7 +57,7 @@ import ReceiptCard from "@/components/ReceiptCard";
 import ClaimPanel from "@/components/ClaimPanel";
 import PerpShieldPanel from "@/components/PerpShieldPanel";
 import ReplayPanel from "@/components/ReplayPanel";
-import ShowcaseSections from "@/components/ShowcaseSections";
+import ShowcaseSections, { PartnerTicker } from "@/components/ShowcaseSections";
 
 const TRADED_KEY = "oddsay-traded-markets";
 const UNCERTAIN_TX_KEY = "oddsay-uncertain-transaction";
@@ -1701,6 +1701,8 @@ export default function TradeApp() {
             <span>2% fee shown upfront · 0% claim fee</span>
           </div>
         </section>
+
+        <PartnerTicker />
 
         <div className="workstation-frame" id="live-desk">
           <div className="ws-chrome">

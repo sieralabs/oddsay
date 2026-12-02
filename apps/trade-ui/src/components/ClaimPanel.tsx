@@ -34,10 +34,10 @@ export default function ClaimPanel({
         Claim winnings <span className="badge live">LIVE</span>
       </div>
       {positions.length === 0 ? (
-        <div className="notice">
+        <div className="claim-empty">
           {scanState !== "ok"
             ? "Checking devnet for your winning positions…"
-            : "No winning tickets in the rounds this page tracks yet. Buy UP or DOWN in a live round; when it resolves your way, the claim appears here (1 mUSDC per winning token, no protocol fee)."}
+            : "No claimable tickets yet — winning positions redeem at 1.00 mUSDC with zero claim fee."}
         </div>
       ) : (
         <ul className="claim-list">
