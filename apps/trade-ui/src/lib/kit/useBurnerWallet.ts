@@ -121,11 +121,13 @@ export function useBurnerWallet(
   useEffect(() => {
     if (!keypair) return;
     let cancelled = false;
+    const wallet = keypair;
+    const seq = ++refreshSeq.current;
     setStatusSafe("funding");
     setBalances(null);
-    ensureFunded(connection, keypair.publicKey)
+    ensureFunded(connection, wallet.publicKey)
       .then(({ balances, fund }) => {
-        if (cancelled) return;
+        if (cancelled || seq !== refreshSeq.current || keypairRef.current !== wallet) return;
         setBalances(balances);
         const empty = balances.sol === 0 || balances.usdc === 0;
         if (fund && !fund.funded && empty) {
@@ -137,7 +139,7 @@ export function useBurnerWallet(
         }
       })
       .catch((e) => {
-        if (cancelled) return;
+        if (cancelled || seq !== refreshSeq.current || keypairRef.current !== wallet) return;
         setError(e instanceof Error ? e.message : String(e));
         setStatusSafe("error");
       });
