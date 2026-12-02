@@ -33,10 +33,16 @@ export interface ShieldPrefill {
 export interface PerpShieldPanelProps {
   round: RoundView | null;
   strike: string | null;
+  loading?: boolean;
   onPrefill: (p: ShieldPrefill) => void;
 }
 
-export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShieldPanelProps) {
+export default function PerpShieldPanel({
+  round,
+  strike,
+  loading = false,
+  onPrefill,
+}: PerpShieldPanelProps) {
   const [sizeSol, setSizeSol] = useState("1");
   const [entry, setEntry] = useState("100");
   const [side, setSide] = useState<ShieldSide>("DOWN");
@@ -178,15 +184,27 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
           const simSize = Number(sizeSol) || 0;
           const simEntry = Number(entry) || 0;
           const notional = simSize * simEntry;
+          const refBase = strikeNum ?? (simEntry > 0 ? simEntry : 100);
+          const standbyTable = [
+            "close   skip   payout  shield  shield - skip  loss removed",
+            "-----  -----  -------  ------  -------------  ------------",
+            ...[refBase - 5, refBase - 2, refBase, refBase + 1, refBase + 2].map(
+              (lvl) => `${lvl.toFixed(2).padStart(6)}    —       —       —          —            —`,
+            ),
+          ].join("\n");
           return (
             <>
-              <div className="grid trio">
+              <div className="grid quad">
+                <div className="stat-tile">
+                  <div className="label">Tickets ({side})</div>
+                  <div className="value pending">—</div>
+                </div>
                 <div className="stat-tile">
                   <div className="label">Simulated exposure</div>
                   <div className="value">${notional.toFixed(2)}</div>
                 </div>
                 <div className="stat-tile">
-                  <div className="label">Selected direction</div>
+                  <div className="label">Selected side</div>
                   <div className="value">
                     <span className={`badge ${side === "DOWN" ? "down" : "up"}`}>
                       {side} TICKET
@@ -195,14 +213,40 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
                 </div>
                 <div className="stat-tile">
                   <div className="label">On-chain quote</div>
-                  <div className="value pending">Awaiting round</div>
+                  <div className="value pending">{loading ? "Syncing…" : "Awaiting round"}</div>
                 </div>
               </div>
-              <div className="notice">
-                {side === "DOWN"
-                  ? `DOWN selected: tickets win if the next 15m round closes below its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`
-                  : `UP selected: tickets win if the next 15m round closes ≥ its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`}
+              <div className="grid duo">
+                <div className="objective">
+                  <div className="label">Bot objective — EV</div>
+                  <div>
+                    EV = maxPayout * P(win) - totalDebit; break-even P({side}) updates once live
+                    reserves load.
+                  </div>
+                </div>
+                <div className="objective">
+                  <div className="label">Hedger objective — risk</div>
+                  <div>
+                    {loading
+                      ? "Syncing live pm-AMM reserves from Solana devnet for protected floor sizing."
+                      : `Awaiting the next 15m devnet round (simulated perp entry: $${simEntry.toFixed(2)}).`}
+                  </div>
+                </div>
               </div>
+              <button type="button" className="primary" disabled>
+                Size this trade in the live round
+              </button>
+              <div className="notice">
+                {loading
+                  ? "Syncing live 15m SOL/USD pool reserves from Solana devnet…"
+                  : side === "DOWN"
+                    ? `DOWN selected: tickets win if the next 15m round closes below its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`
+                    : `UP selected: tickets win if the next 15m round closes ≥ its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`}
+              </div>
+              <pre className="table-pre">{standbyTable}</pre>
+              <p className="fine">
+                Simulated: {HONESTY.simulated.join(", ")}. Excluded: {HONESTY.excluded.join(", ")}.
+              </p>
             </>
           );
         })()
