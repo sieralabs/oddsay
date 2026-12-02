@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "module": "node16",
+    "moduleResolution": "node16",
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@pm-amm/sdk": ["./node_modules/@pm-amm/sdk/dist/index.d.cts"],
+      "@pm-amm/sdk/math": ["./node_modules/@pm-amm/sdk/dist/math.d.cts"]
+    },
+    "rootDir": ".",
+    "outDir": "dist",
+    "declaration": true
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "e2e/**/*.ts"],
+  "exclude": ["node_modules", "dist", "state"]
+}
