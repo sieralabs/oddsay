@@ -200,8 +200,8 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
               </div>
               <div className="notice">
                 {side === "DOWN"
-                  ? `DOWN selected: hedges simulated drop below $${simEntry.toFixed(2)} once the next 15m round opens on chain.`
-                  : `UP selected: positions for simulated rally ≥ $${simEntry.toFixed(2)} once the next 15m round opens on chain.`}
+                  ? `DOWN selected: tickets win if the next 15m round closes below its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`
+                  : `UP selected: tickets win if the next 15m round closes ≥ its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`}
               </div>
             </>
           );

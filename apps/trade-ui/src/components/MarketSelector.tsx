@@ -82,11 +82,10 @@ export default function MarketSelector() {
           </span>
         </div>
 
-        <div className="market-tabs" role="tablist" aria-label="Filter market feeds">
+        <div className="market-tabs" role="group" aria-label="Filter market feeds">
           <button
             type="button"
-            role="tab"
-            aria-selected={filter === "featured"}
+            aria-pressed={filter === "featured"}
             className={`market-tab ${filter === "featured" ? "active" : ""}`}
             onClick={() => setFilter("featured")}
           >
@@ -94,8 +93,7 @@ export default function MarketSelector() {
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={filter === "all"}
+            aria-pressed={filter === "all"}
             className={`market-tab ${filter === "all" ? "active" : ""}`}
             onClick={() => setFilter("all")}
           >
@@ -103,8 +101,7 @@ export default function MarketSelector() {
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={filter === "live"}
+            aria-pressed={filter === "live"}
             className={`market-tab ${filter === "live" ? "active" : ""}`}
             onClick={() => setFilter("live")}
           >
@@ -112,8 +109,7 @@ export default function MarketSelector() {
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={filter === "crypto"}
+            aria-pressed={filter === "crypto"}
             className={`market-tab ${filter === "crypto" ? "active" : ""}`}
             onClick={() => setFilter("crypto")}
           >
@@ -121,8 +117,7 @@ export default function MarketSelector() {
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={filter === "fx-gold"}
+            aria-pressed={filter === "fx-gold"}
             className={`market-tab ${filter === "fx-gold" ? "active" : ""}`}
             onClick={() => setFilter("fx-gold")}
           >
