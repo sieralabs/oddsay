@@ -174,38 +174,7 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
       </div>
 
       {!round ? (
-        (() => {
-          const simSize = Number(sizeSol) || 0;
-          const simEntry = Number(entry) || 0;
-          const notional = simSize * simEntry;
-          return (
-            <>
-              <div className="grid trio">
-                <div className="stat-tile">
-                  <div className="label">Simulated exposure</div>
-                  <div className="value">${notional.toFixed(2)}</div>
-                </div>
-                <div className="stat-tile">
-                  <div className="label">Selected direction</div>
-                  <div className="value">
-                    <span className={`badge ${side === "DOWN" ? "down" : "up"}`}>
-                      {side} TICKET
-                    </span>
-                  </div>
-                </div>
-                <div className="stat-tile">
-                  <div className="label">On-chain quote</div>
-                  <div className="value pending">Awaiting round</div>
-                </div>
-              </div>
-              <div className="notice">
-                {side === "DOWN"
-                  ? `DOWN selected: hedges simulated drop below $${simEntry.toFixed(2)} once the next 15m round opens on chain.`
-                  : `UP selected: positions for simulated rally ≥ $${simEntry.toFixed(2)} once the next 15m round opens on chain.`}
-              </div>
-            </>
-          );
-        })()
+        <div className="notice">Waiting for a live round market to quote against.</div>
       ) : !shield ? (
         <div className="notice">Enter a size and entry to size the shield.</div>
       ) : (
