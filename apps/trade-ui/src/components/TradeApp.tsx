@@ -1643,7 +1643,7 @@ export default function TradeApp() {
             <a href="#how-it-works">Workflow</a>
             <a href="#demo">Demo</a>
             <a href="#faq">FAQ</a>
-            <a href="https://oddsay.sieralabs.com/stats" target="_blank" rel="noreferrer noopener">
+            <a href="https://oddsay-stats.sieralabs.com" target="_blank" rel="noreferrer noopener">
               Stats ↗
             </a>
           </nav>
@@ -1838,6 +1838,7 @@ export default function TradeApp() {
               address={publicKey ? publicKey.toBase58() : null}
               sol={burner.balances?.sol ?? null}
               usdc={burner.balances?.usdc ?? null}
+              onRefresh={() => (status === "error" ? burner.retryFunding() : burner.refresh())}
               onReset={resetWallet}
               exportKey={burner.exportKey}
               archivedKeys={burner.archivedKeys}
