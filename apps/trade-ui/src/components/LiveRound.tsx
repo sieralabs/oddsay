@@ -65,7 +65,11 @@ export default function LiveRound({
       <div className="grid trio">
         <div>
           <div className="label">Window</div>
-          <div className="value">{roundWindowLabel(roundWindow.T, roundWindow.endTs)}</div>
+          <div className="value">
+            {round
+              ? roundWindowLabel(round.startTs, round.endTs)
+              : roundWindowLabel(roundWindow.T, roundWindow.endTs)}
+          </div>
         </div>
         <div>
           <div className="label">Strike (Pyth open)</div>

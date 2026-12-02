@@ -22,7 +22,8 @@ function EvidenceRow({ label, e }: { label: string; e: ReplayRound["open"] }) {
     <div className="kv">
       <span className="label">{label}</span>
       <span className="mono">
-        ${e.price} @ publish_time {iso(e.publishTime)} · conf {e.conf} (expo {e.expo})
+        ${e.price} @ publish_time {iso(e.publishTime)} · conf {e.conf ?? "missing"} (expo{" "}
+        {e.expo ?? "missing"})
       </span>
     </div>
   );

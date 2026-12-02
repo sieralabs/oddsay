@@ -17,10 +17,10 @@ export interface ReplayEvidence {
   price: string;
   /** Pyth oracle publish time (unix seconds). */
   publishTime: number;
-  /** Confidence interval, raw Pyth units at `expo`. */
-  conf: string;
-  /** Price exponent (Pyth SOL/USD uses -8). */
-  expo: number;
+  /** Confidence interval, raw Pyth units at `expo`; absent when the record omits it. */
+  conf?: string;
+  /** Price exponent (Pyth SOL/USD uses -8); absent when the record omits it. */
+  expo?: number;
   /** Feed id (hex) the price came from. */
   feedId: string;
   /** Posted Pyth Solana Receiver price-update account (base58). */
@@ -80,8 +80,8 @@ function evidence(v: unknown): ReplayEvidence | undefined {
   return {
     price,
     publishTime,
-    conf: str(v.confRaw) ?? str(v.conf) ?? "0",
-    expo: num(v.expo) ?? -8,
+    conf: str(v.confRaw) ?? str(v.conf),
+    expo: num(v.expo),
     feedId: str(v.feedId) ?? "",
     account: str(v.account) ?? "",
     signature: str(v.signature),
@@ -123,8 +123,12 @@ export function sortRounds(rounds: ReplayRound[]): ReplayRound[] {
  * never accepts a pending round as evidence-complete.
  */
 export function lastResolved(rounds: ReplayRound[]): ReplayRound | null {
+  const recognizedWinner = (winner: ReplayRound["winner"]) =>
+    winner === "yes" || winner === "no" || winner === "UP" || winner === "DOWN";
   const done = (r: ReplayRound) =>
-    (r.status === "resolved" || r.status === "claimed") &&
+    (r.status === "resolved" ||
+      r.status === "claimed" ||
+      (r.status === "closed" && recognizedWinner(r.winner))) &&
     Boolean(r.close) &&
     Boolean(r.resolveSignature);
   return sortRounds(rounds).find(done) ?? null;

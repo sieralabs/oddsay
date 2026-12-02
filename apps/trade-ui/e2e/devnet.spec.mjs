@@ -35,6 +35,7 @@ const {
 } = require("@solana/web3.js");
 const { AnchorProvider, Wallet } = require("@anchor-lang/core");
 const { PmAmmClient } = require("@pm-amm/sdk");
+const { getAssociatedTokenAddressSync } = require("@solana/spl-token");
 
 const RPC = process.env.ODDSAY_E2E_RPC ?? "https://api.devnet.solana.com";
 const PROGRAM_ID = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
@@ -111,6 +112,7 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
   // trade needs SOL for fees + token accounts. Top the burner up from the e2e
   // authority when the faucet sent none.
   const burnerPk = new PublicKey(burnerAddress);
+  const burnerUsdcAta = getAssociatedTokenAddressSync(USDC_MINT, burnerPk);
   if ((await ctx.conn.getBalance(burnerPk)) < 0.01 * 1e9) {
     const topUp = new Transaction().add(
       SystemProgram.transfer({
@@ -194,6 +196,7 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
     (await page.locator(".wallet-status .muted").textContent()).match(/([\d.]+) mUSDC/)?.[1] ?? "0",
   );
 
+  const usdcRawBefore = BigInt((await ctx.conn.getTokenAccountBalance(burnerUsdcAta)).value.amount);
   await claimButton.click();
   const claimReceipt = page.locator(".receipt", { hasText: "Claim receipt" });
   await expect(claimReceipt).toBeVisible({ timeout: 180_000 });
@@ -205,10 +208,14 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
   const usdcAfter = Number(
     (await page.locator(".wallet-status .muted").textContent()).match(/([\d.]+) mUSDC/)?.[1] ?? "0",
   );
+  const usdcRawAfter = BigInt((await ctx.conn.getTokenAccountBalance(burnerUsdcAta)).value.amount);
+  const rawDelta = usdcRawAfter - usdcRawBefore;
+  const expectedMicro = BigInt(Math.round(received * 1_000_000));
   console.log(
-    `[e2e] claim ${claimSig}: expected ${claimRowPayout} mUSDC, balance ${usdcBefore} → ${usdcAfter}`,
+    `[e2e] claim ${claimSig}: expected ${claimRowPayout} mUSDC, balance ${usdcBefore} → ${usdcAfter}, raw delta ${rawDelta}`,
   );
-  expect(usdcAfter - usdcBefore).toBeGreaterThanOrEqual(received * 0.98);
+  expect(rawDelta).toBe(expectedMicro);
+  expect(Math.abs(usdcAfter - usdcBefore - received)).toBeLessThanOrEqual(0.011);
 
   writeResult({
     burnerAddress,

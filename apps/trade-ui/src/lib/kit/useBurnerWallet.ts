@@ -57,6 +57,7 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
     if (!keypair) return;
     let cancelled = false;
     setStatus("funding");
+    setBalances(null);
     ensureFunded(connection, keypair.publicKey)
       .then(({ balances, fund }) => {
         if (cancelled) return;

@@ -275,6 +275,35 @@ test("open evidence is keyed by round and verified market", () => {
   assert.equal(openEvidenceFor([round], 1, "market-a"), open);
 });
 
+test("replay preserves missing oracle metadata and accepts closed winner records", () => {
+  const base = { roundId: 7, T: 1_800_000_000, endTs: 1_800_000_900, market: "market-a" };
+  const missingMeta = normalizeRound({
+    ...base,
+    open: { price: "100.1", publishTime: 1_800_000_000 },
+  });
+  assert.equal(missingMeta.open.conf, undefined);
+  assert.equal(missingMeta.open.expo, undefined);
+
+  const close = {
+    price: "100.2",
+    publishTime: 1_800_000_900,
+    conf: "0",
+    expo: -8,
+    feedId: "feed",
+    account: "account",
+  };
+  const closedWinner = normalizeRound({
+    ...base,
+    status: "closed",
+    winner: "yes",
+    close,
+    resolveSignature: "resolve-sig",
+  });
+  assert.equal(lastResolved([closedWinner]), closedWinner);
+  const pending = normalizeRound({ ...base, status: "pending", winner: "yes", close });
+  assert.equal(lastResolved([pending]), null);
+});
+
 test("solscan links point at devnet", () => {
   assert.equal(solscanTx("abc123"), "https://solscan.io/tx/abc123?cluster=devnet");
 });

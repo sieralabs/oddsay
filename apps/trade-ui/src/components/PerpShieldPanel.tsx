@@ -11,10 +11,15 @@
  * exact gross input and an exact ticket-count guard.
  */
 import { useEffect, useMemo, useState } from "react";
-import { sizeProtection, HONESTY, type ShieldSide } from "@oddsay/perp-shield";
+import {
+  sizeProtection,
+  HONESTY,
+  DEFAULT_COVERAGE_RATIO,
+  TICKET_PAYOUT_MUSDC,
+  type ShieldSide,
+} from "@oddsay/perp-shield";
 import type { MarketAccount } from "@pm-amm/sdk";
 import { amountInForTokens } from "@/lib/quote";
-import { quoteSwap } from "@/lib/kit/pm-amm-helpers";
 import { MICROS } from "@/lib/config";
 import type { RoundView } from "@/lib/views";
 
@@ -63,29 +68,36 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
     const direction = side === "DOWN" ? "usdcToNo" : "usdcToYes";
     const notional = size * entryPrice;
     try {
-      // Probe quote for the default coverage (4% of notional in mUSDC payout),
-      // then invert the curve for exactly that ticket count.
-      const probeMicro = Math.max(1, Math.round(notional * 0.04 * Number(MICROS)));
-      const probe = quoteSwap(account, direction, probeMicro);
-      const ticketPrice0 = probeMicro / probe.out;
-      const requested = Math.max(1, Math.round((notional * 0.04) / ticketPrice0));
-      const grossMicro = amountInForTokens(account, direction, requested * Number(MICROS));
-      if (grossMicro === null) return null;
-      const ticketPrice = (grossMicro / requested / Number(MICROS)) as number;
+      // Default coverage is a payout target, not a premium budget: 4% of
+      // notional means four 1-mUSDC tickets for a 100-mUSDC notional.
+      const requested = Math.max(
+        1,
+        Math.round((notional * DEFAULT_COVERAGE_RATIO) / TICKET_PAYOUT_MUSDC),
+      );
+      const minimumGrossMicro = amountInForTokens(account, direction, requested * Number(MICROS));
+      if (minimumGrossMicro === null) return null;
+      // Round the per-ticket price up to an integer micro and carry the same
+      // total into sizeProtection and the prefill. The dust difference from the
+      // curve minimum is below one micro per ticket and keeps displayed debit,
+      // model debit, and executable input exactly equal at 6 decimals.
+      const priceMicroPerTicket = Math.ceil(minimumGrossMicro / requested);
+      const exactGrossMicro = priceMicroPerTicket * requested;
+      const ticketPrice = priceMicroPerTicket / Number(MICROS);
       return {
         ...sizeProtection({
           side,
           sizeSol: size,
           entryPrice,
           openPrice,
+          tickets: requested,
           quote: {
             ticketPrice,
             feeMode: "all-in",
-            grossBudget: grossMicro / 1e6,
+            grossBudget: exactGrossMicro / 1e6,
             minTokensAccepted: requested,
           },
         }),
-        exactGrossMicro: grossMicro,
+        exactGrossMicro,
       };
     } catch {
       return null;
@@ -172,7 +184,7 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
             </div>
             <div>
               <div className="label">Total debit (all-in)</div>
-              <div className="value">{shield.totalDebit.toFixed(6)} mUSDC</div>
+              <div className="value">{(shield.exactGrossMicro / 1e6).toFixed(6)} mUSDC</div>
             </div>
             <div>
               <div className="label">Max payout if {side} wins</div>

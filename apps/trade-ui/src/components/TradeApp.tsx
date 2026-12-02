@@ -120,6 +120,7 @@ export default function TradeApp() {
   const [claimError, setClaimError] = useState<string | null>(null);
   const polling = useRef(false);
   const walletMutationBusy = useRef(false);
+  const claimScanSeq = useRef(0);
 
   // Clock tick for the countdown (display only — no RPC).
   useEffect(() => {
@@ -127,18 +128,28 @@ export default function TradeApp() {
     return () => clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    claimScanSeq.current += 1;
+    setClaimable([]);
+    setClaimScanState("idle");
+  }, [publicKey]);
+
   // One batched read for every round this page tracks (see header comment).
   const scanClaimable = useCallback(
     async (resolved: RoundView[]) => {
       if (!publicKey) {
+        claimScanSeq.current += 1;
         setClaimable([]);
         return;
       }
       if (resolved.length === 0) {
+        claimScanSeq.current += 1;
         setClaimable([]);
         setClaimScanState("ok");
         return;
       }
+      const scanId = ++claimScanSeq.current;
+      const isCurrent = () => scanId === claimScanSeq.current;
       try {
         setClaimScanState("scanning");
         const res = await connection.getParsedTokenAccountsByOwner(publicKey, {
@@ -177,6 +188,7 @@ export default function TradeApp() {
             });
           }
         }
+        if (!isCurrent()) return;
         setClaimable(positions);
         setClaimScanState("ok");
         if (debug) {
@@ -190,7 +202,7 @@ export default function TradeApp() {
           );
         }
       } catch (e) {
-        setClaimScanState("idle");
+        if (isCurrent()) setClaimScanState("idle");
         // devnet read failed (often 429): retried on the next poll tick
         if (debug) console.debug("[oddsay] claim scan failed:", String(e));
       }
@@ -297,8 +309,9 @@ export default function TradeApp() {
 
   const activeRound = useMemo(() => {
     const live = rounds.filter((v) => !v.state.resolved && v.state.secondsLeft > 0);
-    return live.find((v) => v.directLink) ?? live.find((v) => v.oddsayRound) ?? null;
-  }, [rounds]);
+    if (override) return live.find((v) => v.directLink) ?? null;
+    return live.find((v) => v.oddsayRound) ?? null;
+  }, [rounds, override]);
 
   const resolvedRounds = useMemo(
     () =>
@@ -350,6 +363,7 @@ export default function TradeApp() {
         const minOut = minTokensMicro ?? minOutput(q, DEFAULT_SLIPPAGE_BPS);
         const before = await snapshotWallet(connection, publicKey, ticketMint);
         signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
+        rememberTraded(activeRound.pda);
         const after = await snapshotWallet(connection, publicKey, ticketMint);
         const receipt = receiptFromWalletDeltas(before, after, q.out / 1e6);
         setReceipts((prev) =>
@@ -369,7 +383,6 @@ export default function TradeApp() {
             ...prev,
           ].slice(0, 5),
         );
-        rememberTraded(activeRound.pda);
         setGuard(null);
         await refreshAll();
       } catch (e) {
