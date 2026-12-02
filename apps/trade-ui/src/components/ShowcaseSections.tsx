@@ -1,12 +1,161 @@
 "use client";
 /**
- * Flagship showcase sections below the interactive devnet trading workstation:
- * Pillars (Perp Shield + Decision Proof), 6-step Workflow, Demo Stage,
- * Built-For Participants, Interactive FAQ Accordion, and Built-On Strip.
- *
- * Every statement reflects the verified devnet implementation cleanly without
- * fabricating metrics or unsupported protection claims.
+ * Flagship showcase sections:
+ *   - PartnerTicker: branded marquee strip (Solana Devnet, PREDICT pm-AMM,
+ *     Pyth SOL/USD, Helius RPC, OrbitFlare RPC, Phoenix, Solflare, TypeScript)
+ *   - ShowcaseSections: Architecture Pillars, 6-step Workflow, Demo Showcase,
+ *     Built-For Participants, and Interactive FAQ Accordion.
  */
+
+interface TickerItem {
+  name: string;
+  tag: string;
+  icon: React.ReactNode;
+}
+
+const TICKER_ITEMS: readonly TickerItem[] = [
+  {
+    name: "Solana Devnet",
+    tag: "L1 SETTLEMENT",
+    icon: (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path d="M5 7h12l2-2.5H7L5 7Zm0 10h12l2-2.5H7L5 17Zm2-5h12l-2 2.5H5L7 12Z" fill="#5eead4" />
+      </svg>
+    ),
+  },
+  {
+    name: "PREDICT pm-AMM",
+    tag: "CURVE POOL",
+    icon: (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path
+          d="M4 18C7 10 11 7 20 6"
+          fill="none"
+          stroke="#d6adf2"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+        <circle cx="11.5" cy="10.2" r="2.2" fill="#5eead4" />
+      </svg>
+    ),
+  },
+  {
+    name: "Pyth SOL/USD Feed",
+    tag: "ORACLE PROOF",
+    icon: (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path
+          d="M12 3 19 8.5v7L12 21l-7-5.5v-7L12 3Z"
+          fill="none"
+          stroke="#d6adf2"
+          strokeWidth="1.9"
+        />
+        <circle cx="12" cy="12" r="2.5" fill="#d6adf2" />
+      </svg>
+    ),
+  },
+  {
+    name: "Helius RPC",
+    tag: "DEVNET NODE",
+    icon: (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <circle cx="12" cy="12" r="4" fill="#fb923c" />
+        <path
+          d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2.2 2.2M16.8 16.8 19 19M19 5l-2.2 2.2M7.2 16.8 5 19"
+          stroke="#fdba74"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
+      </svg>
+    ),
+  },
+  {
+    name: "OrbitFlare RPC",
+    tag: "HIGH AVAILABILITY",
+    icon: (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <ellipse
+          cx="12"
+          cy="12"
+          rx="9"
+          ry="4.2"
+          transform="rotate(-24 12 12)"
+          fill="none"
+          stroke="#7dd3fc"
+          strokeWidth="1.8"
+        />
+        <circle cx="16.5" cy="9" r="2.2" fill="#5eead4" />
+      </svg>
+    ),
+  },
+  {
+    name: "Phoenix Reference",
+    tag: "SPOT BENCHMARK",
+    icon: (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path
+          d="M12 3c2.5 3.6 5.5 6.3 5.5 10.5a5.5 5.5 0 1 1-11 0C6.5 9.8 9.2 7.2 12 3Z"
+          fill="none"
+          stroke="#34d399"
+          strokeWidth="2"
+        />
+        <circle cx="12" cy="14" r="2" fill="#34d399" />
+      </svg>
+    ),
+  },
+  {
+    name: "Solflare Adapter",
+    tag: "WALLET SPEC",
+    icon: (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path
+          d="M6 15.5 11.5 4 18 9.5 12.5 20 6 15.5Z"
+          fill="none"
+          stroke="#fbbf24"
+          strokeWidth="1.9"
+          strokeLinejoin="round"
+        />
+      </svg>
+    ),
+  },
+  {
+    name: "TypeScript End-to-End",
+    tag: "STRICT SDK",
+    icon: (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="4" fill="#3178c6" />
+        <path
+          d="M7.5 10.5h4.2M9.6 10.5v6.5M14.2 16.4c.5.5 1.3.7 2.1.7 1 0 1.7-.4 1.7-1.2 0-.7-.5-1-1.6-1.3-.9-.2-1.9-.6-1.9-1.7 0-1 .8-1.7 2-1.7.7 0 1.4.2 1.8.5"
+          fill="none"
+          stroke="#fff"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      </svg>
+    ),
+  },
+];
+
+export function PartnerTicker() {
+  return (
+    <div className="ticker-wrap" aria-label="Infrastructure and ecosystem partners">
+      <div className="ticker-track">
+        {[0, 1].map((dup) => (
+          <div key={dup} className="ticker-group" aria-hidden={dup === 1}>
+            {TICKER_ITEMS.map((item) => (
+              <div key={`${dup}-${item.name}`} className="ticker-item">
+                <span className="ticker-logo">{item.icon}</span>
+                <span className="ticker-name">{item.name}</span>
+                <span className="ticker-tag">{item.tag}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 const WORKFLOW_STEPS = [
   {
     num: "01",
@@ -67,20 +216,9 @@ const FAQ_ITEMS = [
   },
 ] as const;
 
-const BUILT_ON = [
-  "Solana Devnet",
-  "PREDICT pm-AMM",
-  "Pyth SOL/USD Feed",
-  "Phoenix Reference",
-  "Solflare Adapter",
-  "OrbitFlare RPC",
-  "TypeScript End-to-End",
-] as const;
-
 export default function ShowcaseSections() {
   return (
     <div className="showcase">
-      {/* ---------- Section 1: Core Pillars ---------- */}
       <section className="sc-section" id="pillars" aria-label="Core protocol primitives">
         <div className="sc-head">
           <span className="sc-eyebrow">Protocol architecture</span>
@@ -133,7 +271,6 @@ export default function ShowcaseSections() {
         </div>
       </section>
 
-      {/* ---------- Section 2: 6-Step Workflow ---------- */}
       <section className="sc-section" id="how-it-works" aria-label="Trading workflow">
         <div className="sc-head">
           <span className="sc-eyebrow">Workflow</span>
@@ -172,7 +309,6 @@ export default function ShowcaseSections() {
         </div>
       </section>
 
-      {/* ---------- Section 3: Future Demo & Video Walkthrough Showcase ---------- */}
       <section className="sc-section" id="demo" aria-label="Demo and video walkthroughs">
         <div className="sc-head">
           <span className="sc-eyebrow">Demo &amp; Walkthroughs</span>
@@ -241,7 +377,6 @@ export default function ShowcaseSections() {
         </div>
       </section>
 
-      {/* ---------- Section 4: Built for Three Participants ---------- */}
       <section className="sc-section" id="operators" aria-label="Built for participants">
         <div className="sc-head">
           <span className="sc-eyebrow">Participants</span>
@@ -278,7 +413,6 @@ export default function ShowcaseSections() {
         </div>
       </section>
 
-      {/* ---------- Section 5: Interactive FAQ ---------- */}
       <section className="sc-section" id="faq" aria-label="Frequently asked questions">
         <div className="sc-head">
           <span className="sc-eyebrow">FAQ</span>
@@ -294,17 +428,6 @@ export default function ShowcaseSections() {
               <p>{item.a}</p>
             </details>
           ))}
-        </div>
-
-        <div className="sc-built-on">
-          <span className="label">Stack &amp; Integrations</span>
-          <div className="sc-pill-list">
-            {BUILT_ON.map((item) => (
-              <span key={item} className="badge net">
-                {item}
-              </span>
-            ))}
-          </div>
         </div>
       </section>
     </div>

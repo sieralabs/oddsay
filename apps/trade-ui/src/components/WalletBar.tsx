@@ -226,52 +226,57 @@ export default function WalletBar({
           )}
         </div>
       </div>
-      <div className="wallet-foot">
-        <p className="fine">
-          No wallet install needed: the key lives in this browser (localStorage), devnet play money
-          only. Download and verify you saved the key file before replacing the wallet if you need
-          access to its positions. Anyone with the key spends it — never reuse a burner on mainnet.
-        </p>
+      {(confirmReset ||
+        backupError ||
+        resetError ||
+        unclassifiedTokenCount > 0 ||
+        (status === "error" && address) ||
+        (status === "ready" && sol !== null && sol < 0.001)) && (
+        <div className="wallet-foot">
+          {confirmReset && address && downloadRequestedFor !== address && (
+            <p className="wallet-note-pill">
+              Download the key file first to enable wallet replacement. The current key is archived
+              in this browser before switching.
+            </p>
+          )}
+          {confirmReset && address && downloadRequestedFor === address && (
+            <label className="backup-gate-label">
+              <input
+                type="checkbox"
+                checked={backupSavedFor === address}
+                onChange={(e) => setBackupSavedFor(e.target.checked ? address : null)}
+              />{" "}
+              I saved the downloaded backup file for {shortAddress(address)}.
+            </label>
+          )}
+          {backupError && <p className="error-text">{backupError}</p>}
+          {resetError && <p className="error-text">{resetError}</p>}
+          {unclassifiedTokenCount > 0 && (
+            <p className="wallet-note-pill">
+              Wallet holds {unclassifiedTokenCount} unclassified SPL token account(s). Download a
+              backup file before switching to keep access.
+            </p>
+          )}
+          {status === "error" && address && (
+            <p className="wallet-note-pill">
+              Devnet faucet partial/cooldown — keep or back up key before replacing; top up devnet
+              SOL via faucet.solana.com if needed.
+            </p>
+          )}
+          {status === "ready" && sol !== null && sol < 0.001 && (
+            <p className="wallet-note-pill">
+              Faucet devnet SOL reserve was empty (0 SOL). Trades need tiny devnet SOL gas — reload
+              to retry or drip at faucet.solana.com.
+            </p>
+          )}
+        </div>
+      )}
+      <div className="wallet-meta-row">
+        <span className="fine">
+          Browser burner (localStorage) · Devnet play money only · Back up key before replacing ·
+          Never reuse on mainnet.
+        </span>
       </div>
-      {confirmReset && address && downloadRequestedFor !== address && (
-        <p className="pending">
-          Download the key file first to enable wallet replacement. The current key is also archived
-          in this browser before switching.
-        </p>
-      )}
-      {confirmReset && address && downloadRequestedFor === address && (
-        <label className="fine" style={{ display: "block", marginTop: 8 }}>
-          <input
-            type="checkbox"
-            checked={backupSavedFor === address}
-            onChange={(e) => setBackupSavedFor(e.target.checked ? address : null)}
-          />{" "}
-          I saved the downloaded backup file for {shortAddress(address)}.
-        </label>
-      )}
-      {backupError && <p className="error-text">{backupError}</p>}
-      {resetError && <p className="error-text">{resetError}</p>}
-      {unclassifiedTokenCount > 0 && (
-        <p className="pending">
-          This wallet also holds {unclassifiedTokenCount} unclassified SPL token account(s) not
-          linked to any tracked ODDSAY round. Download a backup file before switching if you want to
-          keep them.
-        </p>
-      )}
-      {status === "error" && address && (
-        <p className="pending">
-          Keep this wallet address and download or copy its key before replacing it. If funding
-          partially failed, send devnet SOL from faucet.solana.com to this address and reload to
-          retry.
-        </p>
-      )}
-      {status === "ready" && sol !== null && sol < 0.001 && (
-        <p className="pending">
-          The faucet sent no devnet SOL this time (its SOL reserve can run dry) — a trade needs
-          devnet SOL for fees and token accounts. Reload later to retry, or get devnet SOL from
-          faucet.solana.com for this address.
-        </p>
-      )}
       {archivedKeys.length > 0 && (
         <details className="fine" style={{ marginTop: 8 }}>
           <summary>Archived burner keys in this browser ({archivedKeys.length})</summary>
