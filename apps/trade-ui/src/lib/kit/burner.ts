@@ -35,9 +35,73 @@ export const DEVNET = {
 };
 
 /** Change it per app so two apps on the same domain don't share a wallet. */
-const DEFAULT_KEY = "oddsay-burner";
+export const DEFAULT_BURNER_KEY = "oddsay-burner";
+const DEFAULT_KEY = DEFAULT_BURNER_KEY;
+
+export interface ArchivedBurner {
+  address: string;
+  secretKey: string;
+  archivedAt: number;
+}
+
+export interface SignedTransactionInfo {
+  signature: string;
+  blockhash: string | null;
+}
+
+export function burnerArchiveKey(storageKey = DEFAULT_KEY): string {
+  return `${storageKey}-archive`;
+}
 
 // ---- storage -------------------------------------------------------------
+
+export function listArchivedBurners(storageKey = DEFAULT_KEY): ArchivedBurner[] {
+  try {
+    const raw = localStorage.getItem(burnerArchiveKey(storageKey));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is ArchivedBurner =>
+        Boolean(entry) &&
+        typeof entry.address === "string" &&
+        typeof entry.secretKey === "string" &&
+        typeof entry.archivedAt === "number" &&
+        Number.isFinite(entry.archivedAt),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function archiveBurnerSecret(
+  secretBase58: string,
+  storageKey = DEFAULT_KEY,
+): ArchivedBurner[] {
+  const trimmed = secretBase58.trim();
+  const kp = Keypair.fromSecretKey(bs58.decode(trimmed));
+  const address = kp.publicKey.toBase58();
+  const existing = listArchivedBurners(storageKey).filter((entry) => entry.address !== address);
+  const next: ArchivedBurner[] = [
+    { address, secretKey: trimmed, archivedAt: Date.now() },
+    ...existing,
+  ];
+  localStorage.setItem(burnerArchiveKey(storageKey), JSON.stringify(next));
+  if (!listArchivedBurners(storageKey).some((entry) => entry.address === address)) {
+    throw new Error("could not verify archived burner key persistence");
+  }
+  return next;
+}
+
+export function isWalletStored(address: string, storageKey = DEFAULT_KEY): boolean {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (!saved) return false;
+    return Keypair.fromSecretKey(bs58.decode(saved)).publicKey.toBase58() === address;
+  } catch {
+    return false;
+  }
+}
 
 /** The saved burner, or a new one (saved immediately). Browser only. */
 export function loadOrCreateBurner(storageKey = DEFAULT_KEY): Keypair {
@@ -59,18 +123,66 @@ export function exportBurner(storageKey = DEFAULT_KEY): string | null {
   return localStorage.getItem(storageKey);
 }
 
-/** Replace the burner with an exported one. Throws on an invalid key. */
+/** Replace the burner with an exported one (archiving any previous valid key first). Throws on an invalid key. */
 export function importBurner(secretBase58: string, storageKey = DEFAULT_KEY): Keypair {
   const kp = Keypair.fromSecretKey(bs58.decode(secretBase58.trim()));
+  const previous = localStorage.getItem(storageKey);
+  if (previous) {
+    let prevAddress: string | null = null;
+    try {
+      prevAddress = Keypair.fromSecretKey(bs58.decode(previous)).publicKey.toBase58();
+    } catch {
+      prevAddress = null;
+    }
+    if (prevAddress && prevAddress !== kp.publicKey.toBase58()) {
+      archiveBurnerSecret(previous, storageKey);
+    }
+  }
   localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
   return kp;
 }
 
-/** Atomically replace the burner with a fresh key; the old key remains if persistence fails. */
+/** Archive the previous keypair durably, then replace the burner with a fresh key. */
 export function replaceBurner(storageKey = DEFAULT_KEY): Keypair {
+  const previous = localStorage.getItem(storageKey);
+  if (previous) {
+    let validPrevious = false;
+    try {
+      Keypair.fromSecretKey(bs58.decode(previous));
+      validPrevious = true;
+    } catch {
+      validPrevious = false;
+    }
+    if (validPrevious) {
+      archiveBurnerSecret(previous, storageKey);
+    }
+  }
   const kp = Keypair.generate();
   localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
   return kp;
+}
+
+/** Restore a previously archived burner key, archiving the active key first if valid and different. */
+export function restoreArchivedBurner(address: string, storageKey = DEFAULT_KEY): Keypair {
+  const entry = listArchivedBurners(storageKey).find((item) => item.address === address);
+  if (!entry) {
+    throw new Error(`archived burner key for ${address} was not found`);
+  }
+  const target = Keypair.fromSecretKey(bs58.decode(entry.secretKey));
+  const previous = localStorage.getItem(storageKey);
+  if (previous) {
+    let prevAddress: string | null = null;
+    try {
+      prevAddress = Keypair.fromSecretKey(bs58.decode(previous)).publicKey.toBase58();
+    } catch {
+      prevAddress = null;
+    }
+    if (prevAddress && prevAddress !== target.publicKey.toBase58()) {
+      archiveBurnerSecret(previous, storageKey);
+    }
+  }
+  localStorage.setItem(storageKey, bs58.encode(target.secretKey));
+  return target;
 }
 
 /** Forget the burner (a fresh one is created on the next load). */
@@ -145,11 +257,26 @@ export function burnerMatchesStorage(kp: Keypair, storageKey = DEFAULT_KEY): boo
   return localStorage.getItem(storageKey) === bs58.encode(kp.secretKey);
 }
 
-export function keypairWallet(kp: Keypair, isCurrent?: () => boolean) {
+export function keypairWallet(
+  kp: Keypair,
+  isCurrent?: () => boolean,
+  onSigned?: (info: SignedTransactionInfo) => void,
+) {
   const sign = <T extends Transaction | VersionedTransaction>(tx: T): T => {
     if (isCurrent && !isCurrent()) throw new Error("burner wallet was replaced");
     if (tx instanceof VersionedTransaction) tx.sign([kp]);
     else tx.partialSign(kp);
+    if (onSigned) {
+      const sigBytes = tx instanceof VersionedTransaction ? tx.signatures[0] : tx.signature;
+      if (!sigBytes || !sigBytes.some((b) => b !== 0)) {
+        throw new Error("signed transaction is missing a signature");
+      }
+      const blockhash =
+        tx instanceof VersionedTransaction
+          ? tx.message.recentBlockhash
+          : (tx.recentBlockhash ?? null);
+      onSigned({ signature: bs58.encode(sigBytes), blockhash });
+    }
     return tx;
   };
   return {
@@ -166,8 +293,9 @@ export function createBurnerClient(
   connection: Connection,
   kp: Keypair,
   isCurrent?: () => boolean,
+  onSigned?: (info: SignedTransactionInfo) => void,
 ): PmAmmClient {
-  const provider = new AnchorProvider(connection, keypairWallet(kp, isCurrent), {
+  const provider = new AnchorProvider(connection, keypairWallet(kp, isCurrent, onSigned), {
     commitment: "confirmed",
   });
   return PmAmmClient.fromProvider(provider, DEVNET.programId, DEVNET.usdcMint);

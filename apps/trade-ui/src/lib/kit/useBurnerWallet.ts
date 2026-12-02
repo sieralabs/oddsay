@@ -16,29 +16,47 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Connection, Keypair } from "@solana/web3.js";
 import type { PmAmmClient } from "@pm-amm/sdk";
 import {
-  DEVNET,
+  type ArchivedBurner,
   type Balances,
+  type SignedTransactionInfo,
+  DEFAULT_BURNER_KEY,
+  DEVNET,
+  burnerArchiveKey,
   burnerMatchesStorage,
   createBurnerClient,
   ensureFunded,
   exportBurner,
   getBalances,
   importBurner,
+  listArchivedBurners,
   loadOrCreateBurner,
   replaceBurner,
+  restoreArchivedBurner,
 } from "./burner";
 
 export type BurnerStatus = "loading" | "funding" | "ready" | "error";
 
-export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}) {
-  const { storageKey, rpc = DEVNET.rpc } = opts;
+export function useBurnerWallet(
+  opts: {
+    storageKey?: string;
+    rpc?: string;
+    onSigned?: (info: SignedTransactionInfo) => void;
+  } = {},
+) {
+  const { storageKey = DEFAULT_BURNER_KEY, rpc = DEVNET.rpc, onSigned } = opts;
   const connection = useMemo(() => new Connection(rpc, "confirmed"), [rpc]);
   const [keypair, setKeypair] = useState<Keypair | null>(null);
+  const [archivedKeys, setArchivedKeys] = useState<ArchivedBurner[]>([]);
   const [balances, setBalances] = useState<Balances | null>(null);
   const [status, setStatus] = useState<BurnerStatus>("loading");
   const [error, setError] = useState<string | null>(null);
   const keypairRef = useRef<Keypair | null>(null);
+  const onSignedRef = useRef(onSigned);
   const refreshSeq = useRef(0);
+
+  useEffect(() => {
+    onSignedRef.current = onSigned;
+  }, [onSigned]);
 
   useEffect(() => {
     keypairRef.current = keypair;
@@ -46,12 +64,21 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
   }, [keypair]);
 
   // localStorage only exists in the browser: create/load after mount (SSR-safe).
-  useEffect(() => setKeypair(loadOrCreateBurner(storageKey)), [storageKey]);
-
-  // Another tab replacing the burner must replace this tab's signer too.
   useEffect(() => {
+    setKeypair(loadOrCreateBurner(storageKey));
+    setArchivedKeys(listArchivedBurners(storageKey));
+  }, [storageKey]);
+
+  // Another tab replacing the burner or updating the archive must sync this tab too.
+  useEffect(() => {
+    const archiveKey = burnerArchiveKey(storageKey);
     const onStorage = (event: StorageEvent) => {
-      if (event.key === storageKey) setKeypair(loadOrCreateBurner(storageKey));
+      if (event.key === storageKey || event.key === null) {
+        setKeypair(loadOrCreateBurner(storageKey));
+        setArchivedKeys(listArchivedBurners(storageKey));
+      } else if (event.key === archiveKey) {
+        setArchivedKeys(listArchivedBurners(storageKey));
+      }
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -60,7 +87,12 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
   const client: PmAmmClient | null = useMemo(
     () =>
       keypair
-        ? createBurnerClient(connection, keypair, () => burnerMatchesStorage(keypair, storageKey))
+        ? createBurnerClient(
+            connection,
+            keypair,
+            () => burnerMatchesStorage(keypair, storageKey),
+            (info) => onSignedRef.current?.(info),
+          )
         : null,
     [connection, keypair, storageKey],
   );
@@ -118,11 +150,26 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
     status,
     error,
     refresh,
+    archivedKeys,
     /** Base58 secret, e.g. for a "copy my wallet" button. */
     exportKey: () => exportBurner(storageKey),
     /** Switch to an exported wallet (e.g. the same user on another device). */
-    importKey: (secret: string) => setKeypair(importBurner(secret, storageKey)),
-    /** Drop this wallet and start over with a new, freshly funded one. */
-    reset: () => setKeypair(replaceBurner(storageKey)),
+    importKey: (secret: string) => {
+      const next = importBurner(secret, storageKey);
+      setKeypair(next);
+      setArchivedKeys(listArchivedBurners(storageKey));
+    },
+    /** Archive the previous key and start over with a new, freshly funded one. */
+    reset: () => {
+      const next = replaceBurner(storageKey);
+      setKeypair(next);
+      setArchivedKeys(listArchivedBurners(storageKey));
+    },
+    /** Restore a previously archived burner key in this browser. */
+    restoreArchived: (address: string) => {
+      const next = restoreArchivedBurner(address, storageKey);
+      setKeypair(next);
+      setArchivedKeys(listArchivedBurners(storageKey));
+    },
   };
 }

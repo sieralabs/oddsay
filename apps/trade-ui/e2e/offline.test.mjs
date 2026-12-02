@@ -34,6 +34,16 @@ const { receiptFromWalletDeltas, solscanTx, tokenBalanceMicros } = await import(
   join(root, "src/lib/receipt.ts")
 );
 const {
+  isWalletStored,
+  keypairWallet,
+  listArchivedBurners,
+  loadOrCreateBurner,
+  replaceBurner,
+  restoreArchivedBurner,
+} = await import(join(root, "src/lib/kit/burner.ts"));
+const { Keypair, SystemProgram, Transaction } = require("@solana/web3.js");
+const { default: bs58 } = await import("bs58");
+const {
   claimValue,
   sizeProtection,
   receiptFromDeltas,
@@ -333,4 +343,96 @@ test("panel honesty copy contains no unsupported claims", () => {
     "A limited binary payout against simulated perp exposure — not liquidation protection, not a stop-loss, not a margin top-up.",
   ].join("\n");
   assert.deepEqual(findUnsupportedClaims(copy), []);
+});
+
+function withMemoryStorage(fn) {
+  const prev = globalThis.localStorage;
+  const map = new Map();
+  let throwOnArchive = false;
+  globalThis.localStorage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => {
+      if (throwOnArchive && k.endsWith("-archive")) throw new Error("quota exceeded");
+      map.set(k, String(v));
+    },
+    removeItem: (k) => {
+      map.delete(k);
+    },
+  };
+  try {
+    return fn({ setThrowOnArchive: (v) => (throwOnArchive = v) });
+  } finally {
+    if (prev === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prev;
+  }
+}
+
+test("replaceBurner archives previous keys safely and restoreArchivedBurner recovers them", () => {
+  withMemoryStorage(({ setThrowOnArchive }) => {
+    const key = "oddsay-burner-test";
+    const kp1 = loadOrCreateBurner(key);
+    assert.equal(isWalletStored(kp1.publicKey.toBase58(), key), true);
+
+    setThrowOnArchive(true);
+    assert.throws(() => replaceBurner(key), /quota exceeded/);
+    assert.equal(
+      isWalletStored(kp1.publicKey.toBase58(), key),
+      true,
+      "active key stays intact if archiving fails",
+    );
+    setThrowOnArchive(false);
+
+    const kp2 = replaceBurner(key);
+    assert.notEqual(kp2.publicKey.toBase58(), kp1.publicKey.toBase58());
+    const kp3 = replaceBurner(key);
+    const archived = listArchivedBurners(key).map((a) => a.address);
+    assert.deepEqual(archived, [kp2.publicKey.toBase58(), kp1.publicKey.toBase58()]);
+    assert.equal(isWalletStored(kp3.publicKey.toBase58(), key), true);
+
+    const restored = restoreArchivedBurner(kp1.publicKey.toBase58(), key);
+    assert.equal(restored.publicKey.toBase58(), kp1.publicKey.toBase58());
+    assert.equal(isWalletStored(kp1.publicKey.toBase58(), key), true);
+    assert.ok(
+      listArchivedBurners(key).some((a) => a.address === kp3.publicKey.toBase58()),
+      "previous active key is archived before restore",
+    );
+  });
+});
+
+test("keypairWallet reports signature and blockhash to onSigned before returning signed tx", async () => {
+  const kp = Keypair.generate();
+  const blockhash = "11111111111111111111111111111111";
+  const makeTx = () => {
+    const tx = new Transaction({ feePayer: kp.publicKey, recentBlockhash: blockhash });
+    tx.add(
+      SystemProgram.transfer({
+        fromPubkey: kp.publicKey,
+        toPubkey: kp.publicKey,
+        lamports: 1,
+      }),
+    );
+    return tx;
+  };
+
+  let captured = null;
+  const wallet = keypairWallet(
+    kp,
+    () => true,
+    (info) => {
+      captured = info;
+    },
+  );
+  const signedTx = await wallet.signTransaction(makeTx());
+  assert.ok(captured !== null);
+  assert.equal(captured.blockhash, blockhash);
+  assert.equal(captured.signature, bs58.encode(signedTx.signature));
+
+  const abortingWallet = keypairWallet(
+    kp,
+    () => true,
+    () => {
+      throw new Error("persist failed");
+    },
+  );
+  await assert.rejects(abortingWallet.signTransaction(makeTx()), /persist failed/);
 });

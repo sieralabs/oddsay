@@ -5,6 +5,7 @@
  * pm-AMM faucet (1,000 mUSDC + 0.02 SOL per claim, once per wallet per hour).
  */
 import { useEffect, useState } from "react";
+import type { ArchivedBurner } from "@/lib/kit/burner";
 import { shortAddress } from "@/lib/rounds";
 
 export interface WalletBarProps {
@@ -13,9 +14,40 @@ export interface WalletBarProps {
   address: string | null;
   sol: number | null;
   usdc: number | null;
-  onReset: () => void;
+  onReset: () => void | Promise<void>;
   exportKey: () => string | null;
   resetDisabled: boolean;
+  archivedKeys: ArchivedBurner[];
+  onRestoreArchived: (address: string) => void | Promise<void>;
+  resetError?: string | null;
+}
+
+function downloadBurnerBackup(address: string, secretKey: string): boolean {
+  try {
+    const payload = JSON.stringify(
+      {
+        address,
+        secretKey,
+        network: "solana-devnet",
+        exportedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    );
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `oddsay-burner-${address.slice(0, 8)}.json`;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export default function WalletBar({
@@ -27,13 +59,16 @@ export default function WalletBar({
   onReset,
   exportKey,
   resetDisabled,
+  archivedKeys,
+  onRestoreArchived,
+  resetError,
 }: WalletBarProps) {
   const [confirmReset, setConfirmReset] = useState(false);
-  const [copiedKeyFor, setCopiedKeyFor] = useState<string | null>(null);
+  const [downloadedKeyFor, setDownloadedKeyFor] = useState<string | null>(null);
 
   useEffect(() => {
     setConfirmReset(false);
-    setCopiedKeyFor(null);
+    setDownloadedKeyFor(null);
   }, [address]);
   return (
     <section className="card wallet" aria-label="Burner wallet">
@@ -75,24 +110,38 @@ export default function WalletBar({
             onClick={() => {
               const key = exportKey();
               if (key) {
-                navigator.clipboard
-                  ?.writeText(key)
-                  .then(() => setCopiedKeyFor(address))
-                  .catch(() => setCopiedKeyFor(null));
+                navigator.clipboard?.writeText(key).catch(() => {});
               }
             }}
-            title="Copy the burner secret key for recovery"
+            title="Copy the burner secret key"
           >
             Copy key
           </button>
+          {address && (
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                const key = exportKey();
+                if (key && downloadBurnerBackup(address, key)) {
+                  setDownloadedKeyFor(address);
+                } else {
+                  setDownloadedKeyFor(null);
+                }
+              }}
+              title="Download a JSON backup of the burner key file before replacing"
+            >
+              Download key
+            </button>
+          )}
           {confirmReset ? (
             <button
               type="button"
               className="danger ghost"
-              disabled={resetDisabled || copiedKeyFor !== address}
+              disabled={resetDisabled || !address || downloadedKeyFor !== address}
               onClick={() => {
                 setConfirmReset(false);
-                onReset();
+                void onReset();
               }}
             >
               Confirm new wallet
@@ -111,13 +160,21 @@ export default function WalletBar({
       </div>
       <p className="fine">
         No wallet install needed: the key lives in this browser (localStorage), devnet play money
-        only. Copy the key before replacing the wallet if you need access to its positions. Anyone
-        with the key spends it — never reuse a burner on mainnet.
+        only. Download the key file before replacing the wallet if you need access to its positions.
+        Anyone with the key spends it — never reuse a burner on mainnet.
       </p>
+      {confirmReset && address && downloadedKeyFor !== address && (
+        <p className="pending">
+          Download the key file first to enable wallet replacement. The current key is also archived
+          in this browser before switching.
+        </p>
+      )}
+      {resetError && <p className="error-text">{resetError}</p>}
       {status === "error" && address && (
         <p className="pending">
-          Keep this wallet address and use Copy before replacing it. If funding partially failed,
-          send devnet SOL from faucet.solana.com to this address and reload to retry.
+          Keep this wallet address and download or copy its key before replacing it. If funding
+          partially failed, send devnet SOL from faucet.solana.com to this address and reload to
+          retry.
         </p>
       )}
       {status === "ready" && sol !== null && sol < 0.001 && (
@@ -126,6 +183,47 @@ export default function WalletBar({
           devnet SOL for fees and token accounts. Reload later to retry, or get devnet SOL from
           faucet.solana.com for this address.
         </p>
+      )}
+      {archivedKeys.length > 0 && (
+        <details className="fine" style={{ marginTop: 8 }}>
+          <summary>Archived burner keys in this browser ({archivedKeys.length})</summary>
+          <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
+            {archivedKeys.map((entry) => (
+              <div
+                key={entry.address}
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 8,
+                  justifyContent: "space-between",
+                }}
+              >
+                <span className="mono">
+                  {shortAddress(entry.address)} · archived{" "}
+                  {new Date(entry.archivedAt).toISOString().slice(0, 19).replace("T", " ")} UTC
+                </span>
+                <span style={{ display: "inline-flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => downloadBurnerBackup(entry.address, entry.secretKey)}
+                  >
+                    Download
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={resetDisabled}
+                    onClick={() => void onRestoreArchived(entry.address)}
+                  >
+                    Restore
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        </details>
       )}
     </section>
   );

@@ -13,10 +13,18 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { PublicKey } from "@solana/web3.js";
+import {
+  type Connection,
+  type ParsedInstruction,
+  type ParsedTransactionWithMeta,
+  type PartiallyDecodedInstruction,
+  PublicKey,
+} from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { PmAmmClient, mapAnchorError } from "@pm-amm/sdk";
+import bs58 from "bs58";
 import { round6, TICKET_PAYOUT_MUSDC } from "@oddsay/perp-shield";
+import { isWalletStored, type SignedTransactionInfo } from "@/lib/kit/burner";
 import { useBurnerWallet } from "@/lib/kit/useBurnerWallet";
 import { fetchMarkets, marketState, minOutput, quoteSwap } from "@/lib/kit/pm-amm-helpers";
 import {
@@ -34,6 +42,7 @@ import {
   directionFor,
   isOddsayRound,
   roundIdAt,
+  shortAddress,
   sideOfWinner,
 } from "@/lib/rounds";
 import { trustedOpenEvidenceFor, type RoundsResponse } from "@/lib/replay";
@@ -51,10 +60,19 @@ const TRADED_KEY = "oddsay-traded-markets";
 const UNCERTAIN_TX_KEY = "oddsay-uncertain-transaction";
 const POLL_MS = 15_000;
 const UNSIGNED_RECOVERY_WAIT_MS = 5 * 60_000;
+const MAX_HISTORY_PAGES = 20;
+const BLOCK_TIME_SKEW_MS = 60_000;
+const SWAP_DISCRIMINATOR = [248, 198, 158, 145, 225, 117, 135, 200] as const;
+const CLAIM_WINNINGS_DISCRIMINATOR = [161, 215, 24, 59, 14, 236, 242, 221] as const;
 
 interface TradedMarket {
   pda: string;
   at: number;
+}
+
+interface CustomMarketConsent {
+  market: string;
+  authority: string;
 }
 
 interface UncertainTransaction {
@@ -63,8 +81,221 @@ interface UncertainTransaction {
   market: string;
   kind: "swap" | "claim";
   signature: string | null;
+  blockhash?: string | null;
+  preBlockhash?: string | null;
+  baselineSignature?: string | null;
+  side?: "UP" | "DOWN";
+  amountIn?: number;
   recoveredSignature?: boolean;
   at: number;
+}
+
+type HistoryScanResult =
+  | { outcome: "matched"; signature: string }
+  | { outcome: "incomplete"; reason: string }
+  | { outcome: "absent" };
+
+function isCustomMarketConsentValid(
+  round: RoundView,
+  consent: CustomMarketConsent | null,
+): boolean {
+  if (round.oddsayRound) return true;
+  return (
+    consent !== null &&
+    consent.market === round.pda &&
+    consent.authority === round.account.authority.toBase58()
+  );
+}
+
+function matchesDiscriminator(bytes: Uint8Array, expected: readonly number[]): boolean {
+  if (bytes.length < expected.length) return false;
+  for (let i = 0; i < expected.length; i++) {
+    if (bytes[i] !== expected[i]) return false;
+  }
+  return true;
+}
+
+function keyBase58(key: PublicKey | string | undefined): string | null {
+  if (!key) return null;
+  return typeof key === "string" ? key : key.toBase58();
+}
+
+function instructionMatchesIntent(
+  ix: ParsedInstruction | PartiallyDecodedInstruction,
+  intent: UncertainTransaction,
+): boolean {
+  if (ix.programId.toBase58() !== PROGRAM_ID.toBase58()) return false;
+  if (!("data" in ix) || !("accounts" in ix)) return false;
+  if (keyBase58(ix.accounts[0]) !== intent.wallet || keyBase58(ix.accounts[1]) !== intent.market) {
+    return false;
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = bs58.decode(ix.data);
+  } catch {
+    return false;
+  }
+  if (intent.kind === "swap") {
+    if (bytes.length < 25 || !matchesDiscriminator(bytes, SWAP_DISCRIMINATOR)) return false;
+    if (intent.side !== undefined && bytes[8] !== (intent.side === "UP" ? 0 : 1)) return false;
+    if (intent.amountIn !== undefined) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      if (view.getBigUint64(9, true) !== BigInt(intent.amountIn)) return false;
+    }
+    return true;
+  }
+  return matchesDiscriminator(bytes, CLAIM_WINNINGS_DISCRIMINATOR);
+}
+
+function matchesPmAmmIntent(tx: ParsedTransactionWithMeta, intent: UncertainTransaction): boolean {
+  if (!tx.meta || tx.meta.err !== null) return false;
+  if (tx.transaction.message.instructions.some((ix) => instructionMatchesIntent(ix, intent))) {
+    return true;
+  }
+  for (const inner of tx.meta.innerInstructions ?? []) {
+    if (inner.instructions.some((ix) => instructionMatchesIntent(ix, intent))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function scanWalletHistoryForIntent(
+  connection: Connection,
+  intent: UncertainTransaction,
+): Promise<HistoryScanResult> {
+  const wallet = new PublicKey(intent.wallet);
+  let before: string | undefined;
+  let reachedBoundary = false;
+
+  for (let pageIdx = 0; pageIdx < MAX_HISTORY_PAGES; pageIdx++) {
+    const page = await connection.getSignaturesForAddress(wallet, {
+      limit: 100,
+      ...(before ? { before } : {}),
+      ...(intent.baselineSignature ? { until: intent.baselineSignature } : {}),
+    });
+    if (page.length === 0) {
+      reachedBoundary = true;
+      break;
+    }
+    for (const entry of page) {
+      if (intent.baselineSignature && entry.signature === intent.baselineSignature) {
+        reachedBoundary = true;
+        break;
+      }
+      if (
+        !intent.baselineSignature &&
+        entry.blockTime != null &&
+        entry.blockTime * 1000 < intent.at - BLOCK_TIME_SKEW_MS
+      ) {
+        reachedBoundary = true;
+        break;
+      }
+      if (entry.err !== null) continue;
+      const tx = await connection.getParsedTransaction(entry.signature, {
+        commitment: "confirmed",
+        maxSupportedTransactionVersion: 0,
+      });
+      if (!tx || !tx.meta) {
+        return {
+          outcome: "incomplete",
+          reason: `Could not inspect candidate transaction ${entry.signature} yet; recovery stays locked until metadata is available.`,
+        };
+      }
+      if (matchesPmAmmIntent(tx, intent)) {
+        return { outcome: "matched", signature: entry.signature };
+      }
+    }
+    if (reachedBoundary) break;
+    if (page.length < 100) {
+      reachedBoundary = true;
+      break;
+    }
+    before = page[page.length - 1].signature;
+  }
+
+  if (!reachedBoundary) {
+    return {
+      outcome: "incomplete",
+      reason:
+        "Wallet history scan reached the pagination cap before covering the submission window; recovery stays locked.",
+    };
+  }
+  return { outcome: "absent" };
+}
+
+async function fetchWalletPositions(
+  connection: Connection,
+  owner: PublicKey,
+  rounds: RoundView[],
+  readClient: PmAmmClient,
+): Promise<{
+  positions: ClaimablePosition[];
+  hasHeldPositions: boolean;
+  heldForDebug: Array<[string, number]>;
+}> {
+  const res = await connection.getParsedTokenAccountsByOwner(owner, {
+    programId: TOKEN_PROGRAM_ID,
+  });
+  const byMintUi = new Map<string, number>();
+  const byMintRaw = new Map<string, bigint>();
+  for (const { account } of res.value) {
+    const parsed = (
+      account.data as {
+        parsed?: { info?: { mint?: string; tokenAmount?: { amount?: string; uiAmount?: number } } };
+      }
+    ).parsed;
+    const mint = parsed?.info?.mint;
+    if (!mint) continue;
+    byMintUi.set(mint, Number(parsed?.info?.tokenAmount?.uiAmount ?? 0));
+    try {
+      byMintRaw.set(mint, BigInt(parsed?.info?.tokenAmount?.amount ?? "0"));
+    } catch {
+      byMintRaw.set(mint, 0n);
+    }
+  }
+  const resolved = rounds.filter((v) => v.state.resolved && v.state.winner);
+  const positions: ClaimablePosition[] = [];
+  const knownLosingMints = new Set<string>();
+  for (const v of resolved) {
+    const winner = v.state.winner as "yes" | "no";
+    const pda = new PublicKey(v.pda);
+    const winningMint = winner === "yes" ? readClient.yesMint(pda) : readClient.noMint(pda);
+    const losingMint = winner === "yes" ? readClient.noMint(pda) : readClient.yesMint(pda);
+    knownLosingMints.add(losingMint.toBase58());
+    const tickets = byMintUi.get(winningMint.toBase58()) ?? 0;
+    if (tickets > 0) {
+      positions.push({
+        pda: v.pda,
+        marketId: v.marketId,
+        startTs: v.startTs,
+        endTs: v.endTs,
+        winner,
+        side: sideOfWinner(winner),
+        tickets,
+        // A winning token pays exactly 1 mUSDC on claim, no protocol fee.
+        // Balances are fractional (6 dp), so this is not claimValue's
+        // integer-ticket reference case.
+        payoutMusdc: round6(tickets * TICKET_PAYOUT_MUSDC),
+        oddsayRound: v.oddsayRound,
+      });
+    }
+  }
+  let hasHeldPositions = positions.length > 0;
+  if (!hasHeldPositions) {
+    const usdc58 = MUSDC_MINT.toBase58();
+    for (const [mint, rawAmt] of byMintRaw) {
+      if (rawAmt > 0n && mint !== usdc58 && !knownLosingMints.has(mint)) {
+        hasHeldPositions = true;
+        break;
+      }
+    }
+  }
+  return {
+    positions,
+    hasHeldPositions,
+    heldForDebug: [...byMintUi.entries()].map(([m, n]) => [m.slice(0, 8), n]),
+  };
 }
 
 type NavigatorWithLocks = Navigator & {
@@ -109,7 +340,21 @@ function loadTraded(): string[] {
 function readUncertainTx(): UncertainTransaction | null {
   try {
     const raw = localStorage.getItem(UNCERTAIN_TX_KEY);
-    return raw ? (JSON.parse(raw) as UncertainTransaction) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UncertainTransaction>;
+    if (
+      !parsed ||
+      typeof parsed.id !== "string" ||
+      typeof parsed.wallet !== "string" ||
+      typeof parsed.market !== "string" ||
+      (parsed.kind !== "swap" && parsed.kind !== "claim") ||
+      (parsed.signature !== null && typeof parsed.signature !== "string") ||
+      typeof parsed.at !== "number" ||
+      !Number.isFinite(parsed.at)
+    ) {
+      return null;
+    }
+    return parsed as UncertainTransaction;
   } catch {
     return null;
   }
@@ -151,7 +396,27 @@ function rememberTraded(pda: string) {
 }
 
 export default function TradeApp() {
-  const burner = useBurnerWallet({ storageKey: "oddsay-burner", rpc: RPC_URL });
+  const activeIntentRef = useRef<UncertainTransaction | null>(null);
+  const activeIntentSignedRef = useRef(false);
+  const [uncertainTx, setUncertainTx] = useState<UncertainTransaction | null>(null);
+
+  const onSigned = useCallback((info: SignedTransactionInfo) => {
+    const intent = activeIntentRef.current;
+    if (!intent) return;
+    const updated: UncertainTransaction = {
+      ...intent,
+      signature: info.signature,
+      blockhash: info.blockhash,
+    };
+    if (!writeUncertainTx(updated)) {
+      throw new Error("could not persist transaction signature before broadcast; aborted");
+    }
+    activeIntentRef.current = updated;
+    activeIntentSignedRef.current = true;
+    setUncertainTx(updated);
+  }, []);
+
+  const burner = useBurnerWallet({ storageKey: "oddsay-burner", rpc: RPC_URL, onSigned });
   const { publicKey, client: walletClient, connection, status, refresh: refreshWallet } = burner;
 
   const readClient = useMemo(
@@ -184,24 +449,33 @@ export default function TradeApp() {
   } | null>(null);
   const [receipts, setReceipts] = useState<TxReceipt[]>([]);
   const [claimable, setClaimable] = useState<ClaimablePosition[]>([]);
+  const [hasHeldPositions, setHasHeldPositions] = useState(false);
   const [claimScanState, setClaimScanState] = useState<"idle" | "scanning" | "ok">("idle");
   const debug = params.get("debug") === "1";
   const [buyBusy, setBuyBusy] = useState<"UP" | "DOWN" | null>(null);
   const [claimBusy, setClaimBusy] = useState<string | null>(null);
+  const [resetBusy, setResetBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
   const [reconciliationPending, setReconciliationPending] = useState(false);
-  const [customMarketAccepted, setCustomMarketAccepted] = useState(false);
-  const [uncertainTx, setUncertainTx] = useState<UncertainTransaction | null>(null);
+  const [acceptedCustomMarket, setAcceptedCustomMarket] = useState<CustomMarketConsent | null>(
+    null,
+  );
   const polling = useRef(false);
   const walletMutationBusy = useRef(false);
   const walletRefreshNeeded = useRef(false);
   const claimScanSeq = useRef(0);
   const publicKeyRef = useRef(publicKey);
+  const roundsRef = useRef(rounds);
 
   useEffect(() => {
     publicKeyRef.current = publicKey;
   }, [publicKey]);
+
+  useEffect(() => {
+    roundsRef.current = rounds;
+  }, [rounds]);
 
   // Clock tick for the countdown (display only — no RPC).
   useEffect(() => {
@@ -210,21 +484,12 @@ export default function TradeApp() {
   }, []);
 
   useEffect(() => {
-    setCustomMarketAccepted(false);
-  }, [override]);
-
-  useEffect(() => {
     const syncUncertain = () => {
-      if (!publicKey) {
-        setUncertainTx(null);
-        return;
-      }
-      const record = readUncertainTx();
-      setUncertainTx(record?.wallet === publicKey.toBase58() ? record : null);
+      setUncertainTx(readUncertainTx());
     };
     syncUncertain();
     const onStorage = (event: StorageEvent) => {
-      if (event.key === UNCERTAIN_TX_KEY) syncUncertain();
+      if (event.key === UNCERTAIN_TX_KEY || event.key === null) syncUncertain();
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -235,25 +500,22 @@ export default function TradeApp() {
     walletRefreshNeeded.current = false;
     setReconciliationPending(false);
     setClaimable([]);
+    setHasHeldPositions(false);
     setClaimScanState("idle");
     setReceipts([]);
     setGuard(null);
     setActionError(null);
     setClaimError(null);
+    setResetError(null);
   }, [publicKey]);
 
   // One batched read for every round this page tracks (see header comment).
   const scanClaimable = useCallback(
-    async (resolved: RoundView[]) => {
+    async (allViews: RoundView[]) => {
       if (!publicKey) {
         claimScanSeq.current += 1;
         setClaimable([]);
-        return;
-      }
-      if (resolved.length === 0) {
-        claimScanSeq.current += 1;
-        setClaimable([]);
-        setClaimScanState("ok");
+        setHasHeldPositions(false);
         return;
       }
       const scanId = ++claimScanSeq.current;
@@ -263,51 +525,24 @@ export default function TradeApp() {
       try {
         if (!publicKeyRef.current?.equals(walletAtStart)) return;
         setClaimScanState("scanning");
-        const res = await connection.getParsedTokenAccountsByOwner(walletAtStart, {
-          programId: TOKEN_PROGRAM_ID,
-        });
-        const byMint = new Map<string, number>();
-        for (const { account } of res.value) {
-          const parsed = (
-            account.data as {
-              parsed?: { info?: { mint?: string; tokenAmount?: { uiAmount?: number } } };
-            }
-          ).parsed;
-          const mint = parsed?.info?.mint;
-          if (mint) byMint.set(mint, Number(parsed?.info?.tokenAmount?.uiAmount ?? 0));
-        }
-        const positions: ClaimablePosition[] = [];
-        for (const v of resolved) {
-          const winner = v.state.winner as "yes" | "no";
-          const pda = new PublicKey(v.pda);
-          const mint = winner === "yes" ? readClient.yesMint(pda) : readClient.noMint(pda);
-          const tickets = byMint.get(mint.toBase58()) ?? 0;
-          if (tickets > 0) {
-            positions.push({
-              pda: v.pda,
-              marketId: v.marketId,
-              startTs: v.startTs,
-              endTs: v.endTs,
-              winner,
-              side: sideOfWinner(winner),
-              tickets,
-              // A winning token pays exactly 1 mUSDC on claim, no protocol fee.
-              // Balances are fractional (6 dp), so this is not claimValue's
-              // integer-ticket reference case.
-              payoutMusdc: round6(tickets * TICKET_PAYOUT_MUSDC),
-              oddsayRound: v.oddsayRound,
-            });
-          }
-        }
+        const {
+          positions,
+          hasHeldPositions: held,
+          heldForDebug,
+        } = await fetchWalletPositions(connection, walletAtStart, allViews, readClient);
         if (!isCurrent()) return;
         setClaimable(positions);
+        setHasHeldPositions(held);
         setClaimScanState("ok");
         if (debug) {
           console.debug(
             "[oddsay] claim scan:",
             JSON.stringify({
-              resolved: resolved.map((v) => ({ pda: v.pda, winner: v.state.winner })),
-              held: [...byMint.entries()].map(([m, n]) => [m.slice(0, 8), n]),
+              resolved: allViews
+                .filter((v) => v.state.resolved && v.state.winner)
+                .map((v) => ({ pda: v.pda, winner: v.state.winner })),
+              held: heldForDebug,
+              hasHeldPositions: held,
               positions: positions.length,
             }),
           );
@@ -318,7 +553,7 @@ export default function TradeApp() {
         if (debug) console.debug("[oddsay] claim scan failed:", String(e));
       }
     },
-    [publicKey, connection, readClient],
+    [publicKey, connection, readClient, debug],
   );
 
   const poll = useCallback(async () => {
@@ -386,7 +621,7 @@ export default function TradeApp() {
         }
       }
       // claim scan on every tick (keeps retrying through devnet 429s)
-      void scanClaimable(views.filter((v) => v.state.resolved && v.state.winner));
+      void scanClaimable(views);
     } catch (e) {
       setPollError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -436,6 +671,18 @@ export default function TradeApp() {
     return live.find((v) => v.oddsayRound) ?? null;
   }, [rounds, override, nowSecs]);
 
+  const activeRoundPda = activeRound?.pda ?? null;
+  const activeRoundAuthority = activeRound?.account.authority.toBase58() ?? null;
+  useEffect(() => {
+    setAcceptedCustomMarket((current) => {
+      if (!current) return null;
+      if (current.market === activeRoundPda && current.authority === activeRoundAuthority) {
+        return current;
+      }
+      return null;
+    });
+  }, [override, activeRoundPda, activeRoundAuthority]);
+
   const resolvedRounds = useMemo(
     () =>
       rounds.filter((v) => v.state.resolved && v.state.winner).sort((a, b) => b.endTs - a.endTs),
@@ -478,6 +725,12 @@ export default function TradeApp() {
         uncertainTx !== null
       )
         return;
+      if (!isCustomMarketConsentValid(activeRound, acceptedCustomMarket)) {
+        setActionError(
+          `Acknowledge unverified custom market ${activeRound.pda} (authority ${activeRound.account.authority.toBase58()}) before buying.`,
+        );
+        return;
+      }
       const amount = Number(amountStr);
       if (!Number.isFinite(amount) || amount <= 0) return;
       const amountIn = Math.round(amount * Number(MICROS));
@@ -489,7 +742,7 @@ export default function TradeApp() {
       walletMutationBusy.current = true;
       let releaseSubmissionLock: () => void;
       try {
-        releaseSubmissionLock = await acquireSubmissionLock(publicKey.toBase58());
+        releaseSubmissionLock = await acquireSubmissionLock(walletAtStart.toBase58());
       } catch (e) {
         walletMutationBusy.current = false;
         setActionError(
@@ -497,45 +750,77 @@ export default function TradeApp() {
         );
         return;
       }
-      if (readUncertainTx() !== null) {
-        releaseSubmissionLock();
-        walletMutationBusy.current = false;
-        return;
-      }
-      setBuyBusy(side);
-      setActionError(null);
       let signature: string | null = null;
-      let submissionStarted = false;
+      let persistedIntent: UncertainTransaction | null = null;
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const guardForBuy = activeGuard;
       try {
+        if (!isCurrentWallet() || !isWalletStored(walletAtStart.toBase58(), "oddsay-burner")) {
+          setActionError("Burner wallet changed before submission; retry with the active wallet.");
+          return;
+        }
+        const existingUncertain = readUncertainTx();
+        if (existingUncertain !== null) {
+          setUncertainTx(existingUncertain);
+          return;
+        }
+        setBuyBusy(side);
+        setActionError(null);
         const q = quoteSwap(activeRound.account, direction, amountIn);
         const minTokensMicro =
           guardForBuy && guardForBuy.side === side
             ? Math.floor(guardForBuy.minTokens * Number(MICROS))
             : null;
         const minOut = minTokensMicro ?? minOutput(q, DEFAULT_SLIPPAGE_BPS);
+
+        let baselineSignature: string | null = null;
+        let preBlockhash: string | null = null;
+        try {
+          const [sigsRes, bhRes] = await Promise.allSettled([
+            connection.getSignaturesForAddress(walletAtStart, { limit: 1 }),
+            connection.getLatestBlockhash("confirmed"),
+          ]);
+          if (sigsRes.status === "fulfilled" && sigsRes.value.length > 0) {
+            baselineSignature = sigsRes.value[0].signature;
+          }
+          if (bhRes.status === "fulfilled") {
+            preBlockhash = bhRes.value.blockhash;
+          }
+        } catch {
+          // baseline metadata is best-effort
+        }
+
         // Persist the intended market before submission so a reload during the
         // broadcast/confirmation window still leaves the position discoverable.
         rememberTraded(activeRound.pda);
         const uncertainIntent: UncertainTransaction = {
           id: recoveryId,
-          wallet: publicKey.toBase58(),
+          wallet: walletAtStart.toBase58(),
           market: activeRound.pda,
           kind: "swap",
           signature: null,
+          preBlockhash,
+          baselineSignature,
+          side,
+          amountIn,
           at: Date.now(),
         };
         if (!writeUncertainTx(uncertainIntent)) {
           throw new Error("could not persist the transaction recovery lock; submission blocked");
         }
+        persistedIntent = uncertainIntent;
+        activeIntentRef.current = uncertainIntent;
+        activeIntentSignedRef.current = false;
         setUncertainTx(uncertainIntent);
-        submissionStarted = true;
+
         signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
-        const signedUncertain = { ...uncertainIntent, signature };
+        const signedUncertain: UncertainTransaction = {
+          ...(activeIntentRef.current ?? uncertainIntent),
+          signature,
+        };
         writeUncertainTx(signedUncertain);
         setUncertainTx(signedUncertain);
-        const deltas = await transactionTokenDeltas(connection, signature, publicKey, [
+        const deltas = await transactionTokenDeltas(connection, signature, walletAtStart, [
           MUSDC_MINT,
           ticketMint,
         ]);
@@ -546,7 +831,9 @@ export default function TradeApp() {
           { mUsdc: 0n, tickets: ticketDelta },
           q.out / 1e6,
         );
-        if (clearUncertainTx(recoveryId)) setUncertainTx(null);
+        if (clearUncertainTx(recoveryId)) {
+          setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+        }
         if (!isCurrentWallet()) return;
         setReceipts((prev) =>
           [
@@ -573,6 +860,23 @@ export default function TradeApp() {
         walletRefreshNeeded.current = !swapRefreshed;
         setReconciliationPending(!swapRefreshed);
       } catch (e) {
+        const captured = activeIntentRef.current;
+        const effectiveSig = signature ?? captured?.signature ?? null;
+        const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
+        if (persistedIntent) {
+          if (!signedOrBroadcast) {
+            if (clearUncertainTx(recoveryId)) {
+              setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+            }
+          } else {
+            const uncertain: UncertainTransaction = {
+              ...(captured ?? persistedIntent),
+              signature: effectiveSig,
+            };
+            writeUncertainTx(uncertain);
+            setUncertainTx(uncertain);
+          }
+        }
         if (!isCurrentWallet()) return;
         const mapped = mapAnchorError(e);
         const reason = mapped
@@ -581,28 +885,22 @@ export default function TradeApp() {
             ? e.message
             : String(e);
         setActionError(
-          signature
-            ? `${reason} Transaction ${signature} was submitted, but the post-swap balance snapshot failed.`
+          effectiveSig
+            ? `${reason} Transaction ${effectiveSig} was submitted, but the post-swap balance snapshot failed.`
             : reason,
         );
-        if (signature || submissionStarted) {
-          const uncertain: UncertainTransaction = {
-            id: recoveryId,
-            wallet: publicKey.toBase58(),
-            market: activeRound.pda,
-            kind: "swap",
-            signature,
-            at: Date.now(),
-          };
-          writeUncertainTx(uncertain);
-          setUncertainTx(uncertain);
+        if (persistedIntent && signedOrBroadcast) {
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
           const recovered = await refreshAll();
-          walletRefreshNeeded.current = !recovered;
-          setReconciliationPending(!recovered);
+          if (isCurrentWallet()) {
+            walletRefreshNeeded.current = !recovered;
+            setReconciliationPending(!recovered);
+          }
         }
       } finally {
+        activeIntentRef.current = null;
+        activeIntentSignedRef.current = false;
         releaseSubmissionLock();
         walletMutationBusy.current = false;
         setBuyBusy(null);
@@ -614,6 +912,7 @@ export default function TradeApp() {
       publicKey,
       amountStr,
       activeGuard,
+      acceptedCustomMarket,
       readClient,
       connection,
       refreshAll,
@@ -636,7 +935,7 @@ export default function TradeApp() {
       walletMutationBusy.current = true;
       let releaseSubmissionLock: () => void;
       try {
-        releaseSubmissionLock = await acquireSubmissionLock(publicKey.toBase58());
+        releaseSubmissionLock = await acquireSubmissionLock(walletAtStart.toBase58());
       } catch (e) {
         walletMutationBusy.current = false;
         setClaimError(
@@ -644,37 +943,71 @@ export default function TradeApp() {
         );
         return;
       }
-      if (readUncertainTx() !== null) {
-        releaseSubmissionLock();
-        walletMutationBusy.current = false;
-        return;
-      }
-      setClaimBusy(p.pda);
-      setClaimError(null);
       let signature: string | null = null;
-      let submissionStarted = false;
+      let persistedIntent: UncertainTransaction | null = null;
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
+        if (!isCurrentWallet() || !isWalletStored(walletAtStart.toBase58(), "oddsay-burner")) {
+          setClaimError("Burner wallet changed before claim; retry with the active wallet.");
+          return;
+        }
+        const existingUncertain = readUncertainTx();
+        if (existingUncertain !== null) {
+          setUncertainTx(existingUncertain);
+          return;
+        }
+        setClaimBusy(p.pda);
+        setClaimError(null);
+
+        let baselineSignature: string | null = null;
+        let preBlockhash: string | null = null;
+        try {
+          const [sigsRes, bhRes] = await Promise.allSettled([
+            connection.getSignaturesForAddress(walletAtStart, { limit: 1 }),
+            connection.getLatestBlockhash("confirmed"),
+          ]);
+          if (sigsRes.status === "fulfilled" && sigsRes.value.length > 0) {
+            baselineSignature = sigsRes.value[0].signature;
+          }
+          if (bhRes.status === "fulfilled") {
+            preBlockhash = bhRes.value.blockhash;
+          }
+        } catch {
+          // baseline metadata is best-effort
+        }
+
         const uncertainIntent: UncertainTransaction = {
           id: recoveryId,
-          wallet: publicKey.toBase58(),
+          wallet: walletAtStart.toBase58(),
           market: p.pda,
           kind: "claim",
           signature: null,
+          preBlockhash,
+          baselineSignature,
           at: Date.now(),
         };
         if (!writeUncertainTx(uncertainIntent)) {
           throw new Error("could not persist the transaction recovery lock; submission blocked");
         }
+        persistedIntent = uncertainIntent;
+        activeIntentRef.current = uncertainIntent;
+        activeIntentSignedRef.current = false;
         setUncertainTx(uncertainIntent);
-        submissionStarted = true;
+
         signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
-        const signedUncertain = { ...uncertainIntent, signature };
+        const signedUncertain: UncertainTransaction = {
+          ...(activeIntentRef.current ?? uncertainIntent),
+          signature,
+        };
         writeUncertainTx(signedUncertain);
         setUncertainTx(signedUncertain);
-        const deltas = await transactionTokenDeltas(connection, signature, publicKey, [MUSDC_MINT]);
+        const deltas = await transactionTokenDeltas(connection, signature, walletAtStart, [
+          MUSDC_MINT,
+        ]);
         const received = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
-        if (clearUncertainTx(recoveryId)) setUncertainTx(null);
+        if (clearUncertainTx(recoveryId)) {
+          setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+        }
         if (!isCurrentWallet()) return;
         setReceipts((prev) =>
           [
@@ -694,6 +1027,23 @@ export default function TradeApp() {
         walletRefreshNeeded.current = !claimRefreshed;
         setReconciliationPending(!claimRefreshed);
       } catch (e) {
+        const captured = activeIntentRef.current;
+        const effectiveSig = signature ?? captured?.signature ?? null;
+        const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
+        if (persistedIntent) {
+          if (!signedOrBroadcast) {
+            if (clearUncertainTx(recoveryId)) {
+              setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+            }
+          } else {
+            const uncertain: UncertainTransaction = {
+              ...(captured ?? persistedIntent),
+              signature: effectiveSig,
+            };
+            writeUncertainTx(uncertain);
+            setUncertainTx(uncertain);
+          }
+        }
         if (!isCurrentWallet()) return;
         const mapped = mapAnchorError(e);
         const reason = mapped
@@ -702,28 +1052,22 @@ export default function TradeApp() {
             ? e.message
             : String(e);
         setClaimError(
-          signature
-            ? `${reason} Transaction ${signature} was submitted, but the post-claim balance lookup failed.`
+          effectiveSig
+            ? `${reason} Transaction ${effectiveSig} was submitted, but the post-claim balance lookup failed.`
             : reason,
         );
-        if (signature || submissionStarted) {
-          const uncertain: UncertainTransaction = {
-            id: recoveryId,
-            wallet: publicKey.toBase58(),
-            market: p.pda,
-            kind: "claim",
-            signature,
-            at: Date.now(),
-          };
-          writeUncertainTx(uncertain);
-          setUncertainTx(uncertain);
+        if (persistedIntent && signedOrBroadcast) {
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
           const recovered = await refreshAll();
-          walletRefreshNeeded.current = !recovered;
-          setReconciliationPending(!recovered);
+          if (isCurrentWallet()) {
+            walletRefreshNeeded.current = !recovered;
+            setReconciliationPending(!recovered);
+          }
         }
       } finally {
+        activeIntentRef.current = null;
+        activeIntentSignedRef.current = false;
         releaseSubmissionLock();
         walletMutationBusy.current = false;
         setClaimBusy(null);
@@ -745,28 +1089,72 @@ export default function TradeApp() {
     }
     try {
       const persisted = readUncertainTx();
-      const current = persisted?.id === uncertainTx.id ? persisted : uncertainTx;
-      if (persisted?.id === uncertainTx.id && persisted.signature !== uncertainTx.signature) {
+      if (persisted === null) {
+        setActionError(null);
+        setUncertainTx(null);
+        return;
+      }
+      const current = persisted.id === uncertainTx.id ? persisted : uncertainTx;
+      if (persisted.id === uncertainTx.id && persisted.signature !== uncertainTx.signature) {
         setUncertainTx(persisted);
       }
       if (current.signature) {
         try {
-          const status = await connection.getSignatureStatus(current.signature, {
+          const statusRes = await connection.getSignatureStatus(current.signature, {
             searchTransactionHistory: true,
           });
-          if (!status?.value) {
-            if (current.recoveredSignature || Date.now() - current.at < UNSIGNED_RECOVERY_WAIT_MS) {
+          if (statusRes?.value) {
+            if (
+              statusRes.value.confirmationStatus !== "confirmed" &&
+              statusRes.value.confirmationStatus !== "finalized"
+            ) {
+              setActionError(
+                `Transaction ${current.signature} is still processing; trading stays locked until it is confirmed.`,
+              );
+              return;
+            }
+          } else {
+            if (current.recoveredSignature) {
               setActionError(
                 `Transaction ${current.signature} is not visible on chain yet; trading stays locked until the outcome can be checked.`,
               );
               return;
             }
-          }
-          if (status?.value?.confirmationStatus === "processed") {
-            setActionError(
-              `Transaction ${current.signature} is still processing; trading stays locked until it is confirmed.`,
-            );
-            return;
+            if (Date.now() - current.at < UNSIGNED_RECOVERY_WAIT_MS) {
+              setActionError(
+                `Transaction ${current.signature} is not visible on chain yet; trading stays locked until it is confirmed or expires.`,
+              );
+              return;
+            }
+            if (current.blockhash) {
+              const validity = await connection.isBlockhashValid(current.blockhash, {
+                commitment: "confirmed",
+              });
+              if (validity.value) {
+                setActionError(
+                  `Transaction ${current.signature} blockhash is still valid; trading stays locked until expiry and history confirmation.`,
+                );
+                return;
+              }
+            }
+            const scan = await scanWalletHistoryForIntent(connection, current);
+            if (scan.outcome === "matched") {
+              const matched: UncertainTransaction = {
+                ...current,
+                signature: scan.signature,
+                recoveredSignature: true,
+              };
+              writeUncertainTx(matched);
+              setUncertainTx(matched);
+              setActionError(
+                `Matched wallet transaction ${scan.signature} for this market. Verify confirmation before unlocking.`,
+              );
+              return;
+            }
+            if (scan.outcome === "incomplete") {
+              setActionError(scan.reason);
+              return;
+            }
           }
         } catch (e) {
           setActionError(
@@ -775,45 +1163,41 @@ export default function TradeApp() {
           return;
         }
       } else {
-        if (Date.now() - current.at < UNSIGNED_RECOVERY_WAIT_MS) {
-          setActionError(
-            "The previous submission has no signature yet. Wait five minutes so any in-flight transaction can appear on chain before unlocking.",
-          );
-          return;
-        }
         try {
-          const recent = await connection.getSignaturesForAddress(new PublicKey(current.wallet), {
-            limit: 100,
-          });
-          let matchedSignature: string | null = null;
-          for (const entry of recent) {
-            if (entry.blockTime != null && entry.blockTime * 1000 < current.at - 1000) continue;
-            const tx = await connection.getParsedTransaction(entry.signature, {
-              commitment: "confirmed",
-              maxSupportedTransactionVersion: 0,
-            });
-            if (!tx) {
-              setActionError(
-                `Could not inspect candidate transaction ${entry.signature} yet; recovery stays locked until metadata is available.`,
-              );
-              return;
-            }
-            const mentionsMarket = tx.transaction.message.accountKeys.some(
-              (account) => account.pubkey.toBase58() === current.market,
-            );
-            if (mentionsMarket) {
-              matchedSignature = entry.signature;
-              break;
-            }
-          }
-          if (matchedSignature) {
-            const matched = { ...current, signature: matchedSignature, recoveredSignature: true };
+          const scan = await scanWalletHistoryForIntent(connection, current);
+          if (scan.outcome === "matched") {
+            const matched: UncertainTransaction = {
+              ...current,
+              signature: scan.signature,
+              recoveredSignature: true,
+            };
             writeUncertainTx(matched);
             setUncertainTx(matched);
             setActionError(
-              `Matched wallet transaction ${matchedSignature} for this market. Unlock again after it is confirmed on chain.`,
+              `Matched wallet transaction ${scan.signature} for this market. Unlock again after it is confirmed on chain.`,
             );
             return;
+          }
+          if (scan.outcome === "incomplete") {
+            setActionError(scan.reason);
+            return;
+          }
+          if (Date.now() - current.at < UNSIGNED_RECOVERY_WAIT_MS) {
+            setActionError(
+              "The previous submission has no signature yet. Wait until the transaction window expires and history scan confirms no landed fill before unlocking.",
+            );
+            return;
+          }
+          if (current.preBlockhash) {
+            const validity = await connection.isBlockhashValid(current.preBlockhash, {
+              commitment: "confirmed",
+            });
+            if (validity.value) {
+              setActionError(
+                "The pre-submission blockhash has not expired yet; wait until expiry before unlocking.",
+              );
+              return;
+            }
           }
         } catch (e) {
           setActionError(
@@ -822,6 +1206,11 @@ export default function TradeApp() {
           return;
         }
       }
+
+      const refreshed = await refreshAll();
+      walletRefreshNeeded.current = !refreshed;
+      setReconciliationPending(!refreshed);
+
       const latest = readUncertainTx();
       if (latest?.id === current.id && latest.signature !== current.signature) {
         setUncertainTx(latest);
@@ -837,7 +1226,95 @@ export default function TradeApp() {
     } finally {
       releaseRecoveryLock();
     }
-  }, [uncertainTx, connection]);
+  }, [uncertainTx, connection, refreshAll]);
+
+  const runLockedWalletSwitch = useCallback(
+    async (actionLabel: string, applySwitch: () => void) => {
+      if (
+        !publicKey ||
+        walletMutationBusy.current ||
+        buyBusy !== null ||
+        claimBusy !== null ||
+        resetBusy ||
+        reconciliationPending ||
+        uncertainTx !== null ||
+        claimable.length > 0 ||
+        hasHeldPositions
+      ) {
+        return;
+      }
+      const walletAtStart = publicKey;
+      const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
+      walletMutationBusy.current = true;
+      setResetBusy(true);
+      setResetError(null);
+      let releaseLock: () => void;
+      try {
+        releaseLock = await acquireSubmissionLock(walletAtStart.toBase58());
+      } catch (e) {
+        walletMutationBusy.current = false;
+        setResetBusy(false);
+        setResetError(
+          `Could not take the wallet lock: ${e instanceof Error ? e.message : String(e)}`,
+        );
+        return;
+      }
+      try {
+        if (!isCurrentWallet() || !isWalletStored(walletAtStart.toBase58(), "oddsay-burner")) {
+          setResetError("Wallet changed in another tab; retry on the active wallet.");
+          return;
+        }
+        const existingUncertain = readUncertainTx();
+        if (existingUncertain !== null) {
+          setUncertainTx(existingUncertain);
+          setResetError(`Verify pending transaction recovery before ${actionLabel}.`);
+          return;
+        }
+        const fresh = await fetchWalletPositions(
+          connection,
+          walletAtStart,
+          roundsRef.current,
+          readClient,
+        );
+        if (fresh.positions.length > 0 || fresh.hasHeldPositions) {
+          setClaimable(fresh.positions);
+          setHasHeldPositions(true);
+          setResetError(`Cannot ${actionLabel} while active or claimable positions remain.`);
+          return;
+        }
+        applySwitch();
+      } catch (e) {
+        setResetError(`Could not ${actionLabel}: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        releaseLock();
+        walletMutationBusy.current = false;
+        setResetBusy(false);
+      }
+    },
+    [
+      publicKey,
+      buyBusy,
+      claimBusy,
+      resetBusy,
+      reconciliationPending,
+      uncertainTx,
+      claimable.length,
+      hasHeldPositions,
+      connection,
+      readClient,
+    ],
+  );
+
+  const resetWallet = useCallback(
+    () => runLockedWalletSwitch("replace the wallet", () => burner.reset()),
+    [runLockedWalletSwitch, burner],
+  );
+
+  const restoreArchivedWallet = useCallback(
+    (address: string) =>
+      runLockedWalletSwitch("switch wallets", () => burner.restoreArchived(address)),
+    [runLockedWalletSwitch, burner],
+  );
 
   const onPrefill = useCallback(
     (p: ShieldPrefill) => {
@@ -882,8 +1359,17 @@ export default function TradeApp() {
           <label className="fine" style={{ display: "block", marginTop: 8 }}>
             <input
               type="checkbox"
-              checked={customMarketAccepted}
-              onChange={(e) => setCustomMarketAccepted(e.target.checked)}
+              checked={isCustomMarketConsentValid(activeRound, acceptedCustomMarket)}
+              onChange={(e) =>
+                setAcceptedCustomMarket(
+                  e.target.checked
+                    ? {
+                        market: activeRound.pda,
+                        authority: activeRound.account.authority.toBase58(),
+                      }
+                    : null,
+                )
+              }
             />{" "}
             I understand this is an unverified custom devnet market.
           </label>
@@ -898,8 +1384,12 @@ export default function TradeApp() {
 
       {uncertainTx && buyBusy === null && claimBusy === null && (
         <div className="banner error-text">
-          A previous {uncertainTx.kind} submission may have been broadcast before the app could
-          confirm it. Further buys and claims are locked until you verify the wallet history.
+          A previous {uncertainTx.kind} submission
+          {publicKey && uncertainTx.wallet !== publicKey.toBase58()
+            ? ` for wallet ${shortAddress(uncertainTx.wallet)}`
+            : ""}{" "}
+          may have been broadcast before the app could confirm it. Further buys and claims are
+          locked until you verify the wallet history.
           {uncertainTx.signature && (
             <>
               {" "}
@@ -927,14 +1417,20 @@ export default function TradeApp() {
         address={publicKey ? publicKey.toBase58() : null}
         sol={burner.balances?.sol ?? null}
         usdc={burner.balances?.usdc ?? null}
-        onReset={burner.reset}
+        onReset={resetWallet}
         exportKey={burner.exportKey}
+        archivedKeys={burner.archivedKeys}
+        onRestoreArchived={restoreArchivedWallet}
+        resetError={resetError}
         resetDisabled={
           buyBusy !== null ||
           claimBusy !== null ||
+          resetBusy ||
           reconciliationPending ||
           uncertainTx !== null ||
-          claimable.length > 0
+          claimable.length > 0 ||
+          hasHeldPositions ||
+          claimScanState !== "ok"
         }
       />
 
@@ -953,9 +1449,10 @@ export default function TradeApp() {
             status !== "ready" ||
             !walletClient ||
             claimBusy !== null ||
+            resetBusy ||
             reconciliationPending ||
             uncertainTx !== null ||
-            (activeRound?.directLink === true && !activeRound.oddsayRound && !customMarketAccepted)
+            (activeRound !== null && !isCustomMarketConsentValid(activeRound, acceptedCustomMarket))
           }
           error={uncertainTx ? null : actionError}
           updatedAt={updatedAt}
@@ -975,7 +1472,11 @@ export default function TradeApp() {
         scanState={claimScanState}
         busyPda={claimBusy}
         disabled={
-          buyBusy !== null || status === "funding" || reconciliationPending || uncertainTx !== null
+          buyBusy !== null ||
+          resetBusy ||
+          status === "funding" ||
+          reconciliationPending ||
+          uncertainTx !== null
         }
         error={claimError}
         receipts={receipts}
