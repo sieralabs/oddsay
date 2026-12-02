@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalJson, readCanonicalHash, sha256Hex, writeCanonical } from "../src/canonical";
 import { loadDataset } from "../src/data/history";
-import { buildSamples, featuresAt } from "../src/model/features";
+import { buildSamples, featuresAt, VOL_WINDOW } from "../src/model/features";
 import { evaluate, predict, train } from "../src/model/logistic";
 import { FundingRequiredError, runRound } from "../src/round/engine";
 import { SHIELD_EXAMPLE, SHIELD_EXPECTED, shieldTable } from "../src/score";
@@ -39,7 +39,8 @@ function mathSelfChecks() {
 
   // 3. Model features use no future candles and training is deterministic.
   const { candles } = loadDataset("data/sol15m.json");
-  const i = candles.length - 1;
+  const i = Math.max(VOL_WINDOW, Math.floor(candles.length / 2));
+  assert.ok(i < candles.length - 1, "look-ahead check uses an interior candle");
   assert.deepEqual(featuresAt(candles, i), featuresAt(candles.slice(0, i + 1), i));
   const samples = buildSamples(candles);
   const cut = Math.floor(samples.x.length * 0.8);
@@ -74,16 +75,28 @@ async function main() {
   const receipt = JSON.parse(readFileSync(receiptPath, "utf8")) as Record<string, any>;
 
   // --- live round invariants ---
-  assert.ok(state.decisionB, "B must commit a BUY/SKIP decision");
-  assert.ok(["BUY", "SKIP"].includes(state.decisionB!.action), "B decision is BUY or SKIP");
-  assert.ok(state.decisionB!.ts < state.endTs, "B decision before expiry");
+  const ledgerEntries = JSON.parse(readFileSync(join(dir, "ledger.json"), "utf8")) as {
+    action: string;
+    market: string;
+  }[];
+  if (state.decisionB) {
+    assert.ok(["BUY", "SKIP"].includes(state.decisionB.action), "B decision is BUY or SKIP");
+    assert.ok(state.decisionB.ts < state.endTs, "B decision before expiry");
+  } else {
+    assert.ok(
+      ledgerEntries.some((e) => e.action === "noop-expired" && e.market === state.market),
+      "an expired resume without a B decision must record noop-expired",
+    );
+    assert.equal(state.fillB, null, "an expired resume without a B decision must have no B fill");
+  }
   if (state.fillA) {
     assert.ok(state.fillA.signature, "A's fill carries a real signature");
-    assert.ok(state.decisionB!.ts >= state.fillA.confirmedAt, "B decision after A's fill");
+    if (state.decisionB)
+      assert.ok(state.decisionB.ts >= state.fillA.confirmedAt, "B decision after A's fill");
   } else {
     assert.equal(state.plans.A.side, null, "A skipped only because its plan had no side");
   }
-  if (state.decisionB!.action === "SKIP")
+  if (state.decisionB?.action === "SKIP")
     assert.equal(state.fillB, null, "a skip must show no fill");
   assert.ok(state.settlement?.resolveSignature, "operator resolution signature recorded");
   assert.equal(state.settlement!.claims.length, 2, "both agents' claim outcomes recorded");
@@ -148,7 +161,7 @@ async function main() {
     `  A p(UP)=${aScore.pUp} brier=${aScore.brier} pnl=${aScore.pnl} filled=${aScore.filled}`,
   );
   console.log(
-    `  B ${state.decisionB!.action} p(UP)=${bScore.pUp} brier=${bScore.brier} pnl=${bScore.pnl} filled=${bScore.filled}`,
+    `  B ${state.decisionB?.action ?? "NOOP"} p(UP)=${bScore.pUp} brier=${bScore.brier} pnl=${bScore.pnl} filled=${bScore.filled}`,
   );
   console.log(`  receipt ${receiptPath}`);
 }
