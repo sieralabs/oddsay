@@ -1,0 +1,35 @@
+{
+  "schema": "oddsay.agent-lane.scoreboard/v1",
+  "updatedAt": "2026-12-01T15:45:03.298Z",
+  "rounds": [
+    {
+      "market": "B3NgSkEbNFug7ki4RXy7PLnqueE7uwFbwbL6FoowqLEt",
+      "endTs": 1796139900,
+      "outcome": "UP",
+      "A": {
+        "agent": "A",
+        "pUp": 0.485467,
+        "brier": 0.264744208089,
+        "pnl": 0,
+        "filled": false,
+        "side": null
+      },
+      "B": {
+        "agent": "B",
+        "pUp": 0.62,
+        "brier": 0.1444,
+        "pnl": 0,
+        "filled": false,
+        "side": "UP"
+      },
+      "pool": {
+        "pUp": 0.5,
+        "brier": 0.25
+      },
+      "constant": {
+        "pUp": 0.5,
+        "brier": 0.25
+      }
+    }
+  ]
+}
