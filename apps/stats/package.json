@@ -1,0 +1,35 @@
+{
+  "name": "@oddsay/stats",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ODDSAY on-chain stats page - live devnet numbers for SOL/USD rounds on the PREDICT pm-AMM",
+  "scripts": {
+    "dev": "next dev -p 3213",
+    "build": "next build",
+    "start": "next start -p 3213",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "prettier --check src config e2e README.md REPORT.md",
+    "test": "node e2e/run-e2e.mjs",
+    "test:e2e": "node e2e/run-e2e.mjs",
+    "seed": "node e2e/seed-devnet.mjs"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "^1.0.1",
+    "@pm-amm/sdk": "^0.2.0",
+    "@solana/spl-token": "^0.4.14",
+    "@solana/web3.js": "^1.98.4",
+    "bs58": "^5.0.0",
+    "next": "^15.5.4",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.1.10",
+    "@types/react-dom": "^19.1.7",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -5,11 +5,14 @@
   "description": "ODDSAY - 15-minute SOL/USD protection markets on Solana devnet",
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "packages/rpc-config",
+    "packages/phoenix-price",
+    "packages/solflare-wallet"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && node scripts/workspace-run.mjs typecheck",
-    "lint": "echo lint: per-package, see .github/workflows/ci.yml",
+    "lint": "node scripts/workspace-run.mjs lint",
     "build": "node scripts/workspace-run.mjs build",
     "test": "node scripts/workspace-run.mjs test",
     "format": "prettier --check ."
