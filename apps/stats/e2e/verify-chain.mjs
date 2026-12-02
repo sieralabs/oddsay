@@ -33,12 +33,36 @@ const base58 = require("bs58").default ?? require("bs58");
 const PROG = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 const USDC = "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+// `next start` (the server run-e2e.mjs compares this script against) loads
+// apps/stats/.env.local; mirror that here so both processes select the same
+// RPC. Real environment variables keep priority, like Next itself.
+function loadEnvLocal() {
+  let text;
+  try {
+    text = readFileSync(path.join(here, "..", ".env.local"), "utf8");
+  } catch {
+    return; // no .env.local: the inherited environment decides
+  }
+  for (const line of text.split("\n")) {
+    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/.exec(line);
+    if (!match || line.trim().startsWith("#")) continue;
+    if (process.env[match[1]] !== undefined) continue;
+    const value = match[2];
+    const quoted =
+      value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'")));
+    process.env[match[1]] = quoted ? value.slice(1, -1) : value;
+  }
+}
+loadEnvLocal();
+
 const RPC_URL = getHeliusRpcUrl();
 // No auth headers: the Helius key travels in the URL query string and the
 // public devnet fallback needs no auth.
 const RPC_HEADERS = {};
-
-const here = path.dirname(fileURLToPath(import.meta.url));
 const cohorts = JSON.parse(readFileSync(path.join(here, "..", "config", "cohorts.json"), "utf8"));
 const BUILDER_WALLETS = cohorts.builderWallets ?? [];
 const CREATOR_WALLETS = cohorts.creatorWallets ?? [];

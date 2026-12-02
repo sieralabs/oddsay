@@ -27,6 +27,17 @@ export class RpcError extends Error {
   }
 }
 
+/**
+ * Removes the Helius API key from upstream error text. The key travels in
+ * the RPC URL, so an upstream error echoing the URL (transport failures,
+ * JSON-RPC error messages) would otherwise leak the credential into
+ * syncError, which the unauthenticated snapshot publishes.
+ */
+export function redactRpcSecrets(text: string): string {
+  const key = process.env.HELIUS_API_KEY?.trim();
+  return key ? text.split(key).join("[redacted]") : text;
+}
+
 let idCounter = 0;
 
 export async function rpc<T = unknown>(method: string, params: unknown[], tries = 7): Promise<T> {

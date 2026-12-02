@@ -24,7 +24,7 @@ import {
   getCohortConfig,
   type Cohort,
 } from "./config";
-import { rpc, mapWithConcurrency, rpcStats } from "./rpc";
+import { mapWithConcurrency, rpc, rpcStats, redactRpcSecrets } from "./rpc";
 import { decodeTransaction, swapMetricsFrom, winnerOfSide, bindCoder } from "./decode";
 import type {
   ClaimRecord,
@@ -154,7 +154,9 @@ class StatsCollector {
       this.syncError = null;
       void this.persist();
     } catch (error) {
-      this.syncError = error instanceof Error ? error.message : String(error);
+      // syncError is published by the unauthenticated snapshot, so upstream
+      // error text must never carry the RPC credential (see rpc.ts).
+      this.syncError = redactRpcSecrets(error instanceof Error ? error.message : String(error));
     } finally {
       this.syncing = false;
     }
