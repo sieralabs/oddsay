@@ -494,12 +494,12 @@ function writeStoredReceipts(wallet: string, receipts: TxReceipt[]): boolean {
   }
 }
 
-function appendStoredReceipt(wallet: string, receipt: TxReceipt): TxReceipt[] {
+function appendStoredReceipt(
+  wallet: string,
+  receipt: TxReceipt,
+): { receipts: TxReceipt[]; persisted: boolean } {
   const next = [receipt, ...loadStoredReceipts(wallet)].slice(0, 5);
-  if (!writeStoredReceipts(wallet, next)) {
-    throw new Error("could not persist transaction receipt");
-  }
-  return next;
+  return { receipts: next, persisted: writeStoredReceipts(wallet, next) };
 }
 
 function rememberTraded(pda: string) {
@@ -994,9 +994,16 @@ export default function TradeApp() {
           matchesExpectation: receipt.shield.matchesExpectation,
           at: Date.now(),
         };
-        const nextReceipts = appendStoredReceipt(walletAtStart.toBase58(), txReceipt);
+        const storedReceipt = appendStoredReceipt(walletAtStart.toBase58(), txReceipt);
         if (!isCurrentWallet()) return;
-        setReceipts(nextReceipts);
+        setReceipts(storedReceipt.receipts);
+        if (!storedReceipt.persisted) {
+          setRecoveryNotice({
+            message:
+              "Transaction confirmed, but this browser could not persist the receipt for reload recovery. Save the signature before leaving this page.",
+            signature: signature as string,
+          });
+        }
         if (guardForBuy) {
           setGuard((current) => (current === guardForBuy ? null : current));
         }
@@ -1004,7 +1011,11 @@ export default function TradeApp() {
         if (!isCurrentWallet()) return;
         walletRefreshNeeded.current = !swapRefreshed;
         setReconciliationPending(!swapRefreshed);
-        if (swapRefreshed && clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
+        if (
+          swapRefreshed &&
+          storedReceipt.persisted &&
+          clearUncertainTx(recoveryId, walletAtStart.toBase58())
+        ) {
           setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
         }
       } catch (e) {
@@ -1167,14 +1178,25 @@ export default function TradeApp() {
           receivedMicro: received,
           at: Date.now(),
         };
-        const nextReceipts = appendStoredReceipt(walletAtStart.toBase58(), txReceipt);
+        const storedReceipt = appendStoredReceipt(walletAtStart.toBase58(), txReceipt);
         if (!isCurrentWallet()) return;
-        setReceipts(nextReceipts);
+        setReceipts(storedReceipt.receipts);
+        if (!storedReceipt.persisted) {
+          setRecoveryNotice({
+            message:
+              "Transaction confirmed, but this browser could not persist the receipt for reload recovery. Save the signature before leaving this page.",
+            signature: signature as string,
+          });
+        }
         const claimRefreshed = await refreshAll();
         if (!isCurrentWallet()) return;
         walletRefreshNeeded.current = !claimRefreshed;
         setReconciliationPending(!claimRefreshed);
-        if (claimRefreshed && clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
+        if (
+          claimRefreshed &&
+          storedReceipt.persisted &&
+          clearUncertainTx(recoveryId, walletAtStart.toBase58())
+        ) {
           setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
         }
       } catch (e) {
@@ -1642,6 +1664,14 @@ export default function TradeApp() {
           uncertainTx !== null ||
           claimable.length > 0 ||
           hasHeldPositions ||
+          claimScanState !== "ok"
+        }
+        restoreDisabled={
+          buyBusy !== null ||
+          claimBusy !== null ||
+          resetBusy ||
+          reconciliationPending ||
+          uncertainTx !== null ||
           claimScanState !== "ok"
         }
       />

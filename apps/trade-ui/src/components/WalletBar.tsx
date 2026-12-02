@@ -17,6 +17,7 @@ export interface WalletBarProps {
   onReset: () => void | Promise<void>;
   exportKey: () => string | null;
   resetDisabled: boolean;
+  restoreDisabled: boolean;
   archivedKeys: ArchivedBurner[];
   onRestoreArchived: (address: string) => void | Promise<void>;
   resetError?: string | null;
@@ -67,6 +68,7 @@ export default function WalletBar({
   onReset,
   exportKey,
   resetDisabled,
+  restoreDisabled,
   archivedKeys,
   onRestoreArchived,
   resetError,
@@ -266,7 +268,7 @@ export default function WalletBar({
                   <button
                     type="button"
                     className="ghost"
-                    disabled={resetDisabled}
+                    disabled={restoreDisabled}
                     onClick={() => void onRestoreArchived(entry.address)}
                   >
                     Restore
