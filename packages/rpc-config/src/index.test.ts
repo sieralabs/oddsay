@@ -29,6 +29,25 @@ function restoreEnv(name: string, originalValue: string | undefined): void {
   }
 }
 
+const RPC_URL_ENV = "ODDSAY_RPC_URL";
+
+/**
+ * Clears both RPC configuration variables for the duration of one test and
+ * restores them afterwards, so no test outcome depends on the runner's env.
+ */
+function withRpcEnvCleared<T>(fn: () => T): T {
+  const helius = process.env[HELIUS_KEY_ENV];
+  const override = process.env[RPC_URL_ENV];
+  delete process.env[HELIUS_KEY_ENV];
+  delete process.env[RPC_URL_ENV];
+  try {
+    return fn();
+  } finally {
+    restoreEnv(HELIUS_KEY_ENV, helius);
+    restoreEnv(RPC_URL_ENV, override);
+  }
+}
+
 interface RpcHealthResponse {
   result?: string;
   error?: {
@@ -105,34 +124,111 @@ test("uses the Orbitflare devnet RPC and auth header when ORBITFLARE_API_KEY is 
   }
 });
 
-test("uses the public devnet RPC when HELIUS_API_KEY is not set", () => {
-  const originalValue = process.env[HELIUS_KEY_ENV];
-  delete process.env[HELIUS_KEY_ENV];
-  try {
-    assert.equal(getHeliusRpcUrl(), PUBLIC_DEVNET_RPC);
-  } finally {
-    restoreEnv(HELIUS_KEY_ENV, originalValue);
-  }
+test("throws loudly when neither ODDSAY_RPC_URL nor HELIUS_API_KEY is set", () => {
+  withRpcEnvCleared(() => {
+    assert.throws(() => getHeliusRpcUrl(), /ODDSAY_RPC_URL/);
+    assert.throws(() => getHeliusRpcUrl(), /HELIUS_API_KEY/);
+    assert.throws(() => getHeliusRpcUrl(), /not a fallback/);
+  });
+});
+
+test("honors ODDSAY_RPC_URL when set", () => {
+  withRpcEnvCleared(() => {
+    process.env[RPC_URL_ENV] = "https://devnet.helius-rpc.com/?api-key=override-key";
+    assert.equal(getHeliusRpcUrl(), "https://devnet.helius-rpc.com/?api-key=override-key");
+  });
+});
+
+test("ODDSAY_RPC_URL takes precedence over HELIUS_API_KEY", () => {
+  withRpcEnvCleared(() => {
+    process.env[RPC_URL_ENV] = "https://example.test/rpc?api-key=override-key";
+    process.env[HELIUS_KEY_ENV] = "test-helius-key";
+    assert.equal(getHeliusRpcUrl(), "https://example.test/rpc?api-key=override-key");
+  });
+});
+
+test("no configuration path can silently reach the public devnet RPC", () => {
+  withRpcEnvCleared(() => {
+    // keyless: throws rather than falling back
+    assert.throws(() => getHeliusRpcUrl());
+    // keyed: always the Helius endpoint, never the public one
+    process.env[HELIUS_KEY_ENV] = "test-helius-key";
+    assert.notEqual(getHeliusRpcUrl(), PUBLIC_DEVNET_RPC);
+    assert.ok(getHeliusRpcUrl().startsWith(HELIUS_DEVNET_RPC));
+    // override: exactly what the operator configured
+    process.env[RPC_URL_ENV] = "https://example.test/custom";
+    assert.equal(getHeliusRpcUrl(), "https://example.test/custom");
+  });
+});
+
+test("redacts both keys when HELIUS_API_KEY and the override key differ", () => {
+  withRpcEnvCleared(() => {
+    process.env[HELIUS_KEY_ENV] = "helius-secret";
+    process.env[RPC_URL_ENV] = "https://devnet.helius-rpc.com/?api-key=override-secret";
+    assert.equal(
+      redactHeliusApiKey("echo helius-secret then override-secret"),
+      "echo [redacted] then [redacted]",
+    );
+  });
+});
+
+test("redacts encoded and decoded userinfo forms without throwing", () => {
+  withRpcEnvCleared(() => {
+    process.env[RPC_URL_ENV] = "https://user:pass%20word@example.test/rpc";
+    assert.equal(
+      redactHeliusApiKey("echo pass%20word and pass word"),
+      "echo [redacted] and [redacted]",
+    );
+  });
+});
+
+test("redaction never throws on malformed percent-encoding in userinfo", () => {
+  withRpcEnvCleared(() => {
+    process.env[RPC_URL_ENV] = "https://user:bad%zz@example.test/rpc";
+    assert.equal(redactHeliusApiKey("echo bad%zz here"), "echo [redacted] here");
+  });
+});
+
+test("redacts userinfo credentials embedded in the override URL", () => {
+  withRpcEnvCleared(() => {
+    process.env[RPC_URL_ENV] = "https://user-secret:pass-secret@example.test/rpc";
+    const out = redactHeliusApiKey("echo user-secret and pass-secret here");
+    assert.equal(out, "echo [redacted] and [redacted] here");
+  });
+});
+
+test("redacts the raw encoded api-key exactly as written in the override URL", () => {
+  withRpcEnvCleared(() => {
+    process.env[RPC_URL_ENV] = "https://devnet.helius-rpc.com/?api-key=ab%20cd";
+    assert.equal(
+      redactHeliusApiKey("echoed api-key=ab%20cd verbatim"),
+      "echoed api-key=[redacted] verbatim",
+    );
+  });
+});
+
+test("redacts the api-key embedded in ODDSAY_RPC_URL when HELIUS_API_KEY is unset", () => {
+  withRpcEnvCleared(() => {
+    process.env[RPC_URL_ENV] = "https://devnet.helius-rpc.com/?api-key=override secret&x=1";
+    assert.equal(
+      redactHeliusApiKey("upstream echo: api-key=override secret failed"),
+      "upstream echo: api-key=[redacted] failed",
+    );
+  });
 });
 
 test("uses the Helius devnet RPC when HELIUS_API_KEY is set", () => {
-  const originalValue = process.env[HELIUS_KEY_ENV];
-  process.env[HELIUS_KEY_ENV] = "test-helius-key";
-  try {
+  withRpcEnvCleared(() => {
+    process.env[HELIUS_KEY_ENV] = "test-helius-key";
     assert.equal(getHeliusRpcUrl(), `${HELIUS_DEVNET_RPC}/?api-key=test-helius-key`);
-  } finally {
-    restoreEnv(HELIUS_KEY_ENV, originalValue);
-  }
+  });
 });
 
 test("encodes the Helius API key into the query string", () => {
-  const originalValue = process.env[HELIUS_KEY_ENV];
-  process.env[HELIUS_KEY_ENV] = "test key&?";
-  try {
+  withRpcEnvCleared(() => {
+    process.env[HELIUS_KEY_ENV] = "test key&?";
     assert.equal(getHeliusRpcUrl(), `${HELIUS_DEVNET_RPC}/?api-key=test+key%26%3F`);
-  } finally {
-    restoreEnv(HELIUS_KEY_ENV, originalValue);
-  }
+  });
 });
 
 test("redacts the raw Helius API key", () => {
@@ -150,6 +246,8 @@ test("redacts the raw Helius API key", () => {
 
 test("redacts the form-encoded Helius API key the URL builder serializes", () => {
   const originalValue = process.env[HELIUS_KEY_ENV];
+  const originalOverride = process.env[RPC_URL_ENV];
+  delete process.env[RPC_URL_ENV];
   process.env[HELIUS_KEY_ENV] = "test key&?";
   try {
     assert.equal(
@@ -158,6 +256,7 @@ test("redacts the form-encoded Helius API key the URL builder serializes", () =>
     );
   } finally {
     restoreEnv(HELIUS_KEY_ENV, originalValue);
+    restoreEnv(RPC_URL_ENV, originalOverride);
   }
 });
 
@@ -176,6 +275,8 @@ test("redacts the encodeURIComponent form of the Helius API key", () => {
 
 test("redacts keys with characters that encodeURIComponent leaves bare", () => {
   const originalValue = process.env[HELIUS_KEY_ENV];
+  const originalOverride = process.env[RPC_URL_ENV];
+  delete process.env[RPC_URL_ENV];
   process.env[HELIUS_KEY_ENV] = "key!'()*~";
   try {
     assert.equal(
@@ -184,6 +285,7 @@ test("redacts keys with characters that encodeURIComponent leaves bare", () => {
     );
   } finally {
     restoreEnv(HELIUS_KEY_ENV, originalValue);
+    restoreEnv(RPC_URL_ENV, originalOverride);
   }
 });
 

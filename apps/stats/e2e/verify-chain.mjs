@@ -42,8 +42,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 require("@next/env").loadEnvConfig(path.join(here, ".."), false);
 
 const RPC_URL = getHeliusRpcUrl();
-// No auth headers: the Helius key travels in the URL query string and the
-// public devnet fallback needs no auth.
+// No auth headers: the Helius key travels in the URL query string.
 const RPC_HEADERS = {};
 const cohorts = JSON.parse(readFileSync(path.join(here, "..", "config", "cohorts.json"), "utf8"));
 const BUILDER_WALLETS = cohorts.builderWallets ?? [];

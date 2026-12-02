@@ -43,17 +43,71 @@ function getHeliusApiKey(): string | undefined {
  * Devnet RPC URL for apps that read transaction history
  * (getSignaturesForAddress, getTransaction): the Helius devnet node serves
  * full history, while OrbitFlare's devnet node rejects those methods with
- * -32011. Returns the Helius endpoint with the API key in the query string
- * when HELIUS_API_KEY is set, and the public devnet RPC otherwise (keyless
- * environments such as CI).
+ * -32011. ODDSAY_RPC_URL wins when set: it carries the full endpoint plus
+ * credentials. Otherwise the Helius endpoint is built from HELIUS_API_KEY.
+ * When neither is set this throws: the public devnet RPC is never a silent
+ * fallback, because keyless history reads against it are rate-limited into
+ * uselessness and a silent endpoint swap masks the misconfiguration.
  */
 export function getHeliusRpcUrl(): string {
+  const override = process.env.ODDSAY_RPC_URL?.trim();
+  if (override) return override;
+
   const apiKey = getHeliusApiKey();
-  if (!apiKey) return PUBLIC_DEVNET_RPC;
+  if (!apiKey) {
+    throw new Error(
+      "no devnet RPC configured: set ODDSAY_RPC_URL (full endpoint, key included) " +
+        "or HELIUS_API_KEY; the public devnet RPC is not a fallback",
+    );
+  }
 
   const url = new URL(HELIUS_DEVNET_RPC);
   url.searchParams.set("api-key", apiKey);
   return url.toString();
+}
+
+/**
+ * The API key whose serialized forms must never reach a log: HELIUS_API_KEY
+ * when set, otherwise the api-key query parameter embedded in ODDSAY_RPC_URL.
+ */
+/**
+ * Every API key whose serialized forms must never reach a log. Requests use
+ * the ODDSAY_RPC_URL credential when both are set, but errors can echo either
+ * configuration, so HELIUS_API_KEY and the override key are all redacted.
+ * The raw api-key substring is collected as written in the override URL too:
+ * it is the already-encoded form, which the decoded searchParams value and
+ * its re-encoded forms do not necessarily reproduce.
+ */
+function getRedactedApiKeys(): string[] {
+  const keys = new Set<string>();
+  const direct = getHeliusApiKey();
+  if (direct) keys.add(direct);
+  const override = process.env.ODDSAY_RPC_URL?.trim();
+  if (override) {
+    // Everything here is best-effort: redaction is the last line of defense in
+    // error handling, so it must never throw itself. Raw components are kept
+    // alongside their decoded forms because a malformed percent-encoding must
+    // not drop the exact form an echo would carry.
+    try {
+      const parsed = new URL(override);
+      const embedded = parsed.searchParams.get("api-key");
+      if (embedded) keys.add(embedded);
+      for (const part of [parsed.username, parsed.password]) {
+        if (part) keys.add(part);
+        try {
+          const decoded = decodeURIComponent(part);
+          if (decoded) keys.add(decoded);
+        } catch {
+          // malformed percent-encoding: the raw form above still redacts
+        }
+      }
+    } catch {
+      // a malformed override still gets its raw query form redacted below
+    }
+    const raw = /[?&]api-key=([^&]+)/.exec(override)?.[1];
+    if (raw) keys.add(raw);
+  }
+  return [...keys];
 }
 
 /**
@@ -72,14 +126,15 @@ function formEncodedHeliusApiKey(apiKey: string): string {
  * in the encodeURIComponent form. All three are replaced with "[redacted]".
  */
 export function redactHeliusApiKey(text: string): string {
-  const apiKey = getHeliusApiKey();
-  if (!apiKey) return text;
+  const apiKeys = getRedactedApiKeys();
+  if (!apiKeys.length) return text;
 
-  const forms = new Set<string>([
-    apiKey,
-    formEncodedHeliusApiKey(apiKey),
-    encodeURIComponent(apiKey),
-  ]);
+  const forms = new Set<string>();
+  for (const apiKey of apiKeys) {
+    forms.add(apiKey);
+    forms.add(formEncodedHeliusApiKey(apiKey));
+    forms.add(encodeURIComponent(apiKey));
+  }
   let out = text;
   for (const form of [...forms].sort((a, b) => b.length - a.length)) {
     out = out.split(form).join("[redacted]");
