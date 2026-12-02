@@ -500,14 +500,11 @@ function appendStoredReceipt(
   receipt: TxReceipt,
   displayedReceipts: TxReceipt[],
 ): { receipts: TxReceipt[]; persisted: boolean } {
-  const seen = new Set<string>();
-  const next: TxReceipt[] = [];
+  const bySignature = new Map<string, TxReceipt>();
   for (const item of [receipt, ...displayedReceipts, ...loadStoredReceipts(wallet)]) {
-    if (seen.has(item.signature)) continue;
-    seen.add(item.signature);
-    next.push(item);
-    if (next.length === 5) break;
+    if (!bySignature.has(item.signature)) bySignature.set(item.signature, item);
   }
+  const next = [...bySignature.values()].sort((a, b) => b.at - a.at).slice(0, 5);
   return { receipts: next, persisted: writeStoredReceipts(wallet, next) };
 }
 
