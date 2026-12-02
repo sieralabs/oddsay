@@ -66,6 +66,13 @@ export function importBurner(secretBase58: string, storageKey = DEFAULT_KEY): Ke
   return kp;
 }
 
+/** Atomically replace the burner with a fresh key; the old key remains if persistence fails. */
+export function replaceBurner(storageKey = DEFAULT_KEY): Keypair {
+  const kp = Keypair.generate();
+  localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
+  return kp;
+}
+
 /** Forget the burner (a fresh one is created on the next load). */
 export function resetBurner(storageKey = DEFAULT_KEY): void {
   localStorage.removeItem(storageKey);

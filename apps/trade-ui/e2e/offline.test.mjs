@@ -23,9 +23,13 @@ const { quoteSwap, minOutput, marketState } = await import(
   join(root, "src/lib/kit/pm-amm-helpers.ts")
 );
 const { amountInForTokens } = await import(join(root, "src/lib/quote.ts"));
-const { normalizeRound, lastResolved, missingDataExample, openEvidenceFor } = await import(
-  join(root, "src/lib/replay.ts")
-);
+const {
+  normalizeRound,
+  lastResolved,
+  missingDataExample,
+  openEvidenceFor,
+  trustedOpenEvidenceFor,
+} = await import(join(root, "src/lib/replay.ts"));
 const { receiptFromWalletDeltas, solscanTx, tokenBalanceMicros } = await import(
   join(root, "src/lib/receipt.ts")
 );
@@ -273,6 +277,15 @@ test("open evidence is keyed by round and verified market", () => {
   assert.equal(openEvidenceFor([round], 1, "market-b"), null);
   assert.equal(openEvidenceFor([round], 2, "market-a"), null);
   assert.equal(openEvidenceFor([round], 1, "market-a"), open);
+  assert.equal(trustedOpenEvidenceFor([round], 1, "market-a"), null, "unknown feed rejected");
+  const pythOpen = {
+    ...open,
+    feedId: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+  };
+  const pythRound = { ...round, open: pythOpen };
+  assert.equal(trustedOpenEvidenceFor([pythRound], 1, "market-a"), pythOpen);
+  const lateRound = { ...pythRound, open: { ...pythOpen, publishTime: round.T + 61 } };
+  assert.equal(trustedOpenEvidenceFor([lateRound], 1, "market-a"), null);
 });
 
 test("replay preserves missing oracle metadata and accepts closed winner records", () => {

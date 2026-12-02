@@ -14,9 +14,20 @@ export interface WalletBarProps {
   sol: number | null;
   usdc: number | null;
   onReset: () => void;
+  exportKey: () => string | null;
+  resetDisabled: boolean;
 }
 
-export default function WalletBar({ status, error, address, sol, usdc, onReset }: WalletBarProps) {
+export default function WalletBar({
+  status,
+  error,
+  address,
+  sol,
+  usdc,
+  onReset,
+  exportKey,
+  resetDisabled,
+}: WalletBarProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   return (
     <section className="card wallet" aria-label="Burner wallet">
@@ -52,10 +63,22 @@ export default function WalletBar({ status, error, address, sol, usdc, onReset }
               Copy {shortAddress(address)}
             </button>
           )}
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              const key = exportKey();
+              if (key) navigator.clipboard?.writeText(key).catch(() => {});
+            }}
+            title="Copy the burner secret key for recovery"
+          >
+            Copy key
+          </button>
           {confirmReset ? (
             <button
               type="button"
               className="danger ghost"
+              disabled={resetDisabled}
               onClick={() => {
                 setConfirmReset(false);
                 onReset();
@@ -64,7 +87,12 @@ export default function WalletBar({ status, error, address, sol, usdc, onReset }
               Confirm new wallet
             </button>
           ) : (
-            <button type="button" className="ghost" onClick={() => setConfirmReset(true)}>
+            <button
+              type="button"
+              className="ghost"
+              disabled={resetDisabled}
+              onClick={() => setConfirmReset(true)}
+            >
               New wallet
             </button>
           )}
@@ -72,7 +100,8 @@ export default function WalletBar({ status, error, address, sol, usdc, onReset }
       </div>
       <p className="fine">
         No wallet install needed: the key lives in this browser (localStorage), devnet play money
-        only. Anyone with the key spends it — never reuse a burner on mainnet.
+        only. Copy the key before replacing the wallet if you need access to its positions. Anyone
+        with the key spends it — never reuse a burner on mainnet.
       </p>
       {status === "error" && address && (
         <p className="pending">

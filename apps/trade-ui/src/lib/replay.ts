@@ -162,3 +162,22 @@ export function openEvidenceFor(
   if (market !== undefined && round.market !== market) return null;
   return round.open ?? null;
 }
+
+const PYTH_LEGACY_SOL_USD_FEED = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
+const OPEN_PUBLISH_GRACE_SECS = 60;
+
+/** Open evidence only when it is the expected SOL/USD Pyth feed at the round opening. */
+export function trustedOpenEvidenceFor(
+  rounds: ReplayRound[],
+  roundId: number,
+  market?: string,
+): ReplayEvidence | null {
+  const round = rounds.find((r) => r.roundId === roundId);
+  const open = openEvidenceFor(rounds, roundId, market);
+  if (!round || !open) return null;
+  const feed = open.feedId.toLowerCase().replace(/^0x/, "");
+  const validFeed = feed === PYTH_LEGACY_SOL_USD_FEED || feed === "5";
+  const validTime =
+    open.publishTime >= round.T && open.publishTime <= round.T + OPEN_PUBLISH_GRACE_SECS;
+  return validFeed && validTime ? open : null;
+}

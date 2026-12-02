@@ -12,7 +12,7 @@
  * This route never fabricates evidence: whatever is absent stays absent and is
  * rendered PENDING by the UI.
  */
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { NextResponse } from "next/server";
 import fixture from "../../../../replay/rounds-fixture.json";
 import { normalizeRound, sortRounds, type RoundsResponse } from "@/lib/replay";
@@ -26,6 +26,7 @@ const UPSTREAM_TIMEOUT_MS = 5_000;
 const SHARED_CACHE_MS = 5_000;
 
 let sharedCache: { expiresAt: number; body: RoundsResponse } | null = null;
+let sharedInflight: Promise<RoundsResponse> | null = null;
 
 function parseJsonText(text: string): unknown {
   if (new TextEncoder().encode(text).byteLength > MAX_UPSTREAM_BYTES) {
@@ -61,6 +62,14 @@ async function readResponseJsonLimited(res: Response): Promise<unknown> {
   return parseJsonText(new TextDecoder().decode(bytes));
 }
 
+async function readRoundsFileLimited(file: string): Promise<string> {
+  const info = await stat(file);
+  if (info.size > MAX_UPSTREAM_BYTES) {
+    throw new Error("rounds payload exceeds 1 MB input budget");
+  }
+  return readFile(file, "utf8");
+}
+
 async function loadRaw(): Promise<{ source: string; fixture: boolean; raw: unknown }> {
   const file = process.env.ODDSAY_ROUNDS_FILE;
   if (file) {
@@ -68,7 +77,7 @@ async function loadRaw(): Promise<{ source: string; fixture: boolean; raw: unkno
       return {
         source: "operator rounds JSON (file)",
         fixture: false,
-        raw: parseJsonText(await readFile(file, "utf8")),
+        raw: parseJsonText(await readRoundsFileLimited(file)),
       };
     } catch (e) {
       console.error(`ODDSAY_ROUNDS_FILE unreadable (${file}):`, e);
@@ -99,11 +108,9 @@ async function loadRaw(): Promise<{ source: string; fixture: boolean; raw: unkno
   };
 }
 
-export async function GET() {
-  try {
-    if (sharedCache && sharedCache.expiresAt > Date.now()) {
-      return NextResponse.json(sharedCache.body, { headers: { "cache-control": "no-store" } });
-    }
+async function loadSharedRounds(): Promise<RoundsResponse> {
+  if (sharedCache && sharedCache.expiresAt > Date.now()) return sharedCache.body;
+  sharedInflight ??= (async () => {
     const { source, fixture, raw } = await loadRaw();
     const list = isRecordWithRounds(raw) ? raw.rounds : Array.isArray(raw) ? raw : [];
     const rounds = sortRounds(
@@ -111,6 +118,16 @@ export async function GET() {
     ).slice(0, MAX_ROUNDS);
     const body: RoundsResponse = { source, fixture, rounds };
     sharedCache = { expiresAt: Date.now() + SHARED_CACHE_MS, body };
+    return body;
+  })().finally(() => {
+    sharedInflight = null;
+  });
+  return sharedInflight;
+}
+
+export async function GET() {
+  try {
+    const body = await loadSharedRounds();
     return NextResponse.json(body, { headers: { "cache-control": "no-store" } });
   } catch (e) {
     console.error("GET /api/rounds failed:", e);

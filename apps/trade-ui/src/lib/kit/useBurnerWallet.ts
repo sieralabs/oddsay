@@ -24,7 +24,7 @@ import {
   getBalances,
   importBurner,
   loadOrCreateBurner,
-  resetBurner,
+  replaceBurner,
 } from "./burner";
 
 export type BurnerStatus = "loading" | "funding" | "ready" | "error";
@@ -46,6 +46,15 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
 
   // localStorage only exists in the browser: create/load after mount (SSR-safe).
   useEffect(() => setKeypair(loadOrCreateBurner(storageKey)), [storageKey]);
+
+  // Another tab replacing the burner must replace this tab's signer too.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === storageKey) setKeypair(loadOrCreateBurner(storageKey));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [storageKey]);
 
   const client: PmAmmClient | null = useMemo(
     () => (keypair ? createBurnerClient(connection, keypair) : null),
@@ -109,9 +118,6 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
     /** Switch to an exported wallet (e.g. the same user on another device). */
     importKey: (secret: string) => setKeypair(importBurner(secret, storageKey)),
     /** Drop this wallet and start over with a new, freshly funded one. */
-    reset: () => {
-      resetBurner(storageKey);
-      setKeypair(loadOrCreateBurner(storageKey));
-    },
+    reset: () => setKeypair(replaceBurner(storageKey)),
   };
 }

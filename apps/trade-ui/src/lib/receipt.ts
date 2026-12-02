@@ -67,6 +67,34 @@ export function receiptFromWalletDeltas(
   return { shield, tokensReceived: Number(after.tickets - before.tickets) / 1e6, debit };
 }
 
+/** Token deltas caused by one transaction only, scoped to owner and mints. */
+export async function transactionTokenDeltas(
+  connection: Connection,
+  signature: string,
+  owner: PublicKey,
+  mints: PublicKey[],
+): Promise<Map<string, bigint>> {
+  const tx = await connection.getParsedTransaction(signature, {
+    commitment: "confirmed",
+    maxSupportedTransactionVersion: 0,
+  });
+  if (!tx?.meta) throw new Error(`transaction ${signature} is not available yet`);
+  if (tx.meta.err) throw new Error(`transaction ${signature} failed on chain`);
+  const owner58 = owner.toBase58();
+  const wanted = new Set(mints.map((m) => m.toBase58()));
+  const amount = (rows: NonNullable<typeof tx.meta.preTokenBalances>, mint: string): bigint =>
+    rows
+      .filter((r) => r.owner === owner58 && r.mint === mint)
+      .reduce((sum, r) => sum + BigInt(r.uiTokenAmount.amount), 0n);
+  const out = new Map<string, bigint>();
+  for (const mint of wanted) {
+    const pre = amount(tx.meta.preTokenBalances ?? [], mint);
+    const post = amount(tx.meta.postTokenBalances ?? [], mint);
+    out.set(mint, post - pre);
+  }
+  return out;
+}
+
 /** Devnet Solscan link for a transaction signature. */
 export function solscanTx(signature: string): string {
   return `https://solscan.io/tx/${signature}?cluster=devnet`;

@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
-import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { PmAmmClient, mapAnchorError } from "@pm-amm/sdk";
 import { round6, TICKET_PAYOUT_MUSDC } from "@oddsay/perp-shield";
 import { useBurnerWallet } from "@/lib/kit/useBurnerWallet";
@@ -36,8 +36,8 @@ import {
   roundIdAt,
   sideOfWinner,
 } from "@/lib/rounds";
-import { openEvidenceFor, type RoundsResponse } from "@/lib/replay";
-import { receiptFromWalletDeltas, snapshotWallet, tokenBalanceMicros } from "@/lib/receipt";
+import { trustedOpenEvidenceFor, type RoundsResponse } from "@/lib/replay";
+import { receiptFromWalletDeltas, transactionTokenDeltas } from "@/lib/receipt";
 import type { ClaimablePosition, RoundView, TxReceipt } from "@/lib/views";
 import type { ShieldPrefill } from "@/components/PerpShieldPanel";
 import WalletBar from "@/components/WalletBar";
@@ -71,7 +71,7 @@ function rememberTraded(pda: string) {
     const list = (JSON.parse(localStorage.getItem(TRADED_KEY) ?? "[]") as TradedMarket[]).filter(
       (t) => t && typeof t.pda === "string",
     );
-    const next = [{ pda, at: Date.now() }, ...list.filter((t) => t.pda !== pda)].slice(0, 12);
+    const next = [{ pda, at: Date.now() }, ...list.filter((t) => t.pda !== pda)];
     localStorage.setItem(TRADED_KEY, JSON.stringify(next));
   } catch {
     // localStorage unavailable: claim discovery still covers the recent rounds
@@ -118,10 +118,16 @@ export default function TradeApp() {
   const [claimBusy, setClaimBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
+  const [reconciliationPending, setReconciliationPending] = useState(false);
   const polling = useRef(false);
   const walletMutationBusy = useRef(false);
   const walletRefreshNeeded = useRef(false);
   const claimScanSeq = useRef(0);
+  const publicKeyRef = useRef(publicKey);
+
+  useEffect(() => {
+    publicKeyRef.current = publicKey;
+  }, [publicKey]);
 
   // Clock tick for the countdown (display only — no RPC).
   useEffect(() => {
@@ -131,8 +137,14 @@ export default function TradeApp() {
 
   useEffect(() => {
     claimScanSeq.current += 1;
+    walletRefreshNeeded.current = false;
+    setReconciliationPending(false);
     setClaimable([]);
     setClaimScanState("idle");
+    setReceipts([]);
+    setGuard(null);
+    setActionError(null);
+    setClaimError(null);
   }, [publicKey]);
 
   // One batched read for every round this page tracks (see header comment).
@@ -150,10 +162,13 @@ export default function TradeApp() {
         return;
       }
       const scanId = ++claimScanSeq.current;
-      const isCurrent = () => scanId === claimScanSeq.current;
+      const walletAtStart = publicKey;
+      const isCurrent = () =>
+        scanId === claimScanSeq.current && publicKeyRef.current?.equals(walletAtStart) === true;
       try {
+        if (!publicKeyRef.current?.equals(walletAtStart)) return;
         setClaimScanState("scanning");
-        const res = await connection.getParsedTokenAccountsByOwner(publicKey, {
+        const res = await connection.getParsedTokenAccountsByOwner(walletAtStart, {
           programId: TOKEN_PROGRAM_ID,
         });
         const byMint = new Map<string, number>();
@@ -269,6 +284,7 @@ export default function TradeApp() {
         try {
           await refreshWallet();
           walletRefreshNeeded.current = false;
+          setReconciliationPending(false);
         } catch {
           // retried on the next poll tick
         }
@@ -318,7 +334,7 @@ export default function TradeApp() {
 
   const activeRound = useMemo(() => {
     const live = rounds.filter((v) => !v.state.resolved && v.state.secondsLeft > 0);
-    if (override) return live.find((v) => v.directLink) ?? null;
+    if (override) return live.find((v) => v.directLink && v.oddsayRound) ?? null;
     return live.find((v) => v.oddsayRound) ?? null;
   }, [rounds, override]);
 
@@ -332,8 +348,8 @@ export default function TradeApp() {
   const strike = useMemo(() => {
     if (!activeRound || !activeRound.oddsayRound || !records || records.fixture) return null;
     return (
-      openEvidenceFor(records.rounds, roundIdAt(activeRound.startTs), activeRound.pda)?.price ??
-      null
+      trustedOpenEvidenceFor(records.rounds, roundIdAt(activeRound.startTs), activeRound.pda)
+        ?.price ?? null
     );
   }, [activeRound, records]);
 
@@ -353,7 +369,14 @@ export default function TradeApp() {
 
   const buy = useCallback(
     async (side: "UP" | "DOWN") => {
-      if (!activeRound || !walletClient || !publicKey || walletMutationBusy.current) return;
+      if (
+        !activeRound ||
+        !walletClient ||
+        !publicKey ||
+        walletMutationBusy.current ||
+        walletRefreshNeeded.current
+      )
+        return;
       const amount = Number(amountStr);
       if (!Number.isFinite(amount) || amount <= 0) return;
       const amountIn = Math.round(amount * Number(MICROS));
@@ -372,11 +395,19 @@ export default function TradeApp() {
             ? Math.floor(guardForBuy.minTokens * Number(MICROS))
             : null;
         const minOut = minTokensMicro ?? minOutput(q, DEFAULT_SLIPPAGE_BPS);
-        const before = await snapshotWallet(connection, publicKey, ticketMint);
         signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
         rememberTraded(activeRound.pda);
-        const after = await snapshotWallet(connection, publicKey, ticketMint);
-        const receipt = receiptFromWalletDeltas(before, after, q.out / 1e6);
+        const deltas = await transactionTokenDeltas(connection, signature, publicKey, [
+          MUSDC_MINT,
+          ticketMint,
+        ]);
+        const usdcDelta = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
+        const ticketDelta = deltas.get(ticketMint.toBase58()) ?? 0n;
+        const receipt = receiptFromWalletDeltas(
+          { mUsdc: -usdcDelta, tickets: 0n },
+          { mUsdc: 0n, tickets: ticketDelta },
+          q.out / 1e6,
+        );
         setReceipts((prev) =>
           [
             {
@@ -397,7 +428,9 @@ export default function TradeApp() {
         if (guardForBuy) {
           setGuard((current) => (current === guardForBuy ? null : current));
         }
-        walletRefreshNeeded.current = !(await refreshAll());
+        const swapRefreshed = await refreshAll();
+        walletRefreshNeeded.current = !swapRefreshed;
+        setReconciliationPending(!swapRefreshed);
       } catch (e) {
         const mapped = mapAnchorError(e);
         const reason = mapped
@@ -412,7 +445,10 @@ export default function TradeApp() {
         );
         if (signature) {
           walletRefreshNeeded.current = true;
-          walletRefreshNeeded.current = !(await refreshAll());
+          setReconciliationPending(true);
+          const recovered = await refreshAll();
+          walletRefreshNeeded.current = !recovered;
+          setReconciliationPending(!recovered);
         }
       } finally {
         walletMutationBusy.current = false;
@@ -433,16 +469,16 @@ export default function TradeApp() {
 
   const claim = useCallback(
     async (p: ClaimablePosition) => {
-      if (!walletClient || !publicKey || walletMutationBusy.current) return;
+      if (!walletClient || !publicKey || walletMutationBusy.current || walletRefreshNeeded.current)
+        return;
       walletMutationBusy.current = true;
       setClaimBusy(p.pda);
       setClaimError(null);
       let signature: string | null = null;
       try {
-        const ata = getAssociatedTokenAddressSync(MUSDC_MINT, publicKey);
-        const before = await tokenBalanceMicros(connection, ata);
         signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
-        const after = await tokenBalanceMicros(connection, ata);
+        const deltas = await transactionTokenDeltas(connection, signature, publicKey, [MUSDC_MINT]);
+        const received = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
         setReceipts((prev) =>
           [
             {
@@ -450,13 +486,15 @@ export default function TradeApp() {
               signature: signature as string,
               actualTokens: p.tickets,
               payoutMusdc: p.payoutMusdc,
-              receivedMicro: after - before,
+              receivedMicro: received,
               at: Date.now(),
             },
             ...prev,
           ].slice(0, 5),
         );
-        walletRefreshNeeded.current = !(await refreshAll());
+        const claimRefreshed = await refreshAll();
+        walletRefreshNeeded.current = !claimRefreshed;
+        setReconciliationPending(!claimRefreshed);
       } catch (e) {
         const mapped = mapAnchorError(e);
         const reason = mapped
@@ -471,7 +509,10 @@ export default function TradeApp() {
         );
         if (signature) {
           walletRefreshNeeded.current = true;
-          walletRefreshNeeded.current = !(await refreshAll());
+          setReconciliationPending(true);
+          const recovered = await refreshAll();
+          walletRefreshNeeded.current = !recovered;
+          setReconciliationPending(!recovered);
         }
       } finally {
         walletMutationBusy.current = false;
@@ -517,8 +558,9 @@ export default function TradeApp() {
 
       {override && (
         <div className="banner">
-          Direct market view (?market= link): showing one specific market instead of the round
-          discovery. Elements stay labelled LIVE vs REPLAY.
+          Direct market view (?market= link): the market is shown only when it passes the same
+          ODDSAY builder and 15-minute round checks as discovery. Elements stay labelled LIVE vs
+          REPLAY.
         </div>
       )}
 
@@ -529,6 +571,8 @@ export default function TradeApp() {
         sol={burner.balances?.sol ?? null}
         usdc={burner.balances?.usdc ?? null}
         onReset={burner.reset}
+        exportKey={burner.exportKey}
+        resetDisabled={buyBusy !== null || claimBusy !== null || reconciliationPending}
       />
 
       <div id="live-round">
@@ -542,7 +586,9 @@ export default function TradeApp() {
           minTokensGuard={activeGuard}
           busy={buyBusy}
           onBuy={buy}
-          disabled={status !== "ready" || !walletClient || claimBusy !== null}
+          disabled={
+            status !== "ready" || !walletClient || claimBusy !== null || reconciliationPending
+          }
           error={actionError}
           updatedAt={updatedAt}
         />
@@ -560,7 +606,7 @@ export default function TradeApp() {
         positions={claimable}
         scanState={claimScanState}
         busyPda={claimBusy}
-        disabled={buyBusy !== null || status === "funding"}
+        disabled={buyBusy !== null || status === "funding" || reconciliationPending}
         error={claimError}
         receipts={receipts}
         onClaim={claim}
