@@ -5,7 +5,7 @@
  * pm-AMM faucet (1,000 mUSDC + 0.02 SOL per claim, once per wallet per hour).
  */
 import { useEffect, useState } from "react";
-import type { ArchivedBurner } from "@/lib/kit/burner";
+import { addressFromSecret, type ArchivedBurner } from "@/lib/kit/burner";
 import { shortAddress } from "@/lib/rounds";
 
 export interface WalletBarProps {
@@ -20,6 +20,14 @@ export interface WalletBarProps {
   archivedKeys: ArchivedBurner[];
   onRestoreArchived: (address: string) => void | Promise<void>;
   resetError?: string | null;
+  unclassifiedTokenCount?: number;
+}
+
+function formatArchivedAt(ts: number): string {
+  if (!Number.isFinite(ts)) return "unknown date";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "unknown date";
+  return `${d.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
 
 function downloadBurnerBackup(address: string, secretKey: string): boolean {
@@ -62,13 +70,18 @@ export default function WalletBar({
   archivedKeys,
   onRestoreArchived,
   resetError,
+  unclassifiedTokenCount = 0,
 }: WalletBarProps) {
   const [confirmReset, setConfirmReset] = useState(false);
-  const [downloadedKeyFor, setDownloadedKeyFor] = useState<string | null>(null);
+  const [downloadRequestedFor, setDownloadRequestedFor] = useState<string | null>(null);
+  const [backupSavedFor, setBackupSavedFor] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
 
   useEffect(() => {
     setConfirmReset(false);
-    setDownloadedKeyFor(null);
+    setDownloadRequestedFor(null);
+    setBackupSavedFor(null);
+    setBackupError(null);
   }, [address]);
   return (
     <section className="card wallet" aria-label="Burner wallet">
@@ -108,10 +121,16 @@ export default function WalletBar({
             type="button"
             className="ghost"
             onClick={() => {
+              if (!address) return;
               const key = exportKey();
-              if (key) {
-                navigator.clipboard?.writeText(key).catch(() => {});
+              if (!key || addressFromSecret(key) !== address) {
+                setBackupError(
+                  "Stored wallet changed in another tab — wait for the displayed address to update, then retry.",
+                );
+                return;
               }
+              setBackupError(null);
+              navigator.clipboard?.writeText(key).catch(() => {});
             }}
             title="Copy the burner secret key"
           >
@@ -123,10 +142,21 @@ export default function WalletBar({
               className="ghost"
               onClick={() => {
                 const key = exportKey();
-                if (key && downloadBurnerBackup(address, key)) {
-                  setDownloadedKeyFor(address);
+                if (!key || addressFromSecret(key) !== address) {
+                  setDownloadRequestedFor(null);
+                  setBackupSavedFor(null);
+                  setBackupError(
+                    "Stored wallet changed in another tab — wait for the displayed address to update, then retry.",
+                  );
+                  return;
+                }
+                if (downloadBurnerBackup(address, key)) {
+                  setBackupError(null);
+                  setDownloadRequestedFor(address);
                 } else {
-                  setDownloadedKeyFor(null);
+                  setDownloadRequestedFor(null);
+                  setBackupSavedFor(null);
+                  setBackupError("Could not trigger key file download in this browser.");
                 }
               }}
               title="Download a JSON backup of the burner key file before replacing"
@@ -138,7 +168,12 @@ export default function WalletBar({
             <button
               type="button"
               className="danger ghost"
-              disabled={resetDisabled || !address || downloadedKeyFor !== address}
+              disabled={
+                resetDisabled ||
+                !address ||
+                downloadRequestedFor !== address ||
+                backupSavedFor !== address
+              }
               onClick={() => {
                 setConfirmReset(false);
                 void onReset();
@@ -160,16 +195,34 @@ export default function WalletBar({
       </div>
       <p className="fine">
         No wallet install needed: the key lives in this browser (localStorage), devnet play money
-        only. Download the key file before replacing the wallet if you need access to its positions.
-        Anyone with the key spends it — never reuse a burner on mainnet.
+        only. Download and verify you saved the key file before replacing the wallet if you need
+        access to its positions. Anyone with the key spends it — never reuse a burner on mainnet.
       </p>
-      {confirmReset && address && downloadedKeyFor !== address && (
+      {confirmReset && address && downloadRequestedFor !== address && (
         <p className="pending">
           Download the key file first to enable wallet replacement. The current key is also archived
           in this browser before switching.
         </p>
       )}
+      {confirmReset && address && downloadRequestedFor === address && (
+        <label className="fine" style={{ display: "block", marginTop: 8 }}>
+          <input
+            type="checkbox"
+            checked={backupSavedFor === address}
+            onChange={(e) => setBackupSavedFor(e.target.checked ? address : null)}
+          />{" "}
+          I saved the downloaded backup file for {shortAddress(address)}.
+        </label>
+      )}
+      {backupError && <p className="error-text">{backupError}</p>}
       {resetError && <p className="error-text">{resetError}</p>}
+      {unclassifiedTokenCount > 0 && (
+        <p className="pending">
+          This wallet also holds {unclassifiedTokenCount} unclassified SPL token account(s) not
+          linked to any tracked ODDSAY round. Download a backup file before switching if you want to
+          keep them.
+        </p>
+      )}
       {status === "error" && address && (
         <p className="pending">
           Keep this wallet address and download or copy its key before replacing it. If funding
@@ -200,8 +253,7 @@ export default function WalletBar({
                 }}
               >
                 <span className="mono">
-                  {shortAddress(entry.address)} · archived{" "}
-                  {new Date(entry.archivedAt).toISOString().slice(0, 19).replace("T", " ")} UTC
+                  {shortAddress(entry.address)} · archived {formatArchivedAt(entry.archivedAt)}
                 </span>
                 <span style={{ display: "inline-flex", gap: 6 }}>
                   <button

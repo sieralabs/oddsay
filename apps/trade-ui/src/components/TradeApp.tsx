@@ -20,7 +20,7 @@ import {
   type PartiallyDecodedInstruction,
   PublicKey,
 } from "@solana/web3.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { PmAmmClient, mapAnchorError } from "@pm-amm/sdk";
 import bs58 from "bs58";
 import { round6, TICKET_PAYOUT_MUSDC } from "@oddsay/perp-shield";
@@ -160,6 +160,25 @@ function matchesPmAmmIntent(tx: ParsedTransactionWithMeta, intent: UncertainTran
   return false;
 }
 
+async function rpcCoversSubmissionWindow(
+  connection: Connection,
+  intent: UncertainTransaction,
+): Promise<boolean> {
+  if (intent.baselineSignature) {
+    const baseStatus = await connection.getSignatureStatus(intent.baselineSignature, {
+      searchTransactionHistory: true,
+    });
+    if (baseStatus?.value !== null && baseStatus?.value !== undefined) {
+      return true;
+    }
+  }
+  const firstSlot = await connection.getFirstAvailableBlock();
+  if (firstSlot === 0) return true;
+  const firstBlockTime = await connection.getBlockTime(firstSlot);
+  if (firstBlockTime === null) return false;
+  return firstBlockTime * 1000 <= intent.at - BLOCK_TIME_SKEW_MS;
+}
+
 async function scanWalletHistoryForIntent(
   connection: Connection,
   intent: UncertainTransaction,
@@ -175,7 +194,7 @@ async function scanWalletHistoryForIntent(
       ...(intent.baselineSignature ? { until: intent.baselineSignature } : {}),
     });
     if (page.length === 0) {
-      reachedBoundary = true;
+      reachedBoundary = await rpcCoversSubmissionWindow(connection, intent);
       break;
     }
     for (const entry of page) {
@@ -208,7 +227,7 @@ async function scanWalletHistoryForIntent(
     }
     if (reachedBoundary) break;
     if (page.length < 100) {
-      reachedBoundary = true;
+      reachedBoundary = await rpcCoversSubmissionWindow(connection, intent);
       break;
     }
     before = page[page.length - 1].signature;
@@ -218,7 +237,7 @@ async function scanWalletHistoryForIntent(
     return {
       outcome: "incomplete",
       reason:
-        "Wallet history scan reached the pagination cap before covering the submission window; recovery stays locked.",
+        "Could not confirm that the RPC retains wallet history covering the entire submission window; recovery stays locked.",
     };
   }
   return { outcome: "absent" };
@@ -232,14 +251,16 @@ async function fetchWalletPositions(
 ): Promise<{
   positions: ClaimablePosition[];
   hasHeldPositions: boolean;
+  unclassifiedTokenCount: number;
   heldForDebug: Array<[string, number]>;
 }> {
   const res = await connection.getParsedTokenAccountsByOwner(owner, {
     programId: TOKEN_PROGRAM_ID,
   });
+  const byAccountUi = new Map<string, number>();
   const byMintUi = new Map<string, number>();
   const byMintRaw = new Map<string, bigint>();
-  for (const { account } of res.value) {
+  for (const { pubkey, account } of res.value) {
     const parsed = (
       account.data as {
         parsed?: { info?: { mint?: string; tokenAmount?: { amount?: string; uiAmount?: number } } };
@@ -247,53 +268,82 @@ async function fetchWalletPositions(
     ).parsed;
     const mint = parsed?.info?.mint;
     if (!mint) continue;
-    byMintUi.set(mint, Number(parsed?.info?.tokenAmount?.uiAmount ?? 0));
+    const uiAmt = Number(parsed?.info?.tokenAmount?.uiAmount ?? 0);
+    byAccountUi.set(pubkey.toBase58(), uiAmt);
+    byMintUi.set(mint, (byMintUi.get(mint) ?? 0) + uiAmt);
     try {
-      byMintRaw.set(mint, BigInt(parsed?.info?.tokenAmount?.amount ?? "0"));
+      const rawAmt = BigInt(parsed?.info?.tokenAmount?.amount ?? "0");
+      byMintRaw.set(mint, (byMintRaw.get(mint) ?? 0n) + rawAmt);
     } catch {
-      byMintRaw.set(mint, 0n);
+      // ignore unparseable raw amount while preserving prior account total
     }
   }
-  const resolved = rounds.filter((v) => v.state.resolved && v.state.winner);
-  const positions: ClaimablePosition[] = [];
+
+  const verifiedPositionMints = new Set<string>();
   const knownLosingMints = new Set<string>();
-  for (const v of resolved) {
-    const winner = v.state.winner as "yes" | "no";
+  const positions: ClaimablePosition[] = [];
+  for (const v of rounds) {
     const pda = new PublicKey(v.pda);
-    const winningMint = winner === "yes" ? readClient.yesMint(pda) : readClient.noMint(pda);
-    const losingMint = winner === "yes" ? readClient.noMint(pda) : readClient.yesMint(pda);
-    knownLosingMints.add(losingMint.toBase58());
-    const tickets = byMintUi.get(winningMint.toBase58()) ?? 0;
-    if (tickets > 0) {
-      positions.push({
-        pda: v.pda,
-        marketId: v.marketId,
-        startTs: v.startTs,
-        endTs: v.endTs,
-        winner,
-        side: sideOfWinner(winner),
-        tickets,
-        // A winning token pays exactly 1 mUSDC on claim, no protocol fee.
-        // Balances are fractional (6 dp), so this is not claimValue's
-        // integer-ticket reference case.
-        payoutMusdc: round6(tickets * TICKET_PAYOUT_MUSDC),
-        oddsayRound: v.oddsayRound,
-      });
+    const yesMint58 = readClient.yesMint(pda).toBase58();
+    const noMint58 = readClient.noMint(pda).toBase58();
+    if (v.state.resolved && v.state.winner) {
+      const winner = v.state.winner as "yes" | "no";
+      const winningMint = winner === "yes" ? readClient.yesMint(pda) : readClient.noMint(pda);
+      const winningMint58 = winningMint.toBase58();
+      const losingMint58 = winner === "yes" ? noMint58 : yesMint58;
+      verifiedPositionMints.add(winningMint58);
+      knownLosingMints.add(losingMint58);
+      const winningAta = getAssociatedTokenAddressSync(winningMint, owner).toBase58();
+      const tickets = byAccountUi.get(winningAta) ?? 0;
+      if (tickets > 0) {
+        positions.push({
+          pda: v.pda,
+          marketId: v.marketId,
+          startTs: v.startTs,
+          endTs: v.endTs,
+          winner,
+          side: sideOfWinner(winner),
+          tickets,
+          // A winning token pays exactly 1 mUSDC on claim, no protocol fee.
+          // Balances are fractional (6 dp), so this is not claimValue's
+          // integer-ticket reference case.
+          payoutMusdc: round6(tickets * TICKET_PAYOUT_MUSDC),
+          oddsayRound: v.oddsayRound,
+        });
+      }
+    } else {
+      verifiedPositionMints.add(yesMint58);
+      verifiedPositionMints.add(noMint58);
     }
   }
+
   let hasHeldPositions = positions.length > 0;
   if (!hasHeldPositions) {
-    const usdc58 = MUSDC_MINT.toBase58();
-    for (const [mint, rawAmt] of byMintRaw) {
-      if (rawAmt > 0n && mint !== usdc58 && !knownLosingMints.has(mint)) {
+    for (const mint of verifiedPositionMints) {
+      if ((byMintRaw.get(mint) ?? 0n) > 0n) {
         hasHeldPositions = true;
         break;
       }
     }
   }
+
+  let unclassifiedTokenCount = 0;
+  const usdc58 = MUSDC_MINT.toBase58();
+  for (const [mint, rawAmt] of byMintRaw) {
+    if (
+      rawAmt > 0n &&
+      mint !== usdc58 &&
+      !verifiedPositionMints.has(mint) &&
+      !knownLosingMints.has(mint)
+    ) {
+      unclassifiedTokenCount += 1;
+    }
+  }
+
   return {
     positions,
     hasHeldPositions,
+    unclassifiedTokenCount,
     heldForDebug: [...byMintUi.entries()].map(([m, n]) => [m.slice(0, 8), n]),
   };
 }
@@ -434,6 +484,7 @@ export default function TradeApp() {
       return null;
     }
   }, [params]);
+  const overridePda = override?.toBase58() ?? null;
 
   const [rounds, setRounds] = useState<RoundView[]>([]);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
@@ -450,6 +501,7 @@ export default function TradeApp() {
   const [receipts, setReceipts] = useState<TxReceipt[]>([]);
   const [claimable, setClaimable] = useState<ClaimablePosition[]>([]);
   const [hasHeldPositions, setHasHeldPositions] = useState(false);
+  const [unclassifiedTokenCount, setUnclassifiedTokenCount] = useState(0);
   const [claimScanState, setClaimScanState] = useState<"idle" | "scanning" | "ok">("idle");
   const debug = params.get("debug") === "1";
   const [buyBusy, setBuyBusy] = useState<"UP" | "DOWN" | null>(null);
@@ -458,6 +510,10 @@ export default function TradeApp() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
+  const [recoveryNotice, setRecoveryNotice] = useState<{
+    message: string;
+    signature?: string;
+  } | null>(null);
   const [reconciliationPending, setReconciliationPending] = useState(false);
   const [acceptedCustomMarket, setAcceptedCustomMarket] = useState<CustomMarketConsent | null>(
     null,
@@ -501,12 +557,14 @@ export default function TradeApp() {
     setReconciliationPending(false);
     setClaimable([]);
     setHasHeldPositions(false);
+    setUnclassifiedTokenCount(0);
     setClaimScanState("idle");
     setReceipts([]);
     setGuard(null);
     setActionError(null);
     setClaimError(null);
     setResetError(null);
+    setRecoveryNotice(null);
   }, [publicKey]);
 
   // One batched read for every round this page tracks (see header comment).
@@ -516,6 +574,7 @@ export default function TradeApp() {
         claimScanSeq.current += 1;
         setClaimable([]);
         setHasHeldPositions(false);
+        setUnclassifiedTokenCount(0);
         return;
       }
       const scanId = ++claimScanSeq.current;
@@ -528,11 +587,13 @@ export default function TradeApp() {
         const {
           positions,
           hasHeldPositions: held,
+          unclassifiedTokenCount: unclassified,
           heldForDebug,
         } = await fetchWalletPositions(connection, walletAtStart, allViews, readClient);
         if (!isCurrent()) return;
         setClaimable(positions);
         setHasHeldPositions(held);
+        setUnclassifiedTokenCount(unclassified);
         setClaimScanState("ok");
         if (debug) {
           console.debug(
@@ -543,6 +604,7 @@ export default function TradeApp() {
                 .map((v) => ({ pda: v.pda, winner: v.state.winner })),
               held: heldForDebug,
               hasHeldPositions: held,
+              unclassifiedTokenCount: unclassified,
               positions: positions.length,
             }),
           );
@@ -667,9 +729,9 @@ export default function TradeApp() {
     const live = rounds.filter(
       (v) => !v.state.resolved && v.state.secondsLeft > 0 && v.startTs <= nowSecs,
     );
-    if (override) return live.find((v) => v.directLink) ?? null;
+    if (overridePda) return live.find((v) => v.pda === overridePda) ?? null;
     return live.find((v) => v.oddsayRound) ?? null;
-  }, [rounds, override, nowSecs]);
+  }, [rounds, overridePda, nowSecs]);
 
   const activeRoundPda = activeRound?.pda ?? null;
   const activeRoundAuthority = activeRound?.account.authority.toBase58() ?? null;
@@ -681,7 +743,7 @@ export default function TradeApp() {
       }
       return null;
     });
-  }, [override, activeRoundPda, activeRoundAuthority]);
+  }, [overridePda, activeRoundPda, activeRoundAuthority]);
 
   const resolvedRounds = useMemo(
     () =>
@@ -718,6 +780,7 @@ export default function TradeApp() {
     async (side: "UP" | "DOWN") => {
       if (
         !activeRound ||
+        (overridePda !== null && activeRound.pda !== overridePda) ||
         !walletClient ||
         !publicKey ||
         walletMutationBusy.current ||
@@ -751,6 +814,7 @@ export default function TradeApp() {
         return;
       }
       let signature: string | null = null;
+      let sendReturned = false;
       let persistedIntent: UncertainTransaction | null = null;
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const guardForBuy = activeGuard;
@@ -766,6 +830,7 @@ export default function TradeApp() {
         }
         setBuyBusy(side);
         setActionError(null);
+        setRecoveryNotice(null);
         const q = quoteSwap(activeRound.account, direction, amountIn);
         const minTokensMicro =
           guardForBuy && guardForBuy.side === side
@@ -814,6 +879,7 @@ export default function TradeApp() {
         setUncertainTx(uncertainIntent);
 
         signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
+        sendReturned = true;
         const signedUncertain: UncertainTransaction = {
           ...(activeIntentRef.current ?? uncertainIntent),
           signature,
@@ -885,9 +951,11 @@ export default function TradeApp() {
             ? e.message
             : String(e);
         setActionError(
-          effectiveSig
+          sendReturned && effectiveSig
             ? `${reason} Transaction ${effectiveSig} was submitted, but the post-swap balance snapshot failed.`
-            : reason,
+            : effectiveSig
+              ? `${reason} Signed transaction ${effectiveSig} did not return confirmation; its outcome is unknown and trading stays locked until verified.`
+              : reason,
         );
         if (persistedIntent && signedOrBroadcast) {
           walletRefreshNeeded.current = true;
@@ -908,6 +976,7 @@ export default function TradeApp() {
     },
     [
       activeRound,
+      overridePda,
       walletClient,
       publicKey,
       amountStr,
@@ -944,6 +1013,7 @@ export default function TradeApp() {
         return;
       }
       let signature: string | null = null;
+      let sendReturned = false;
       let persistedIntent: UncertainTransaction | null = null;
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
@@ -958,6 +1028,7 @@ export default function TradeApp() {
         }
         setClaimBusy(p.pda);
         setClaimError(null);
+        setRecoveryNotice(null);
 
         let baselineSignature: string | null = null;
         let preBlockhash: string | null = null;
@@ -995,6 +1066,7 @@ export default function TradeApp() {
         setUncertainTx(uncertainIntent);
 
         signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
+        sendReturned = true;
         const signedUncertain: UncertainTransaction = {
           ...(activeIntentRef.current ?? uncertainIntent),
           signature,
@@ -1052,9 +1124,11 @@ export default function TradeApp() {
             ? e.message
             : String(e);
         setClaimError(
-          effectiveSig
+          sendReturned && effectiveSig
             ? `${reason} Transaction ${effectiveSig} was submitted, but the post-claim balance lookup failed.`
-            : reason,
+            : effectiveSig
+              ? `${reason} Signed transaction ${effectiveSig} did not return confirmation; its outcome is unknown and trading stays locked until verified.`
+              : reason,
         );
         if (persistedIntent && signedOrBroadcast) {
           walletRefreshNeeded.current = true;
@@ -1098,6 +1172,9 @@ export default function TradeApp() {
       if (persisted.id === uncertainTx.id && persisted.signature !== uncertainTx.signature) {
         setUncertainTx(persisted);
       }
+      let verifiedOutcome: { message: string; signature?: string } = {
+        message: `Verified: previous ${current.kind} outcome was checked. Check your updated balances before retrying.`,
+      };
       if (current.signature) {
         try {
           const statusRes = await connection.getSignatureStatus(current.signature, {
@@ -1113,6 +1190,16 @@ export default function TradeApp() {
               );
               return;
             }
+            verifiedOutcome =
+              statusRes.value.err === null
+                ? {
+                    message: `Verified: previous ${current.kind} confirmed on chain. Check your updated balances before retrying.`,
+                    signature: current.signature,
+                  }
+                : {
+                    message: `Verified: previous ${current.kind} failed on chain (no fill/payout). Trading is unlocked.`,
+                    signature: current.signature,
+                  };
           } else {
             if (current.recoveredSignature) {
               setActionError(
@@ -1155,6 +1242,10 @@ export default function TradeApp() {
               setActionError(scan.reason);
               return;
             }
+            verifiedOutcome = {
+              message: `Verified: signed ${current.kind} expired and no landed transaction was found in RPC history. Trading is unlocked.`,
+              signature: current.signature,
+            };
           }
         } catch (e) {
           setActionError(
@@ -1199,6 +1290,9 @@ export default function TradeApp() {
               return;
             }
           }
+          verifiedOutcome = {
+            message: `Verified: no landed ${current.kind} was found after expiry and full history coverage check. Trading is unlocked.`,
+          };
         } catch (e) {
           setActionError(
             `Could not scan wallet history for the unsigned submission: ${e instanceof Error ? e.message : String(e)}`,
@@ -1210,6 +1304,12 @@ export default function TradeApp() {
       const refreshed = await refreshAll();
       walletRefreshNeeded.current = !refreshed;
       setReconciliationPending(!refreshed);
+      if (!refreshed) {
+        setActionError(
+          "Transaction outcome was checked, but refreshing wallet balances failed. Trading stays locked until balances refresh cleanly.",
+        );
+        return;
+      }
 
       const latest = readUncertainTx();
       if (latest?.id === current.id && latest.signature !== current.signature) {
@@ -1221,6 +1321,7 @@ export default function TradeApp() {
       }
       if (clearUncertainTx(current.id)) {
         setActionError(null);
+        setRecoveryNotice(verifiedOutcome);
         setUncertainTx((currentState) => (currentState?.id === current.id ? null : currentState));
       }
     } finally {
@@ -1276,6 +1377,7 @@ export default function TradeApp() {
           roundsRef.current,
           readClient,
         );
+        setUnclassifiedTokenCount(fresh.unclassifiedTokenCount);
         if (fresh.positions.length > 0 || fresh.hasHeldPositions) {
           setClaimable(fresh.positions);
           setHasHeldPositions(true);
@@ -1350,32 +1452,35 @@ export default function TradeApp() {
         </p>
       </header>
 
-      {override && activeRound?.directLink && !activeRound.oddsayRound && (
-        <div className="banner error-text">
-          Direct market view (?market= link): this is not a verified ODDSAY 15-minute round. The
-          authority, window, and outcome rule are not the production ODDSAY rule; minimum-output
-          protection does not verify the market itself. Market {activeRound.pda}; authority{" "}
-          {activeRound.account.authority.toBase58()}.
-          <label className="fine" style={{ display: "block", marginTop: 8 }}>
-            <input
-              type="checkbox"
-              checked={isCustomMarketConsentValid(activeRound, acceptedCustomMarket)}
-              onChange={(e) =>
-                setAcceptedCustomMarket(
-                  e.target.checked
-                    ? {
-                        market: activeRound.pda,
-                        authority: activeRound.account.authority.toBase58(),
-                      }
-                    : null,
-                )
-              }
-            />{" "}
-            I understand this is an unverified custom devnet market.
-          </label>
-        </div>
-      )}
-      {override && activeRound?.oddsayRound && (
+      {overridePda &&
+        activeRound &&
+        activeRound.pda === overridePda &&
+        !activeRound.oddsayRound && (
+          <div className="banner error-text">
+            Direct market view (?market= link): this is not a verified ODDSAY 15-minute round. The
+            authority, window, and outcome rule are not the production ODDSAY rule; minimum-output
+            protection does not verify the market itself. Market {activeRound.pda}; authority{" "}
+            {activeRound.account.authority.toBase58()}.
+            <label className="fine" style={{ display: "block", marginTop: 8 }}>
+              <input
+                type="checkbox"
+                checked={isCustomMarketConsentValid(activeRound, acceptedCustomMarket)}
+                onChange={(e) =>
+                  setAcceptedCustomMarket(
+                    e.target.checked
+                      ? {
+                          market: activeRound.pda,
+                          authority: activeRound.account.authority.toBase58(),
+                        }
+                      : null,
+                  )
+                }
+              />{" "}
+              I understand this is an unverified custom devnet market.
+            </label>
+          </div>
+        )}
+      {overridePda && activeRound && activeRound.pda === overridePda && activeRound.oddsayRound && (
         <div className="banner">
           Direct market view (?market= link): this market passes the same ODDSAY builder and
           15-minute round checks as discovery.
@@ -1411,6 +1516,27 @@ export default function TradeApp() {
         </div>
       )}
 
+      {!uncertainTx && recoveryNotice && (
+        <div className="banner">
+          {recoveryNotice.message}
+          {recoveryNotice.signature && (
+            <>
+              {" "}
+              <a
+                href={`https://solscan.io/tx/${recoveryNotice.signature}?cluster=devnet`}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                {recoveryNotice.signature.slice(0, 8)}…
+              </a>
+            </>
+          )}{" "}
+          <button type="button" className="ghost" onClick={() => setRecoveryNotice(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <WalletBar
         status={status}
         error={burner.error}
@@ -1422,6 +1548,7 @@ export default function TradeApp() {
         archivedKeys={burner.archivedKeys}
         onRestoreArchived={restoreArchivedWallet}
         resetError={resetError}
+        unclassifiedTokenCount={unclassifiedTokenCount}
         resetDisabled={
           buyBusy !== null ||
           claimBusy !== null ||

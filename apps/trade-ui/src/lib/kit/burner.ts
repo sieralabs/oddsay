@@ -118,9 +118,22 @@ export function loadOrCreateBurner(storageKey = DEFAULT_KEY): Keypair {
   return kp;
 }
 
+/** Derive the public base58 address from a secret key string, or return null if invalid. */
+export function addressFromSecret(secretBase58: string): string | null {
+  try {
+    return Keypair.fromSecretKey(bs58.decode(secretBase58.trim())).publicKey.toBase58();
+  } catch {
+    return null;
+  }
+}
+
 /** Base58 secret key: importable in Phantom / Solflare, or on another device. */
 export function exportBurner(storageKey = DEFAULT_KEY): string | null {
-  return localStorage.getItem(storageKey);
+  try {
+    return localStorage.getItem(storageKey);
+  } catch {
+    return null;
+  }
 }
 
 /** Replace the burner with an exported one (archiving any previous valid key first). Throws on an invalid key. */
@@ -254,7 +267,11 @@ export async function ensureFunded(connection: Connection, owner: PublicKey) {
 
 /** Anchor wallet interface backed by a local keypair (signs without popups). */
 export function burnerMatchesStorage(kp: Keypair, storageKey = DEFAULT_KEY): boolean {
-  return localStorage.getItem(storageKey) === bs58.encode(kp.secretKey);
+  try {
+    return localStorage.getItem(storageKey) === bs58.encode(kp.secretKey);
+  } catch {
+    return false;
+  }
 }
 
 export function keypairWallet(

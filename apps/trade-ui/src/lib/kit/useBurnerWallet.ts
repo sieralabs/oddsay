@@ -63,26 +63,41 @@ export function useBurnerWallet(
     refreshSeq.current += 1;
   }, [keypair]);
 
+  const syncFromStorage = useCallback(() => {
+    try {
+      const next = loadOrCreateBurner(storageKey);
+      setKeypair(next);
+      setArchivedKeys(listArchivedBurners(storageKey));
+      setError((prev) => (prev?.startsWith("Browser storage unavailable") ? null : prev));
+    } catch (e) {
+      setKeypair(null);
+      setBalances(null);
+      setArchivedKeys([]);
+      setError(
+        `Browser storage unavailable — enable localStorage to use the devnet burner wallet (${e instanceof Error ? e.message : String(e)})`,
+      );
+      setStatus("error");
+    }
+  }, [storageKey]);
+
   // localStorage only exists in the browser: create/load after mount (SSR-safe).
   useEffect(() => {
-    setKeypair(loadOrCreateBurner(storageKey));
-    setArchivedKeys(listArchivedBurners(storageKey));
-  }, [storageKey]);
+    syncFromStorage();
+  }, [syncFromStorage]);
 
   // Another tab replacing the burner or updating the archive must sync this tab too.
   useEffect(() => {
     const archiveKey = burnerArchiveKey(storageKey);
     const onStorage = (event: StorageEvent) => {
       if (event.key === storageKey || event.key === null) {
-        setKeypair(loadOrCreateBurner(storageKey));
-        setArchivedKeys(listArchivedBurners(storageKey));
+        syncFromStorage();
       } else if (event.key === archiveKey) {
         setArchivedKeys(listArchivedBurners(storageKey));
       }
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [storageKey]);
+  }, [storageKey, syncFromStorage]);
 
   const client: PmAmmClient | null = useMemo(
     () =>
