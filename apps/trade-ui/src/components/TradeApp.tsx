@@ -392,6 +392,7 @@ export default function TradeApp() {
       setBuyBusy(side);
       setActionError(null);
       let signature: string | null = null;
+      let submissionStarted = false;
       const guardForBuy = activeGuard;
       try {
         const q = quoteSwap(activeRound.account, direction, amountIn);
@@ -400,8 +401,11 @@ export default function TradeApp() {
             ? Math.floor(guardForBuy.minTokens * Number(MICROS))
             : null;
         const minOut = minTokensMicro ?? minOutput(q, DEFAULT_SLIPPAGE_BPS);
-        signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
+        // Persist the intended market before submission so a reload during the
+        // broadcast/confirmation window still leaves the position discoverable.
         rememberTraded(activeRound.pda);
+        submissionStarted = true;
+        signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
         const deltas = await transactionTokenDeltas(connection, signature, publicKey, [
           MUSDC_MINT,
           ticketMint,
@@ -451,7 +455,7 @@ export default function TradeApp() {
             ? `${reason} Transaction ${signature} was submitted, but the post-swap balance snapshot failed.`
             : reason,
         );
-        if (signature) {
+        if (signature || submissionStarted) {
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
           const recovered = await refreshAll();
@@ -485,7 +489,9 @@ export default function TradeApp() {
       setClaimBusy(p.pda);
       setClaimError(null);
       let signature: string | null = null;
+      let submissionStarted = false;
       try {
+        submissionStarted = true;
         signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
         const deltas = await transactionTokenDeltas(connection, signature, publicKey, [MUSDC_MINT]);
         const received = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
@@ -520,7 +526,7 @@ export default function TradeApp() {
             ? `${reason} Transaction ${signature} was submitted, but the post-claim balance lookup failed.`
             : reason,
         );
-        if (signature) {
+        if (signature || submissionStarted) {
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
           const recovered = await refreshAll();
