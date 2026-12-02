@@ -1,0 +1,319 @@
+/**
+ * Burner wallets for pm-AMM devnet apps: your users trade in one tap, with no
+ * wallet extension and no devnet setup.
+ *
+ * Copied from the PREDICT pm-AMM kit (https://predict-pm-amm.dev/burner/burner.ts)
+ * with one change: the default localStorage key is "oddsay-burner" so ODDSAY
+ * does not share a wallet with other apps on the same domain.
+ *
+ * On first load, a keypair is created in the browser (localStorage) and funded
+ * by the pm-AMM faucet (1,000 mUSDC + a little devnet SOL for fees). The
+ * returned client signs with it directly — no popups.
+ *
+ * DEVNET ONLY: the secret key lives in localStorage. Never use this pattern
+ * with real funds; for mainnet, use a real wallet or an embedded-wallet
+ * provider.
+ */
+import {
+  Connection,
+  Keypair,
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  Transaction,
+  VersionedTransaction,
+} from "@solana/web3.js";
+import { AnchorProvider } from "@anchor-lang/core";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { PmAmmClient } from "@pm-amm/sdk";
+import bs58 from "bs58";
+
+export const DEVNET = {
+  rpc: "https://api.devnet.solana.com",
+  programId: new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y"),
+  usdcMint: new PublicKey("3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ"), // mUSDC, 6 dp
+  faucetUrl: "https://pm-amm-devnet.vercel.app/api/faucet",
+};
+
+/** Change it per app so two apps on the same domain don't share a wallet. */
+export const DEFAULT_BURNER_KEY = "oddsay-burner";
+const DEFAULT_KEY = DEFAULT_BURNER_KEY;
+
+export interface ArchivedBurner {
+  address: string;
+  secretKey: string;
+  archivedAt: number;
+}
+
+export interface SignedTransactionInfo {
+  signature: string;
+  blockhash: string | null;
+}
+
+export function burnerArchiveKey(storageKey = DEFAULT_KEY): string {
+  return `${storageKey}-archive`;
+}
+
+// ---- storage -------------------------------------------------------------
+
+export function listArchivedBurners(storageKey = DEFAULT_KEY): ArchivedBurner[] {
+  try {
+    const raw = localStorage.getItem(burnerArchiveKey(storageKey));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (entry): entry is ArchivedBurner =>
+        Boolean(entry) &&
+        typeof entry.address === "string" &&
+        typeof entry.secretKey === "string" &&
+        typeof entry.archivedAt === "number" &&
+        Number.isFinite(entry.archivedAt),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function archiveBurnerSecret(
+  secretBase58: string,
+  storageKey = DEFAULT_KEY,
+): ArchivedBurner[] {
+  const trimmed = secretBase58.trim();
+  const kp = Keypair.fromSecretKey(bs58.decode(trimmed));
+  const address = kp.publicKey.toBase58();
+  const existing = listArchivedBurners(storageKey).filter((entry) => entry.address !== address);
+  const next: ArchivedBurner[] = [
+    { address, secretKey: trimmed, archivedAt: Date.now() },
+    ...existing,
+  ];
+  localStorage.setItem(burnerArchiveKey(storageKey), JSON.stringify(next));
+  if (!listArchivedBurners(storageKey).some((entry) => entry.address === address)) {
+    throw new Error("could not verify archived burner key persistence");
+  }
+  return next;
+}
+
+export function isWalletStored(address: string, storageKey = DEFAULT_KEY): boolean {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (!saved) return false;
+    return Keypair.fromSecretKey(bs58.decode(saved)).publicKey.toBase58() === address;
+  } catch {
+    return false;
+  }
+}
+
+/** The saved burner, or a new one (saved immediately). Browser only. */
+export function loadOrCreateBurner(storageKey = DEFAULT_KEY): Keypair {
+  const saved = localStorage.getItem(storageKey);
+  if (saved) {
+    try {
+      return Keypair.fromSecretKey(bs58.decode(saved));
+    } catch {
+      // corrupted entry: fall through and replace it
+    }
+  }
+  const kp = Keypair.generate();
+  localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
+  return kp;
+}
+
+/** Derive the public base58 address from a secret key string, or return null if invalid. */
+export function addressFromSecret(secretBase58: string): string | null {
+  try {
+    return Keypair.fromSecretKey(bs58.decode(secretBase58.trim())).publicKey.toBase58();
+  } catch {
+    return null;
+  }
+}
+
+/** Base58 secret key: importable in Phantom / Solflare, or on another device. */
+export function exportBurner(storageKey = DEFAULT_KEY): string | null {
+  try {
+    return localStorage.getItem(storageKey);
+  } catch {
+    return null;
+  }
+}
+
+/** Replace the burner with an exported one (archiving any previous valid key first). Throws on an invalid key. */
+export function importBurner(secretBase58: string, storageKey = DEFAULT_KEY): Keypair {
+  const kp = Keypair.fromSecretKey(bs58.decode(secretBase58.trim()));
+  const previous = localStorage.getItem(storageKey);
+  if (previous) {
+    let prevAddress: string | null = null;
+    try {
+      prevAddress = Keypair.fromSecretKey(bs58.decode(previous)).publicKey.toBase58();
+    } catch {
+      prevAddress = null;
+    }
+    if (prevAddress && prevAddress !== kp.publicKey.toBase58()) {
+      archiveBurnerSecret(previous, storageKey);
+    }
+  }
+  localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
+  return kp;
+}
+
+/** Archive the previous keypair durably, then replace the burner with a fresh key. */
+export function replaceBurner(storageKey = DEFAULT_KEY): Keypair {
+  const previous = localStorage.getItem(storageKey);
+  if (previous) {
+    let validPrevious = false;
+    try {
+      Keypair.fromSecretKey(bs58.decode(previous));
+      validPrevious = true;
+    } catch {
+      validPrevious = false;
+    }
+    if (validPrevious) {
+      archiveBurnerSecret(previous, storageKey);
+    }
+  }
+  const kp = Keypair.generate();
+  localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
+  return kp;
+}
+
+/** Restore a previously archived burner key, archiving the active key first if valid and different. */
+export function restoreArchivedBurner(address: string, storageKey = DEFAULT_KEY): Keypair {
+  const entry = listArchivedBurners(storageKey).find((item) => item.address === address);
+  if (!entry) {
+    throw new Error(`archived burner key for ${address} was not found`);
+  }
+  const target = Keypair.fromSecretKey(bs58.decode(entry.secretKey));
+  const previous = localStorage.getItem(storageKey);
+  if (previous) {
+    let prevAddress: string | null = null;
+    try {
+      prevAddress = Keypair.fromSecretKey(bs58.decode(previous)).publicKey.toBase58();
+    } catch {
+      prevAddress = null;
+    }
+    if (prevAddress && prevAddress !== target.publicKey.toBase58()) {
+      archiveBurnerSecret(previous, storageKey);
+    }
+  }
+  localStorage.setItem(storageKey, bs58.encode(target.secretKey));
+  return target;
+}
+
+/** Forget the burner (a fresh one is created on the next load). */
+export function resetBurner(storageKey = DEFAULT_KEY): void {
+  localStorage.removeItem(storageKey);
+}
+
+// ---- balances & funding ---------------------------------------------------
+
+export interface Balances {
+  sol: number;
+  usdc: number;
+}
+
+export async function getBalances(connection: Connection, owner: PublicKey): Promise<Balances> {
+  const ata = getAssociatedTokenAddressSync(DEVNET.usdcMint, owner);
+  const [lamports, usdc] = await Promise.all([
+    connection.getBalance(owner),
+    connection
+      .getTokenAccountBalance(ata)
+      .then((b) => Number(b.value.uiAmount ?? 0))
+      .catch(() => 0), // no token account yet
+  ]);
+  return { sol: lamports / LAMPORTS_PER_SOL, usdc };
+}
+
+export type FundResult =
+  | { funded: true; signature: string; usdc: number; sol: number }
+  | { funded: false; reason: string; retryAfterSecs?: number };
+
+/**
+ * Ask the faucet for mUSDC (+ devnet SOL for fees) as a "player" wallet.
+ * Never throws: a refusal (e.g. 1 claim per wallet per hour) comes back as
+ * `{ funded: false, reason }` so the UI can show it.
+ */
+export async function fundBurner(connection: Connection, owner: PublicKey): Promise<FundResult> {
+  try {
+    const res = await fetch(DEVNET.faucetUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ wallet: owner.toBase58(), role: "player" }),
+    });
+    const body = await res.json();
+    if (!res.ok) {
+      const retry = Number(res.headers.get("Retry-After")) || undefined;
+      return { funded: false, reason: body.error ?? `faucet ${res.status}`, retryAfterSecs: retry };
+    }
+    await connection.confirmTransaction(body.signature, "confirmed");
+    return { funded: true, signature: body.signature, usdc: body.amount, sol: body.sol ?? 0 };
+  } catch (e) {
+    // fetch() only throws on network / CORS failures, with a cryptic message.
+    const msg = e instanceof Error ? e.message : String(e);
+    return { funded: false, reason: `faucet unreachable (${msg})` };
+  }
+}
+
+/** Below these, `ensureFunded` asks the faucet for a top-up. */
+export const LOW = { sol: 0.003, usdc: 10 };
+
+/** Fund the wallet if it is low on SOL or mUSDC. */
+export async function ensureFunded(connection: Connection, owner: PublicKey) {
+  const before = await getBalances(connection, owner);
+  if (before.sol >= LOW.sol && before.usdc >= LOW.usdc) return { balances: before, fund: null };
+  const fund = await fundBurner(connection, owner);
+  return { balances: fund.funded ? await getBalances(connection, owner) : before, fund };
+}
+
+// ---- signing client -------------------------------------------------------
+
+/** Anchor wallet interface backed by a local keypair (signs without popups). */
+export function burnerMatchesStorage(kp: Keypair, storageKey = DEFAULT_KEY): boolean {
+  try {
+    return localStorage.getItem(storageKey) === bs58.encode(kp.secretKey);
+  } catch {
+    return false;
+  }
+}
+
+export function keypairWallet(
+  kp: Keypair,
+  isCurrent?: () => boolean,
+  onSigned?: (info: SignedTransactionInfo) => void,
+) {
+  const sign = <T extends Transaction | VersionedTransaction>(tx: T): T => {
+    if (isCurrent && !isCurrent()) throw new Error("burner wallet was replaced");
+    if (tx instanceof VersionedTransaction) tx.sign([kp]);
+    else tx.partialSign(kp);
+    if (onSigned) {
+      const sigBytes = tx instanceof VersionedTransaction ? tx.signatures[0] : tx.signature;
+      if (!sigBytes || !sigBytes.some((b) => b !== 0)) {
+        throw new Error("signed transaction is missing a signature");
+      }
+      const blockhash =
+        tx instanceof VersionedTransaction
+          ? tx.message.recentBlockhash
+          : (tx.recentBlockhash ?? null);
+      onSigned({ signature: bs58.encode(sigBytes), blockhash });
+    }
+    return tx;
+  };
+  return {
+    publicKey: kp.publicKey,
+    payer: kp,
+    signTransaction: async <T extends Transaction | VersionedTransaction>(tx: T) => sign(tx),
+    signAllTransactions: async <T extends Transaction | VersionedTransaction>(txs: T[]) =>
+      txs.map(sign),
+  };
+}
+
+/** A pm-AMM client that signs with the burner. */
+export function createBurnerClient(
+  connection: Connection,
+  kp: Keypair,
+  isCurrent?: () => boolean,
+  onSigned?: (info: SignedTransactionInfo) => void,
+): PmAmmClient {
+  const provider = new AnchorProvider(connection, keypairWallet(kp, isCurrent, onSigned), {
+    commitment: "confirmed",
+  });
+  return PmAmmClient.fromProvider(provider, DEVNET.programId, DEVNET.usdcMint);
+}

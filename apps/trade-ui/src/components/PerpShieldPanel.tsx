@@ -1,0 +1,255 @@
+"use client";
+/**
+ * Perp Shield panel — sizes a simulated SOL perp hedge with DOWN/UP tickets,
+ * using @oddsay/perp-shield for all the math (the UI renders, it does not
+ * reimplement the model).
+ *
+ * The user enters a SIMULATED perp size and entry. The panel quotes the real
+ * round market (fee included), sizes the ticket count, and shows both
+ * objectives separately: the bot's EV/break-even and the hedger's premium and
+ * protected floor. "Size this trade" prefills the live trade panel with the
+ * exact gross input and an exact ticket-count guard.
+ */
+import { useEffect, useMemo, useState } from "react";
+import {
+  sizeProtection,
+  HONESTY,
+  DEFAULT_COVERAGE_RATIO,
+  TICKET_PAYOUT_MUSDC,
+  type ShieldSide,
+} from "@oddsay/perp-shield";
+import type { MarketAccount } from "@pm-amm/sdk";
+import { amountInForTokens } from "@/lib/quote";
+import { MICROS } from "@/lib/config";
+import type { RoundView } from "@/lib/views";
+
+export interface ShieldPrefill {
+  side: "UP" | "DOWN";
+  amountMusdc: number;
+  minTokens: number;
+  marketPda: string;
+}
+
+export interface PerpShieldPanelProps {
+  round: RoundView | null;
+  strike: string | null;
+  onPrefill: (p: ShieldPrefill) => void;
+}
+
+export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShieldPanelProps) {
+  const [sizeSol, setSizeSol] = useState("1");
+  const [entry, setEntry] = useState("100");
+  const [side, setSide] = useState<ShieldSide>("DOWN");
+
+  const strikeNum = strike !== null && Number(strike) > 0 ? Number(strike) : null;
+
+  // Follow the round's strike into the entry field until the user edits it.
+  const [entryTouched, setEntryTouched] = useState(false);
+  useEffect(() => {
+    if (!entryTouched && strikeNum !== null) setEntry(String(strikeNum));
+  }, [entryTouched, strikeNum]);
+
+  const openPrice = strikeNum ?? (Number(entry) || 100);
+
+  const shield = useMemo<
+    (ReturnType<typeof sizeProtection> & { exactGrossMicro: number }) | null
+  >(() => {
+    const size = Number(sizeSol);
+    const entryPrice = Number(entry);
+    if (
+      !round ||
+      !Number.isFinite(size) ||
+      size <= 0 ||
+      !Number.isFinite(entryPrice) ||
+      entryPrice <= 0
+    )
+      return null;
+    const account: MarketAccount = round.account;
+    const direction = side === "DOWN" ? "usdcToNo" : "usdcToYes";
+    const notional = size * entryPrice;
+    try {
+      // Default coverage is a payout target, not a premium budget: 4% of
+      // notional means four 1-mUSDC tickets for a 100-mUSDC notional.
+      const requested = Math.max(
+        1,
+        Math.round((notional * DEFAULT_COVERAGE_RATIO) / TICKET_PAYOUT_MUSDC),
+      );
+      const minimumGrossMicro = amountInForTokens(account, direction, requested * Number(MICROS));
+      if (minimumGrossMicro === null) return null;
+      // Round the per-ticket price up to an integer micro and carry the same
+      // total into sizeProtection and the prefill. The dust difference from the
+      // curve minimum is below one micro per ticket and keeps displayed debit,
+      // model debit, and executable input exactly equal at 6 decimals.
+      const priceMicroPerTicket = Math.ceil(minimumGrossMicro / requested);
+      const exactGrossMicro = priceMicroPerTicket * requested;
+      const ticketPrice = priceMicroPerTicket / Number(MICROS);
+      return {
+        ...sizeProtection({
+          side,
+          sizeSol: size,
+          entryPrice,
+          openPrice,
+          tickets: requested,
+          quote: {
+            ticketPrice,
+            feeMode: "all-in",
+            grossBudget: exactGrossMicro / 1e6,
+            minTokensAccepted: requested,
+          },
+        }),
+        exactGrossMicro,
+      };
+    } catch {
+      return null;
+    }
+  }, [round, sizeSol, entry, side, openPrice]);
+
+  const table = useMemo(
+    () =>
+      shield
+        ? shield.table(
+            [openPrice - 5, openPrice - 2, openPrice, openPrice + 1, openPrice + 2].map((p) =>
+              Number(p.toFixed(2)),
+            ),
+          )
+        : null,
+    [shield, openPrice],
+  );
+
+  return (
+    <section className="card" aria-label="Perp Shield">
+      <div className="card-title">
+        Perp Shield <span className="badge live">LIVE</span>
+        <span className="badge sim">SIMULATED POSITION</span>
+      </div>
+      <p className="fine">{HONESTY.liveSwap}</p>
+      <p className="fine">{HONESTY.scope}</p>
+      <div className="grid trio">
+        <div>
+          <label className="label" htmlFor="shield-size">
+            Perp size (SOL, simulated)
+          </label>
+          <input
+            id="shield-size"
+            inputMode="decimal"
+            value={sizeSol}
+            onChange={(e) => setSizeSol(e.target.value.replace(/[^0-9.]/g, ""))}
+          />
+        </div>
+        <div>
+          <label className="label" htmlFor="shield-entry">
+            Entry ($/SOL, simulated)
+          </label>
+          <input
+            id="shield-entry"
+            inputMode="decimal"
+            value={entry}
+            onChange={(e) => {
+              setEntryTouched(true);
+              setEntry(e.target.value.replace(/[^0-9.]/g, ""));
+            }}
+          />
+        </div>
+        <div>
+          <span className="label">Ticket side</span>
+          <div className="seg">
+            <button
+              type="button"
+              className={side === "DOWN" ? "active" : ""}
+              onClick={() => setSide("DOWN")}
+            >
+              DOWN
+            </button>
+            <button
+              type="button"
+              className={side === "UP" ? "active" : ""}
+              onClick={() => setSide("UP")}
+            >
+              UP
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {!round ? (
+        <div className="notice">Waiting for a live round market to quote against.</div>
+      ) : !shield ? (
+        <div className="notice">Enter a size and entry to size the shield.</div>
+      ) : (
+        <>
+          <div className="grid quad">
+            <div>
+              <div className="label">Tickets ({side})</div>
+              <div className="value">{shield.tickets}</div>
+            </div>
+            <div>
+              <div className="label">Total debit (all-in)</div>
+              <div className="value">{(shield.exactGrossMicro / 1e6).toFixed(6)} mUSDC</div>
+            </div>
+            <div>
+              <div className="label">Max payout if {side} wins</div>
+              <div className="value">{shield.maxPayout.toFixed(2)} mUSDC</div>
+            </div>
+            <div>
+              <div className="label">All-in price / ticket</div>
+              <div className="value">{shield.ticketPrice.toFixed(6)}</div>
+            </div>
+          </div>
+
+          <div className="grid duo">
+            <div className="objective">
+              <div className="label">Bot objective — EV</div>
+              <div>
+                {shield.objectives.bot.formula}; break-even P({side}) ={" "}
+                <b>{shield.objectives.bot.breakEvenPercent?.toFixed(4)}%</b>
+              </div>
+            </div>
+            <div className="objective">
+              <div className="label">Hedger objective — risk</div>
+              <div>
+                premium {shield.objectives.hedger.premium.toFixed(2)} mUSDC · protected floor{" "}
+                <b>${shield.objectives.hedger.protectedFloorPrice.toFixed(2)}</b> (
+                {shield.objectives.hedger.protectedFloorDropPct.toFixed(2)}% below entry)
+              </div>
+            </div>
+          </div>
+
+          {shield.warnings.length > 0 && (
+            <ul className="warnings">
+              {shield.warnings.map((w) => (
+                <li key={w.code}>{w.message}</li>
+              ))}
+            </ul>
+          )}
+
+          <button
+            type="button"
+            className="primary"
+            disabled={shield.tickets <= 0}
+            onClick={() => {
+              if (!round) return;
+              onPrefill({
+                side: side === "DOWN" ? "DOWN" : "UP",
+                amountMusdc: shield.exactGrossMicro / 1e6,
+                minTokens: shield.tickets,
+                marketPda: round.pda,
+              });
+            }}
+          >
+            Size this trade in the live round
+          </button>
+          <p className="fine">
+            Prefills the trade panel with the exact gross input and a {shield.tickets}-token
+            minimum-output guard. The swap either delivers at least {shield.tickets} tokens or fails
+            — it never silently under-delivers.
+          </p>
+
+          {table && <pre className="table-pre">{table.text}</pre>}
+          <p className="fine">
+            Simulated: {HONESTY.simulated.join(", ")}. Excluded: {HONESTY.excluded.join(", ")}.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}

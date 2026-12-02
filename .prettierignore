@@ -6,6 +6,11 @@ out
 coverage
 *.log
 .cache
+**/e2e/.results
+**/e2e/test-results
+**/e2e/playwright-report
+**/test-results
+**/playwright-report
 .mlai
 packages/agent-lane/state
 packages/agent-lane/receipts
