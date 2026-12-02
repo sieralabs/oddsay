@@ -103,11 +103,15 @@ async function main() {
 
   // commitments never changed after A's fill; decisions cite the same hash
   assert.equal(readCanonicalHash(state.commitments.file), state.commitments.sha256);
-  const decisions = JSON.parse(readFileSync(state.decisions!.file, "utf8")) as {
-    commitmentsSha256: string;
-  };
-  assert.equal(decisions.commitmentsSha256, state.commitments.sha256);
-  assert.equal(readCanonicalHash(state.decisions!.file), state.decisions!.sha256);
+  if (state.decisions) {
+    const decisions = JSON.parse(readFileSync(state.decisions.file, "utf8")) as {
+      commitmentsSha256: string;
+    };
+    assert.equal(decisions.commitmentsSha256, state.commitments.sha256);
+    assert.equal(readCanonicalHash(state.decisions.file), state.decisions.sha256);
+  } else {
+    assert.equal(state.decisionB, null, "only an expired no-op may omit the decisions file");
+  }
 
   // score separation
   const scores = receipt.scores as {
