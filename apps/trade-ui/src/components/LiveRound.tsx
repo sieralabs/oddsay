@@ -98,7 +98,9 @@ export default function LiveRound({
             </div>
             <div>
               <div className="label">Rule</div>
-              <div className="value small">UP if close ≥ open · tie → UP</div>
+              <div className="value small">
+                {round.oddsayRound ? "UP if close ≥ open · tie → UP" : "unverified custom market"}
+              </div>
             </div>
           </div>
 

@@ -148,7 +148,8 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
   expect(drift).toBeLessThan(0.03);
   expect(q.fee).toBe(Math.floor((BUY_MUSDC * 1_000_000 * 200) / 10_000));
 
-  // 4. Buy UP in one tap.
+  // 4. Buy UP in one tap after explicitly acknowledging the custom e2e market.
+  await page.getByLabel(/unverified custom devnet market/).check();
   await page.getByRole("button", { name: "Buy UP" }).click();
   const receipt = page.locator(".receipt");
   await expect(receipt).toBeVisible({ timeout: 180_000 });

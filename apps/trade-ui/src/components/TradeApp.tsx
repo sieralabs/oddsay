@@ -119,6 +119,7 @@ export default function TradeApp() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [reconciliationPending, setReconciliationPending] = useState(false);
+  const [customMarketAccepted, setCustomMarketAccepted] = useState(false);
   const polling = useRef(false);
   const walletMutationBusy = useRef(false);
   const walletRefreshNeeded = useRef(false);
@@ -134,6 +135,10 @@ export default function TradeApp() {
     const id = setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    setCustomMarketAccepted(false);
+  }, [override]);
 
   useEffect(() => {
     claimScanSeq.current += 1;
@@ -335,7 +340,7 @@ export default function TradeApp() {
 
   const activeRound = useMemo(() => {
     const live = rounds.filter((v) => !v.state.resolved && v.state.secondsLeft > 0);
-    if (override) return live.find((v) => v.directLink && v.oddsayRound) ?? null;
+    if (override) return live.find((v) => v.directLink) ?? null;
     return live.find((v) => v.oddsayRound) ?? null;
   }, [rounds, override]);
 
@@ -575,11 +580,25 @@ export default function TradeApp() {
         </p>
       </header>
 
-      {override && (
+      {override && activeRound?.directLink && !activeRound.oddsayRound && (
+        <div className="banner error-text">
+          Direct market view (?market= link): this is not a verified ODDSAY 15-minute round. The
+          authority, window, and outcome rule are not the production ODDSAY rule; minimum-output
+          protection does not verify the market itself.
+          <label className="fine" style={{ display: "block", marginTop: 8 }}>
+            <input
+              type="checkbox"
+              checked={customMarketAccepted}
+              onChange={(e) => setCustomMarketAccepted(e.target.checked)}
+            />{" "}
+            I understand this is an unverified custom devnet market.
+          </label>
+        </div>
+      )}
+      {override && activeRound?.oddsayRound && (
         <div className="banner">
-          Direct market view (?market= link): the market is shown only when it passes the same
-          ODDSAY builder and 15-minute round checks as discovery. Elements stay labelled LIVE vs
-          REPLAY.
+          Direct market view (?market= link): this market passes the same ODDSAY builder and
+          15-minute round checks as discovery.
         </div>
       )}
 
@@ -606,7 +625,11 @@ export default function TradeApp() {
           busy={buyBusy}
           onBuy={buy}
           disabled={
-            status !== "ready" || !walletClient || claimBusy !== null || reconciliationPending
+            status !== "ready" ||
+            !walletClient ||
+            claimBusy !== null ||
+            reconciliationPending ||
+            (activeRound?.directLink === true && !activeRound.oddsayRound && !customMarketAccepted)
           }
           error={actionError}
           updatedAt={updatedAt}
