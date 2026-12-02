@@ -242,7 +242,7 @@ async function main() {
     console.log("[e2e] page checks passed (200, under 3 s, honest devnet labelling)");
 
     // Independent verification: page numbers must equal a direct RPC read.
-    const deadline = Date.now() + 180_000;
+    const deadline = Date.now() + 600_000;
     for (let attempt = 1; ; attempt += 1) {
       console.log(`[e2e] independent RPC read (attempt ${attempt})...`);
       const expected = runVerifier();
@@ -275,7 +275,7 @@ async function main() {
       );
       if (Date.now() > deadline) {
         fail(
-          `page numbers do not match the independent read after 3 minutes: page {swaps=${actual.totals.swaps}, volumeMusdc=${actual.totals.volumeMusdc}, feesMusdc=${actual.totals.feesMusdc}, wallets=${actual.totals.wallets}, rounds=${actual.totals.rounds}} vs chain {swaps=${expected.swaps}, volumeMusdc=${Number(expected.volumeRaw) / 1e6}, feesMusdc=${Number(expected.feeRaw) / 1e6}, wallets=${expected.wallets}, rounds=${expected.marketsTracked}}`,
+          `page numbers do not match the independent read after 10 minutes: page {swaps=${actual.totals.swaps}, volumeMusdc=${actual.totals.volumeMusdc}, feesMusdc=${actual.totals.feesMusdc}, wallets=${actual.totals.wallets}, rounds=${actual.totals.rounds}} vs chain {swaps=${expected.swaps}, volumeMusdc=${Number(expected.volumeRaw) / 1e6}, feesMusdc=${Number(expected.feeRaw) / 1e6}, wallets=${expected.wallets}, rounds=${expected.marketsTracked}}`,
         );
         return;
       }

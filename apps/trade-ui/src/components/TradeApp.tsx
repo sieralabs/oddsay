@@ -783,7 +783,7 @@ export default function TradeApp() {
         }
         try {
           const recent = await connection.getSignaturesForAddress(new PublicKey(current.wallet), {
-            limit: 20,
+            limit: 100,
           });
           let matchedSignature: string | null = null;
           for (const entry of recent) {
@@ -792,7 +792,13 @@ export default function TradeApp() {
               commitment: "confirmed",
               maxSupportedTransactionVersion: 0,
             });
-            const mentionsMarket = tx?.transaction.message.accountKeys.some(
+            if (!tx) {
+              setActionError(
+                `Could not inspect candidate transaction ${entry.signature} yet; recovery stays locked until metadata is available.`,
+              );
+              return;
+            }
+            const mentionsMarket = tx.transaction.message.accountKeys.some(
               (account) => account.pubkey.toBase58() === current.market,
             );
             if (mentionsMarket) {
