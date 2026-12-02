@@ -498,9 +498,25 @@ function writeStoredReceipts(wallet: string, receipts: TxReceipt[]): boolean {
 function appendStoredReceipt(
   wallet: string,
   receipt: TxReceipt,
+  displayedReceipts: TxReceipt[],
 ): { receipts: TxReceipt[]; persisted: boolean } {
-  const next = [receipt, ...loadStoredReceipts(wallet)].slice(0, 5);
+  const seen = new Set<string>();
+  const next: TxReceipt[] = [];
+  for (const item of [receipt, ...displayedReceipts, ...loadStoredReceipts(wallet)]) {
+    if (seen.has(item.signature)) continue;
+    seen.add(item.signature);
+    next.push(item);
+    if (next.length === 5) break;
+  }
   return { receipts: next, persisted: writeStoredReceipts(wallet, next) };
+}
+
+function receiptPersistenceOutcome(signature: string): { message: string; signature: string } {
+  return {
+    message:
+      "Transaction confirmed, but this browser could not persist the receipt for reload recovery. Save the signature before leaving this page.",
+    signature,
+  };
 }
 
 function recoveryOutcomeKey(wallet: string): string {
@@ -628,6 +644,11 @@ export default function TradeApp() {
   const claimScanSeq = useRef(0);
   const publicKeyRef = useRef(publicKey);
   const roundsRef = useRef(rounds);
+  const receiptsRef = useRef(receipts);
+
+  useEffect(() => {
+    receiptsRef.current = receipts;
+  }, [receipts]);
 
   useEffect(() => {
     publicKeyRef.current = publicKey;
@@ -1029,15 +1050,15 @@ export default function TradeApp() {
           matchesExpectation: receipt.shield.matchesExpectation,
           at: Date.now(),
         };
-        const storedReceipt = appendStoredReceipt(walletAtStart.toBase58(), txReceipt);
+        const storedReceipt = appendStoredReceipt(
+          walletAtStart.toBase58(),
+          txReceipt,
+          receiptsRef.current,
+        );
         if (!isCurrentWallet()) return;
         setReceipts(storedReceipt.receipts);
         if (!storedReceipt.persisted) {
-          setRecoveryNotice({
-            message:
-              "Transaction confirmed, but this browser could not persist the receipt for reload recovery. Save the signature before leaving this page.",
-            signature: signature as string,
-          });
+          setRecoveryNotice(receiptPersistenceOutcome(signature as string));
         }
         if (guardForBuy) {
           setGuard((current) => (current === guardForBuy ? null : current));
@@ -1046,12 +1067,16 @@ export default function TradeApp() {
         if (!isCurrentWallet()) return;
         walletRefreshNeeded.current = !swapRefreshed;
         setReconciliationPending(!swapRefreshed);
-        if (
-          swapRefreshed &&
-          storedReceipt.persisted &&
-          clearUncertainTx(recoveryId, walletAtStart.toBase58())
-        ) {
-          setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+        if (swapRefreshed) {
+          if (!storedReceipt.persisted) {
+            writeStoredRecoveryOutcome(
+              walletAtStart.toBase58(),
+              receiptPersistenceOutcome(signature as string),
+            );
+          }
+          if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
+            setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+          }
         }
       } catch (e) {
         const captured = activeIntentRef.current;
@@ -1213,26 +1238,30 @@ export default function TradeApp() {
           receivedMicro: received,
           at: Date.now(),
         };
-        const storedReceipt = appendStoredReceipt(walletAtStart.toBase58(), txReceipt);
+        const storedReceipt = appendStoredReceipt(
+          walletAtStart.toBase58(),
+          txReceipt,
+          receiptsRef.current,
+        );
         if (!isCurrentWallet()) return;
         setReceipts(storedReceipt.receipts);
         if (!storedReceipt.persisted) {
-          setRecoveryNotice({
-            message:
-              "Transaction confirmed, but this browser could not persist the receipt for reload recovery. Save the signature before leaving this page.",
-            signature: signature as string,
-          });
+          setRecoveryNotice(receiptPersistenceOutcome(signature as string));
         }
         const claimRefreshed = await refreshAll();
         if (!isCurrentWallet()) return;
         walletRefreshNeeded.current = !claimRefreshed;
         setReconciliationPending(!claimRefreshed);
-        if (
-          claimRefreshed &&
-          storedReceipt.persisted &&
-          clearUncertainTx(recoveryId, walletAtStart.toBase58())
-        ) {
-          setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+        if (claimRefreshed) {
+          if (!storedReceipt.persisted) {
+            writeStoredRecoveryOutcome(
+              walletAtStart.toBase58(),
+              receiptPersistenceOutcome(signature as string),
+            );
+          }
+          if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
+            setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+          }
         }
       } catch (e) {
         const captured = activeIntentRef.current;
