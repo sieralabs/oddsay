@@ -57,6 +57,7 @@ import ReceiptCard from "@/components/ReceiptCard";
 import ClaimPanel from "@/components/ClaimPanel";
 import PerpShieldPanel from "@/components/PerpShieldPanel";
 import ReplayPanel from "@/components/ReplayPanel";
+import ShowcaseSections from "@/components/ShowcaseSections";
 
 const TRADED_KEY = "oddsay-traded-markets";
 const UNCERTAIN_TX_KEY = "oddsay-uncertain-transaction";
@@ -1636,10 +1637,11 @@ export default function TradeApp() {
           </a>
 
           <nav className="topbar-nav" aria-label="Workspace sections">
-            <a href="#live-round">Trade</a>
-            <a href="#perp-shield">Perp Shield</a>
-            <a href="#claim-panel">Claim</a>
-            <a href="#replay-panel">Decision Proof</a>
+            <a href="#live-desk">Terminal</a>
+            <a href="#pillars">Architecture</a>
+            <a href="#how-it-works">Workflow</a>
+            <a href="#demo">Demo</a>
+            <a href="#faq">FAQ</a>
             <a href="https://oddsay.sieralabs.com/stats" target="_blank" rel="noreferrer noopener">
               Stats ↗
             </a>
@@ -1647,237 +1649,285 @@ export default function TradeApp() {
 
           <div className="topbar-meta">
             <span className="clock-pill" title="Next 15-minute UTC round boundary">
-              <span className="live-dot" aria-hidden="true" />
+              <span className={`live-dot ${activeRound ? "" : "warn"}`} aria-hidden="true" />
               {formatCountdown(nextRoundHint)}
             </span>
           </div>
         </header>
 
-        <section className="hero-deck" id="top">
-          <div className="hero">
-            <span className="hero-eyebrow">
-              <span className="live-dot" aria-hidden="true" />
-              SOL/USD · 15-minute rounds · PREDICT pm-AMM · Pyth oracle
-            </span>
-            <h1>
-              ODDSAY <span className="serif-it grad-text">protection markets</span>
-            </h1>
-            <p className="tagline">
-              15-minute SOL/USD rounds on Solana devnet with fee-aware quotes, Perp Shield hedging,
-              and Pyth settlement proof.
-            </p>
+        <section className="hero-stage" id="top">
+          <span className="hero-eyebrow">
+            <span className="live-dot" aria-hidden="true" />
+            SOL/USD · 15-Minute UTC Prediction Markets · Pyth Oracle
+          </span>
+          <h1>
+            ODDSAY{" "}
+            <span className="hero-core-badge" aria-hidden="true">
+              <svg viewBox="0 0 32 32">
+                <circle cx="16" cy="16" r="9.5" fill="none" stroke="#5eead4" strokeWidth="2.4" />
+                <path d="M16 6.5 A9.5 9.5 0 0 1 25.5 16 L16 16 Z" fill="#d6adf2" />
+              </svg>
+            </span>{" "}
+            <span className="serif-it grad-text">protection markets</span>
+          </h1>
+          <p className="tagline">
+            Hedge simulated SOL perpetual exposure in deterministic 15-minute rounds on Solana
+            devnet — fixed all-in pm-AMM quotes upfront, browser burner ready, and verifiable Pyth
+            settlement proof on every round.
+          </p>
+          <div className="hero-ctas">
+            <a className="cta-primary" href="#live-desk">
+              Open Trading Terminal ↓
+            </a>
+            <a className="cta-secondary" href="#how-it-works">
+              How It Works
+            </a>
+            <a className="cta-secondary" href="#demo">
+              Demo &amp; Walkthroughs
+            </a>
+            <a className="cta-secondary" href="#faq">
+              FAQ
+            </a>
           </div>
-          <div className="epoch-widget" aria-label="Current 15-minute UTC epoch telemetry">
-            <div className="epoch-head">
-              <span className="epoch-status">
-                <span className={`live-dot ${activeRound ? "" : "warn"}`} aria-hidden="true" />
-                {activeRound ? "On-chain round active" : "Awaiting keeper init"}
-              </span>
-              <span className="badge net">UTC 900s</span>
-            </div>
-            <div className="epoch-row">
-              <span className="epoch-window">
-                {roundWindowLabel(roundWindow.T, roundWindow.endTs)}
-              </span>
-              <span className="epoch-count">{formatCountdown(nextRoundHint)}</span>
-            </div>
-            <div className="epoch-track" aria-hidden="true">
-              <div
-                className="epoch-fill"
-                style={{
-                  width: `${Math.min(
-                    100,
-                    Math.max(4, ((ROUND_SECS - nextRoundHint) / ROUND_SECS) * 100),
-                  ).toFixed(1)}%`,
-                }}
-              />
-            </div>
+          <div className="hero-facts">
+            <span>Rounds open :00 / :15 / :30 / :45 UTC</span>
+            <span className="dot-sep" aria-hidden="true">
+              ·
+            </span>
+            <span>Zero wallet install ($0 devnet mUSDC)</span>
+            <span className="dot-sep" aria-hidden="true">
+              ·
+            </span>
+            <span>2% fee shown upfront · 0% claim fee</span>
           </div>
         </section>
 
-        {overridePda &&
-          activeRound &&
-          activeRound.pda === overridePda &&
-          !activeRound.oddsayRound && (
-            <div className="banner error-text">
-              Direct market view (?market= link): this is not a verified ODDSAY 15-minute round. The
-              authority, window, and outcome rule are not the production ODDSAY rule; minimum-output
-              protection does not verify the market itself. Market {activeRound.pda}; authority{" "}
-              {activeRound.account.authority.toBase58()}.
-              <label className="fine" style={{ display: "block", marginTop: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={isCustomMarketConsentValid(activeRound, acceptedCustomMarket)}
-                  onChange={(e) =>
-                    setAcceptedCustomMarket(
-                      e.target.checked
-                        ? {
-                            market: activeRound.pda,
-                            authority: activeRound.account.authority.toBase58(),
-                          }
-                        : null,
-                    )
-                  }
-                />{" "}
-                I understand this is an unverified custom devnet market.
-              </label>
+        <div className="workstation-frame" id="live-desk">
+          <div className="ws-chrome">
+            <div className="ws-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
             </div>
-          )}
-        {overridePda &&
-          activeRound &&
-          activeRound.pda === overridePda &&
-          activeRound.oddsayRound && (
-            <div className="banner">
-              Direct market view (?market= link): this market passes the same ODDSAY builder and
-              15-minute round checks as discovery.
+            <span className="ws-tab">
+              <span className={`live-dot ${activeRound ? "" : "warn"}`} aria-hidden="true" />
+              oddsay.devnet — PREDICT pm-AMM
+            </span>
+            <div className="ws-chrome-nav">
+              <a href="#live-round">Current Round</a>
+              <a href="#perp-shield">Perp Shield</a>
+              <a href="#claim-panel">Claim</a>
+              <a href="#replay-panel">Decision Proof</a>
             </div>
-          )}
+            <div className="ws-epoch" aria-label="Current 15-minute UTC epoch telemetry">
+              <span className="ws-epoch-label">
+                {activeRound ? "ACTIVE ROUND" : "STANDBY · NEXT EPOCH"}
+              </span>
+              <span className="mono ws-epoch-win">
+                {roundWindowLabel(roundWindow.T, roundWindow.endTs)}
+              </span>
+              <span className="mono ws-epoch-time">{formatCountdown(nextRoundHint)}</span>
+              <div className="ws-epoch-bar" aria-hidden="true">
+                <div
+                  className="ws-epoch-fill"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.max(4, ((ROUND_SECS - nextRoundHint) / ROUND_SECS) * 100),
+                    ).toFixed(1)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+          <div className="ws-body">
+            {overridePda &&
+              activeRound &&
+              activeRound.pda === overridePda &&
+              !activeRound.oddsayRound && (
+                <div className="banner error-text">
+                  Direct market view (?market= link): this is not a verified ODDSAY 15-minute round.
+                  The authority, window, and outcome rule are not the production ODDSAY rule;
+                  minimum-output protection does not verify the market itself. Market{" "}
+                  {activeRound.pda}; authority {activeRound.account.authority.toBase58()}.
+                  <label className="fine" style={{ display: "block", marginTop: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={isCustomMarketConsentValid(activeRound, acceptedCustomMarket)}
+                      onChange={(e) =>
+                        setAcceptedCustomMarket(
+                          e.target.checked
+                            ? {
+                                market: activeRound.pda,
+                                authority: activeRound.account.authority.toBase58(),
+                              }
+                            : null,
+                        )
+                      }
+                    />{" "}
+                    I understand this is an unverified custom devnet market.
+                  </label>
+                </div>
+              )}
+            {overridePda &&
+              activeRound &&
+              activeRound.pda === overridePda &&
+              activeRound.oddsayRound && (
+                <div className="banner">
+                  Direct market view (?market= link): this market passes the same ODDSAY builder and
+                  15-minute round checks as discovery.
+                </div>
+              )}
 
-        {uncertainTx && buyBusy === null && claimBusy === null && (
-          <div className="banner error-text">
-            A previous {uncertainTx.kind} submission
-            {publicKey && uncertainTx.wallet !== publicKey.toBase58()
-              ? ` for wallet ${shortAddress(uncertainTx.wallet)}`
-              : ""}{" "}
-            may have been broadcast before the app could confirm it. Further buys and claims are
-            locked until you verify the wallet history.
-            {uncertainTx.signature && (
-              <>
-                {" "}
-                Check transaction{" "}
-                <a
-                  href={`https://solscan.io/tx/${uncertainTx.signature}?cluster=devnet`}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                >
-                  {uncertainTx.signature.slice(0, 8)}…
-                </a>
-                .
-              </>
+            {uncertainTx && buyBusy === null && claimBusy === null && (
+              <div className="banner error-text">
+                A previous {uncertainTx.kind} submission
+                {publicKey && uncertainTx.wallet !== publicKey.toBase58()
+                  ? ` for wallet ${shortAddress(uncertainTx.wallet)}`
+                  : ""}{" "}
+                may have been broadcast before the app could confirm it. Further buys and claims are
+                locked until you verify the wallet history.
+                {uncertainTx.signature && (
+                  <>
+                    {" "}
+                    Check transaction{" "}
+                    <a
+                      href={`https://solscan.io/tx/${uncertainTx.signature}?cluster=devnet`}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                    >
+                      {uncertainTx.signature.slice(0, 8)}…
+                    </a>
+                    .
+                  </>
+                )}
+                {actionError && <div className="fine">{actionError}</div>}
+                <button type="button" className="ghost" onClick={() => void acknowledgeUncertain()}>
+                  I verified the outcome — unlock trading
+                </button>
+              </div>
             )}
-            {actionError && <div className="fine">{actionError}</div>}
-            <button type="button" className="ghost" onClick={() => void acknowledgeUncertain()}>
-              I verified the outcome — unlock trading
-            </button>
-          </div>
-        )}
 
-        {!uncertainTx && recoveryNotice && (
-          <div className="banner">
-            {recoveryNotice.message}
-            {recoveryNotice.signature && (
-              <>
-                {" "}
-                <a
-                  href={`https://solscan.io/tx/${recoveryNotice.signature}?cluster=devnet`}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                >
-                  {recoveryNotice.signature.slice(0, 8)}…
-                </a>
-              </>
-            )}{" "}
-            <button type="button" className="ghost" onClick={() => setRecoveryNotice(null)}>
-              Dismiss
-            </button>
-          </div>
-        )}
+            {!uncertainTx && recoveryNotice && (
+              <div className="banner">
+                {recoveryNotice.message}
+                {recoveryNotice.signature && (
+                  <>
+                    {" "}
+                    <a
+                      href={`https://solscan.io/tx/${recoveryNotice.signature}?cluster=devnet`}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                    >
+                      {recoveryNotice.signature.slice(0, 8)}…
+                    </a>
+                  </>
+                )}{" "}
+                <button type="button" className="ghost" onClick={() => setRecoveryNotice(null)}>
+                  Dismiss
+                </button>
+              </div>
+            )}
 
-        <WalletBar
-          status={status}
-          error={burner.error}
-          address={publicKey ? publicKey.toBase58() : null}
-          sol={burner.balances?.sol ?? null}
-          usdc={burner.balances?.usdc ?? null}
-          onReset={resetWallet}
-          exportKey={burner.exportKey}
-          archivedKeys={burner.archivedKeys}
-          onRestoreArchived={restoreArchivedWallet}
-          resetError={resetError}
-          unclassifiedTokenCount={unclassifiedTokenCount}
-          resetDisabled={
-            buyBusy !== null ||
-            claimBusy !== null ||
-            resetBusy ||
-            reconciliationPending ||
-            uncertainTx !== null ||
-            claimable.length > 0 ||
-            hasHeldPositions ||
-            claimScanState !== "ok"
-          }
-          restoreDisabled={
-            buyBusy !== null ||
-            claimBusy !== null ||
-            resetBusy ||
-            reconciliationPending ||
-            uncertainTx !== null ||
-            claimScanState !== "ok"
-          }
-        />
+            <WalletBar
+              status={status}
+              error={burner.error}
+              address={publicKey ? publicKey.toBase58() : null}
+              sol={burner.balances?.sol ?? null}
+              usdc={burner.balances?.usdc ?? null}
+              onReset={resetWallet}
+              exportKey={burner.exportKey}
+              archivedKeys={burner.archivedKeys}
+              onRestoreArchived={restoreArchivedWallet}
+              resetError={resetError}
+              unclassifiedTokenCount={unclassifiedTokenCount}
+              resetDisabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null ||
+                claimable.length > 0 ||
+                hasHeldPositions ||
+                claimScanState !== "ok"
+              }
+              restoreDisabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null ||
+                claimScanState !== "ok"
+              }
+            />
 
-        {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
+            {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
 
-        <div className="cockpit">
-          <div className="cockpit-main">
-            <div id="live-round">
-              <LiveRound
-                round={activeRound}
-                roundWindow={roundWindow}
-                nowSecs={nowSecs}
-                strike={strike}
-                amountStr={amountStr}
-                onAmountChange={onAmountChange}
-                minTokensGuard={activeGuard}
-                busy={buyBusy}
-                onBuy={buy}
-                disabled={
-                  status !== "ready" ||
-                  !walletClient ||
-                  claimBusy !== null ||
-                  resetBusy ||
-                  reconciliationPending ||
-                  uncertainTx !== null ||
-                  (activeRound !== null &&
-                    !isCustomMarketConsentValid(activeRound, acceptedCustomMarket))
-                }
-                error={uncertainTx ? null : actionError}
-                updatedAt={updatedAt}
-              />
-            </div>
+            <div className="cockpit">
+              <div className="cockpit-main">
+                <div id="live-round">
+                  <LiveRound
+                    round={activeRound}
+                    roundWindow={roundWindow}
+                    nowSecs={nowSecs}
+                    strike={strike}
+                    amountStr={amountStr}
+                    onAmountChange={onAmountChange}
+                    minTokensGuard={activeGuard}
+                    busy={buyBusy}
+                    onBuy={buy}
+                    disabled={
+                      status !== "ready" ||
+                      !walletClient ||
+                      claimBusy !== null ||
+                      resetBusy ||
+                      reconciliationPending ||
+                      uncertainTx !== null ||
+                      (activeRound !== null &&
+                        !isCustomMarketConsentValid(activeRound, acceptedCustomMarket))
+                    }
+                    error={uncertainTx ? null : actionError}
+                    updatedAt={updatedAt}
+                  />
+                </div>
 
-            {receipts.map((r) => (
-              <ReceiptCard key={r.signature} receipt={r} />
-            ))}
+                {receipts.map((r) => (
+                  <ReceiptCard key={r.signature} receipt={r} />
+                ))}
 
-            <div id="perp-shield">
-              <PerpShieldPanel round={activeRound} strike={strike} onPrefill={onPrefill} />
-            </div>
-          </div>
+                <div id="perp-shield">
+                  <PerpShieldPanel round={activeRound} strike={strike} onPrefill={onPrefill} />
+                </div>
+              </div>
 
-          <div className="cockpit-side">
-            <div id="claim-panel">
-              <ClaimPanel
-                positions={claimable}
-                scanState={claimScanState}
-                busyPda={claimBusy}
-                disabled={
-                  buyBusy !== null ||
-                  resetBusy ||
-                  status === "funding" ||
-                  reconciliationPending ||
-                  uncertainTx !== null
-                }
-                error={claimError}
-                receipts={receipts}
-                onClaim={claim}
-              />
-            </div>
+              <div className="cockpit-side">
+                <div id="claim-panel">
+                  <ClaimPanel
+                    positions={claimable}
+                    scanState={claimScanState}
+                    busyPda={claimBusy}
+                    disabled={
+                      buyBusy !== null ||
+                      resetBusy ||
+                      status === "funding" ||
+                      reconciliationPending ||
+                      uncertainTx !== null
+                    }
+                    error={claimError}
+                    receipts={receipts}
+                    onClaim={claim}
+                  />
+                </div>
 
-            <div id="replay-panel">
-              <ReplayPanel records={records} onChainResolved={resolvedRounds} />
+                <div id="replay-panel">
+                  <ReplayPanel records={records} onChainResolved={resolvedRounds} />
+                </div>
+              </div>
             </div>
           </div>
         </div>
+
+        <ShowcaseSections />
 
         <footer className="footer">
           <p className="fine">
@@ -1886,9 +1936,7 @@ export default function TradeApp() {
             with missing oracle data stay PENDING.
           </p>
           <p className="fine">
-            Next round opens in {nextRoundHint}s · markets every 15 minutes at UTC boundaries.
-          </p>
-          <p className="fine">
+            Next round opens in {nextRoundHint}s · markets every 15 minutes at UTC boundaries ·{" "}
             <a href="https://github.com/sieralabs/oddsay" target="_blank" rel="noreferrer noopener">
               github.com/sieralabs/oddsay
             </a>
