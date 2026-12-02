@@ -57,6 +57,7 @@ interface TradedMarket {
 }
 
 interface UncertainTransaction {
+  id: string;
   wallet: string;
   market: string;
   kind: "swap" | "claim";
@@ -92,11 +93,14 @@ function writeUncertainTx(record: UncertainTransaction) {
   }
 }
 
-function clearUncertainTx() {
+function clearUncertainTx(expectedId?: string): boolean {
   try {
+    if (expectedId !== undefined && readUncertainTx()?.id !== expectedId) return false;
     localStorage.removeItem(UNCERTAIN_TX_KEY);
+    return true;
   } catch {
     // callers still clear their in-memory lock after explicit completion
+    return true;
   }
 }
 
@@ -453,6 +457,7 @@ export default function TradeApp() {
       setActionError(null);
       let signature: string | null = null;
       let submissionStarted = false;
+      const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const guardForBuy = activeGuard;
       try {
         const q = quoteSwap(activeRound.account, direction, amountIn);
@@ -465,6 +470,7 @@ export default function TradeApp() {
         // broadcast/confirmation window still leaves the position discoverable.
         rememberTraded(activeRound.pda);
         writeUncertainTx({
+          id: recoveryId,
           wallet: publicKey.toBase58(),
           market: activeRound.pda,
           kind: "swap",
@@ -484,8 +490,7 @@ export default function TradeApp() {
           { mUsdc: 0n, tickets: ticketDelta },
           q.out / 1e6,
         );
-        clearUncertainTx();
-        setUncertainTx(null);
+        if (clearUncertainTx(recoveryId)) setUncertainTx(null);
         if (!isCurrentWallet()) return;
         setReceipts((prev) =>
           [
@@ -526,6 +531,7 @@ export default function TradeApp() {
         );
         if (signature || submissionStarted) {
           const uncertain: UncertainTransaction = {
+            id: recoveryId,
             wallet: publicKey.toBase58(),
             market: activeRound.pda,
             kind: "swap",
@@ -575,8 +581,10 @@ export default function TradeApp() {
       setClaimError(null);
       let signature: string | null = null;
       let submissionStarted = false;
+      const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
         writeUncertainTx({
+          id: recoveryId,
           wallet: publicKey.toBase58(),
           market: p.pda,
           kind: "claim",
@@ -587,8 +595,7 @@ export default function TradeApp() {
         signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
         const deltas = await transactionTokenDeltas(connection, signature, publicKey, [MUSDC_MINT]);
         const received = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
-        clearUncertainTx();
-        setUncertainTx(null);
+        if (clearUncertainTx(recoveryId)) setUncertainTx(null);
         if (!isCurrentWallet()) return;
         setReceipts((prev) =>
           [
@@ -622,6 +629,7 @@ export default function TradeApp() {
         );
         if (signature || submissionStarted) {
           const uncertain: UncertainTransaction = {
+            id: recoveryId,
             wallet: publicKey.toBase58(),
             market: p.pda,
             kind: "claim",
@@ -648,7 +656,9 @@ export default function TradeApp() {
     if (!uncertainTx) return;
     if (uncertainTx.signature) {
       try {
-        const status = await connection.getSignatureStatus(uncertainTx.signature);
+        const status = await connection.getSignatureStatus(uncertainTx.signature, {
+          searchTransactionHistory: true,
+        });
         if (!status?.value) {
           setActionError(
             `Transaction ${uncertainTx.signature} is not visible on chain yet; trading stays locked until the outcome can be checked.`,
@@ -662,8 +672,9 @@ export default function TradeApp() {
         return;
       }
     }
-    clearUncertainTx();
-    setUncertainTx(null);
+    if (clearUncertainTx(uncertainTx.id)) {
+      setUncertainTx((current) => (current?.id === uncertainTx.id ? null : current));
+    }
   }, [uncertainTx, connection]);
 
   const onPrefill = useCallback(
