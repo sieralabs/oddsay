@@ -1,0 +1,78 @@
+"use client";
+/**
+ * Receipt card: what a confirmed swap or claim actually did, computed from
+ * wallet and token deltas (not from the quote's promise), with a Solscan
+ * devnet link for every transaction.
+ */
+import { formatMusdc } from "@/lib/rounds";
+import { solscanTx } from "@/lib/receipt";
+import type { TxReceipt } from "@/lib/views";
+
+export default function ReceiptCard({ receipt }: { receipt: TxReceipt }) {
+  const isSwap = receipt.kind === "swap";
+  return (
+    <section className="card receipt" aria-label="Transaction receipt">
+      <div className="card-title">
+        {isSwap ? "Buy receipt" : "Claim receipt"} <span className="badge live">LIVE</span>
+        <span className="badge ok">CONFIRMED</span>
+      </div>
+      <div className="grid trio">
+        {isSwap ? (
+          <>
+            <div>
+              <div className="label">Expected tokens ({receipt.side})</div>
+              <div className="value">{formatMusdc(receipt.expectedTokensMicro ?? 0)}</div>
+            </div>
+            <div>
+              <div className="label">Minimum accepted</div>
+              <div className="value">{formatMusdc(receipt.minTokensMicro ?? 0)}</div>
+            </div>
+            <div>
+              <div className="label">Tokens received</div>
+              <div className="value">
+                {receipt.actualTokens.toFixed(6)}
+                {receipt.matchesExpectation === false && (
+                  <span className="pending"> (differs from expectation)</span>
+                )}
+              </div>
+            </div>
+            <div>
+              <div className="label">Total debit</div>
+              <div className="value">{formatMusdc(receipt.debitMicro ?? 0n)} mUSDC</div>
+            </div>
+            <div>
+              <div className="label">Fee (2% USDC leg)</div>
+              <div className="value">{formatMusdc(receipt.feeMicro ?? 0)}</div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <div className="label">Tickets claimed</div>
+              <div className="value">{receipt.actualTokens.toFixed(6)}</div>
+            </div>
+            <div>
+              <div className="label">Expected payout</div>
+              <div className="value">{(receipt.payoutMusdc ?? 0).toFixed(2)} mUSDC</div>
+            </div>
+            <div>
+              <div className="label">mUSDC received</div>
+              <div className="value">{formatMusdc(receipt.receivedMicro ?? 0n)}</div>
+            </div>
+          </>
+        )}
+      </div>
+      <p className="fine">
+        Receipt computed from your wallet's before/after balances and the confirmed transaction.
+      </p>
+      <a
+        className="solscan"
+        href={solscanTx(receipt.signature)}
+        target="_blank"
+        rel="noreferrer noopener"
+      >
+        View transaction on Solscan (devnet) ↗
+      </a>
+    </section>
+  );
+}

@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "fixtureNote": "Illustrative replay fixture bundled with the trade UI. Numbers are examples for the REPLAY panel only; they are not live oracle data and not presented as live. Wire ODDSAY_ROUNDS_FILE or ODDSAY_ROUNDS_URL to the round engine's records to show real rounds.",
+  "rounds": [
+    {
+      "roundId": 1995725,
+      "kind": "round",
+      "T": 1796152500,
+      "endTs": 1796153400,
+      "marketId": 19957250,
+      "market": "DRAkEwLp5UrSPVKXwcRtmydDvsNkChErH8qxGVyvpNBK",
+      "name": "ODDSAY SOL/USD 15m 2026-12-01T17:15:00Z",
+      "status": "resolved",
+      "winner": "yes",
+      "open": {
+        "source": "replay-fixture",
+        "priceRaw": "7302204357",
+        "confRaw": "70123",
+        "expo": -8,
+        "priceDecimal": "73.02204357",
+        "publishTime": 1796152508,
+        "prevPublishTime": 1796152471,
+        "feedId": "0ef7f1d4a559e8a2a5ee9c0e0a7a9d4c3b2a190d3e7a9f0c1b2d3e4f5a6b7c8d",
+        "account": "EviQoPnJmLKzhW4vQXKfLKoPvYnLKZqHBLzsTLNfvNL",
+        "slot": 335000111,
+        "accountSha256": "fixture",
+        "fetchedAt": 1796152510
+      },
+      "close": {
+        "source": "replay-fixture",
+        "priceRaw": "7310341288",
+        "confRaw": "68455",
+        "expo": -8,
+        "priceDecimal": "73.10341288",
+        "publishTime": 1796153404,
+        "prevPublishTime": 1796153370,
+        "feedId": "0ef7f1d4a559e8a2a5ee9c0e0a7a9d4c3b2a190d3e7a9f0c1b2d3e4f5a6b7c8d",
+        "account": "FkYqPmLzZTsXTsqWwzmyxdKQbPqY2UScRZLLFzpRRzNM",
+        "slot": 335010222,
+        "accountSha256": "fixture",
+        "fetchedAt": 1796153410
+      },
+      "seedRaw": "10000000",
+      "tradeSignatures": [
+        "5hZEqvPXTFyEcMZMCPTuWVN4RcJBoXKuEVnUEJNhSBWhowJDHYazyxCvVRQSCMAJJsPzBKmXhpYPGgqYSYbtJSjk"
+      ],
+      "resolveSignature": "4cYEqvPXTFyEcMZMCPTuWVN4RcJBoXKuEVnUEJNhSBWhowJDHYazyxCvVRQSCMAJJsPzBKmXhpYPGgqYSYbtJSjk",
+      "claimSignature": "3dZEqvPXTFyEcMZMCPTuWVN4RcJBoXKuEVnUEJNhSBWhowJDHYazyxCvVRQSCMAJJsPzBKmXhpYPGgqYSYbtJSjk",
+      "createdAt": 1796152400000,
+      "updatedAt": 1796154000000,
+      "history": []
+    },
+    {
+      "roundId": 1995724,
+      "kind": "round",
+      "T": 1796151600,
+      "endTs": 1796152500,
+      "marketId": 19957249,
+      "market": "BQyVeNf4A3pSUoyMxvRtmydDvsNkChErH8qxGVyvpNBKe",
+      "name": "ODDSAY SOL/USD 15m 2026-12-01T17:00:00Z",
+      "status": "pending",
+      "reason": "close evidence missing at 2026-12-01T17:15:00Z; retrying the SAME timestamp — never a later price",
+      "open": {
+        "source": "replay-fixture",
+        "priceRaw": "7298840122",
+        "confRaw": "71200",
+        "expo": -8,
+        "priceDecimal": "72.98840122",
+        "publishTime": 1796151606,
+        "prevPublishTime": 1796151571,
+        "feedId": "0ef7f1d4a559e8a2a5ee9c0e0a7a9d4c3b2a190d3e7a9f0c1b2d3e4f5a6b7c8d",
+        "account": "GhYuqQmLzZTsXTsqWwzmyxdKQbPqY2UScRZLLFzpRRzNMf",
+        "slot": 334990001,
+        "accountSha256": "fixture",
+        "fetchedAt": 1796151610
+      },
+      "tradeSignatures": [],
+      "createdAt": 1796151500000,
+      "updatedAt": 1796153500000,
+      "history": []
+    }
+  ]
+}

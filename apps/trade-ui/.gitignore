@@ -1,0 +1,25 @@
+# dependencies / builds
+node_modules/
+.next/
+out/
+dist/
+tsconfig.tsbuildinfo
+
+# e2e artifacts
+e2e/.results/
+e2e/test-results/
+e2e/playwright-report/
+test-results/
+playwright-report/
+*.log
+
+# local env — never commit keys
+.env
+.env.local
+*.key
+*.json.key
+devnet-wallet.json
+
+# next
+next-env.d.ts
+.vercel/
