@@ -58,6 +58,7 @@ import ReplayPanel from "@/components/ReplayPanel";
 
 const TRADED_KEY = "oddsay-traded-markets";
 const UNCERTAIN_TX_KEY = "oddsay-uncertain-transaction";
+const RECOVERY_OUTCOME_KEY = "oddsay-recovery-outcome";
 const POLL_MS = 15_000;
 const UNSIGNED_RECOVERY_WAIT_MS = 5 * 60_000;
 const MAX_HISTORY_PAGES = 20;
@@ -502,6 +503,40 @@ function appendStoredReceipt(
   return { receipts: next, persisted: writeStoredReceipts(wallet, next) };
 }
 
+function recoveryOutcomeKey(wallet: string): string {
+  return `${RECOVERY_OUTCOME_KEY}:${wallet}`;
+}
+
+function readStoredRecoveryOutcome(wallet: string): { message: string; signature?: string } | null {
+  try {
+    const raw = localStorage.getItem(recoveryOutcomeKey(wallet));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { message?: unknown; signature?: unknown; at?: unknown };
+    if (typeof parsed.message !== "string") return null;
+    return {
+      message: parsed.message,
+      ...(typeof parsed.signature === "string" ? { signature: parsed.signature } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredRecoveryOutcome(
+  wallet: string,
+  outcome: { message: string; signature?: string },
+): boolean {
+  try {
+    localStorage.setItem(
+      recoveryOutcomeKey(wallet),
+      JSON.stringify({ ...outcome, at: Date.now() }),
+    );
+    return readStoredRecoveryOutcome(wallet)?.message === outcome.message;
+  } catch {
+    return false;
+  }
+}
+
 function rememberTraded(pda: string) {
   try {
     const list = (JSON.parse(localStorage.getItem(TRADED_KEY) ?? "[]") as TradedMarket[]).filter(
@@ -639,7 +674,7 @@ export default function TradeApp() {
     setActionError(null);
     setClaimError(null);
     setResetError(null);
-    setRecoveryNotice(null);
+    setRecoveryNotice(publicKey ? readStoredRecoveryOutcome(publicKey.toBase58()) : null);
   }, [publicKey]);
 
   // One batched read for every round this page tracks (see header comment).
@@ -1402,16 +1437,6 @@ export default function TradeApp() {
         }
       }
 
-      const refreshed = await refreshAll();
-      walletRefreshNeeded.current = !refreshed;
-      setReconciliationPending(!refreshed);
-      if (!refreshed) {
-        setActionError(
-          "Transaction outcome was checked, but refreshing wallet balances failed. Trading stays locked until balances refresh cleanly.",
-        );
-        return;
-      }
-
       const latest = readUncertainTx(current.wallet);
       if (latest?.id === current.id && latest.signature !== current.signature) {
         setUncertainTx(latest);
@@ -1420,10 +1445,25 @@ export default function TradeApp() {
         );
         return;
       }
+      if (!writeStoredRecoveryOutcome(current.wallet, verifiedOutcome)) {
+        setActionError(
+          "Transaction outcome was verified, but this browser could not persist that terminal result. Trading stays locked until storage succeeds.",
+        );
+        return;
+      }
       if (clearUncertainTx(current.id, current.wallet)) {
         setActionError(null);
         setRecoveryNotice(verifiedOutcome);
         setUncertainTx((currentState) => (currentState?.id === current.id ? null : currentState));
+      }
+
+      const refreshed = await refreshAll();
+      walletRefreshNeeded.current = !refreshed;
+      setReconciliationPending(!refreshed);
+      if (!refreshed) {
+        setActionError(
+          "Transaction outcome was verified and saved, but refreshing wallet balances failed. Balances may be stale until the next refresh.",
+        );
       }
     } finally {
       releaseRecoveryLock();
