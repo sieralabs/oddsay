@@ -50,6 +50,7 @@ import ReplayPanel from "@/components/ReplayPanel";
 const TRADED_KEY = "oddsay-traded-markets";
 const UNCERTAIN_TX_KEY = "oddsay-uncertain-transaction";
 const POLL_MS = 15_000;
+const UNSIGNED_RECOVERY_WAIT_MS = 5 * 60_000;
 
 interface TradedMarket {
   pda: string;
@@ -63,6 +64,28 @@ interface UncertainTransaction {
   kind: "swap" | "claim";
   signature: string | null;
   at: number;
+}
+
+type NavigatorWithLocks = Navigator & {
+  locks?: {
+    request: (name: string, callback: () => Promise<void>) => Promise<void>;
+  };
+};
+
+function acquireSubmissionLock(wallet: string): Promise<() => void> {
+  if (typeof navigator === "undefined") return Promise.resolve(() => {});
+  const locks = (navigator as NavigatorWithLocks).locks;
+  if (!locks?.request) return Promise.resolve(() => {});
+  return new Promise((resolve) => {
+    let release: () => void = () => {};
+    const hold = new Promise<void>((done) => {
+      release = done;
+    });
+    void locks.request(`oddsay-submit-${wallet}`, async () => {
+      resolve(release);
+      await hold;
+    });
+  });
 }
 
 function loadTraded(): string[] {
@@ -85,11 +108,14 @@ function readUncertainTx(): UncertainTransaction | null {
   }
 }
 
-function writeUncertainTx(record: UncertainTransaction) {
+function writeUncertainTx(record: UncertainTransaction): boolean {
   try {
+    const persisted = readUncertainTx();
+    if (persisted !== null && persisted.id !== record.id) return false;
     localStorage.setItem(UNCERTAIN_TX_KEY, JSON.stringify(record));
+    return true;
   } catch {
-    // callers keep an in-memory lock for this tab
+    return false;
   }
 }
 
@@ -453,6 +479,11 @@ export default function TradeApp() {
       const walletAtStart = publicKey;
       const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
       const ticketMint = side === "UP" ? readClient.yesMint(pda) : readClient.noMint(pda);
+      const releaseSubmissionLock = await acquireSubmissionLock(publicKey.toBase58());
+      if (readUncertainTx() !== null) {
+        releaseSubmissionLock();
+        return;
+      }
       walletMutationBusy.current = true;
       setBuyBusy(side);
       setActionError(null);
@@ -470,16 +501,23 @@ export default function TradeApp() {
         // Persist the intended market before submission so a reload during the
         // broadcast/confirmation window still leaves the position discoverable.
         rememberTraded(activeRound.pda);
-        writeUncertainTx({
+        const uncertainIntent: UncertainTransaction = {
           id: recoveryId,
           wallet: publicKey.toBase58(),
           market: activeRound.pda,
           kind: "swap",
           signature: null,
           at: Date.now(),
-        });
+        };
+        if (!writeUncertainTx(uncertainIntent)) {
+          throw new Error("could not persist the transaction recovery lock; submission blocked");
+        }
+        setUncertainTx(uncertainIntent);
         submissionStarted = true;
         signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
+        const signedUncertain = { ...uncertainIntent, signature };
+        writeUncertainTx(signedUncertain);
+        setUncertainTx(signedUncertain);
         const deltas = await transactionTokenDeltas(connection, signature, publicKey, [
           MUSDC_MINT,
           ticketMint,
@@ -548,6 +586,7 @@ export default function TradeApp() {
           setReconciliationPending(!recovered);
         }
       } finally {
+        releaseSubmissionLock();
         walletMutationBusy.current = false;
         setBuyBusy(null);
       }
@@ -577,6 +616,11 @@ export default function TradeApp() {
         return;
       const walletAtStart = publicKey;
       const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
+      const releaseSubmissionLock = await acquireSubmissionLock(publicKey.toBase58());
+      if (readUncertainTx() !== null) {
+        releaseSubmissionLock();
+        return;
+      }
       walletMutationBusy.current = true;
       setClaimBusy(p.pda);
       setClaimError(null);
@@ -584,16 +628,23 @@ export default function TradeApp() {
       let submissionStarted = false;
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
-        writeUncertainTx({
+        const uncertainIntent: UncertainTransaction = {
           id: recoveryId,
           wallet: publicKey.toBase58(),
           market: p.pda,
           kind: "claim",
           signature: null,
           at: Date.now(),
-        });
+        };
+        if (!writeUncertainTx(uncertainIntent)) {
+          throw new Error("could not persist the transaction recovery lock; submission blocked");
+        }
+        setUncertainTx(uncertainIntent);
         submissionStarted = true;
         signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
+        const signedUncertain = { ...uncertainIntent, signature };
+        writeUncertainTx(signedUncertain);
+        setUncertainTx(signedUncertain);
         const deltas = await transactionTokenDeltas(connection, signature, publicKey, [MUSDC_MINT]);
         const received = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
         if (clearUncertainTx(recoveryId)) setUncertainTx(null);
@@ -646,6 +697,7 @@ export default function TradeApp() {
           setReconciliationPending(!recovered);
         }
       } finally {
+        releaseSubmissionLock();
         walletMutationBusy.current = false;
         setClaimBusy(null);
       }
@@ -666,9 +718,41 @@ export default function TradeApp() {
           );
           return;
         }
+        if (status.value.confirmationStatus === "processed") {
+          setActionError(
+            `Transaction ${uncertainTx.signature} is still processing; trading stays locked until it is confirmed.`,
+          );
+          return;
+        }
       } catch (e) {
         setActionError(
           `Could not verify transaction ${uncertainTx.signature}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+        return;
+      }
+    } else {
+      if (Date.now() - uncertainTx.at < UNSIGNED_RECOVERY_WAIT_MS) {
+        setActionError(
+          "The previous submission has no signature yet. Wait five minutes so any in-flight transaction can appear on chain before unlocking.",
+        );
+        return;
+      }
+      try {
+        const recent = await connection.getSignaturesForAddress(new PublicKey(uncertainTx.wallet), {
+          limit: 20,
+        });
+        const possibleSubmission = recent.find(
+          (entry) => entry.blockTime == null || entry.blockTime * 1000 >= uncertainTx.at - 1000,
+        );
+        if (possibleSubmission) {
+          setActionError(
+            `Wallet transaction ${possibleSubmission.signature} appeared after the unsigned submission intent. Verify it before unlocking.`,
+          );
+          return;
+        }
+      } catch (e) {
+        setActionError(
+          `Could not scan wallet history for the unsigned submission: ${e instanceof Error ? e.message : String(e)}`,
         );
         return;
       }
@@ -716,7 +800,8 @@ export default function TradeApp() {
         <div className="banner error-text">
           Direct market view (?market= link): this is not a verified ODDSAY 15-minute round. The
           authority, window, and outcome rule are not the production ODDSAY rule; minimum-output
-          protection does not verify the market itself.
+          protection does not verify the market itself. Market {activeRound.pda}; authority{" "}
+          {activeRound.account.authority.toBase58()}.
           <label className="fine" style={{ display: "block", marginTop: 8 }}>
             <input
               type="checkbox"
