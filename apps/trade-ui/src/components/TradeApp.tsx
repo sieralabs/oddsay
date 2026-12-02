@@ -95,7 +95,8 @@ function writeUncertainTx(record: UncertainTransaction) {
 
 function clearUncertainTx(expectedId?: string): boolean {
   try {
-    if (expectedId !== undefined && readUncertainTx()?.id !== expectedId) return false;
+    const persisted = readUncertainTx();
+    if (expectedId !== undefined && persisted !== null && persisted.id !== expectedId) return false;
     localStorage.removeItem(UNCERTAIN_TX_KEY);
     return true;
   } catch {
