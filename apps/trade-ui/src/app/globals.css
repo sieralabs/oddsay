@@ -2402,3 +2402,38 @@ button.danger.ghost {
     padding-right: 2px;
   }
 }
+
+/* ---------- interactive demo stage & command copy ---------- */
+button.sc-demo-trigger {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+  cursor: pointer;
+}
+
+button.sc-demo-trigger:hover .sc-play-badge {
+  background: rgba(94, 234, 212, 0.16);
+  border-color: rgba(94, 234, 212, 0.45);
+}
+
+.sc-guide-steps {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  font-size: 0.81rem;
+  color: var(--text);
+  line-height: 1.6;
+}
+
+.sc-cmd-row {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sc-cmd-row .sc-cmd-pre {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}

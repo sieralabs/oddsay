@@ -14,6 +14,7 @@ export interface WalletBarProps {
   address: string | null;
   sol: number | null;
   usdc: number | null;
+  onRefresh?: () => void | Promise<unknown>;
   onReset: () => void | Promise<void>;
   exportKey: () => string | null;
   resetDisabled: boolean;
@@ -65,6 +66,7 @@ export default function WalletBar({
   address,
   sol,
   usdc,
+  onRefresh,
   onReset,
   exportKey,
   resetDisabled,
@@ -78,6 +80,7 @@ export default function WalletBar({
   const [downloadRequestedFor, setDownloadRequestedFor] = useState<string | null>(null);
   const [backupSavedFor, setBackupSavedFor] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [copiedLabel, setCopiedLabel] = useState<"addr" | "key" | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -132,6 +135,22 @@ export default function WalletBar({
           </div>
         </div>
         <div className="wallet-actions">
+          {onRefresh && address && (
+            <button
+              type="button"
+              className="ghost"
+              disabled={refreshing || status === "loading" || status === "funding"}
+              onClick={() => {
+                setRefreshing(true);
+                Promise.resolve(onRefresh())
+                  .catch(() => {})
+                  .finally(() => setRefreshing(false));
+              }}
+              title="Refresh devnet SOL and mUSDC balances (or retry faucet)"
+            >
+              {refreshing ? "Checking…" : status === "error" ? "Retry funding" : "Refresh"}
+            </button>
+          )}
           {(status === "ready" || status === "error") && address && (
             <button
               type="button"

@@ -3,9 +3,10 @@
  * Flagship showcase sections:
  *   - PartnerTicker: branded marquee strip (Solana Devnet, PREDICT pm-AMM,
  *     Pyth SOL/USD, Helius RPC, OrbitFlare RPC, Phoenix, Solflare, TypeScript)
- *   - ShowcaseSections: Architecture Pillars, 6-step Workflow, Demo Showcase,
- *     Built-For Participants, and Interactive FAQ Accordion.
+ *   - ShowcaseSections: Architecture Pillars, 6-step Workflow, Interactive Demo
+ *     Walkthroughs + Command Copy, Built-For Participants, and FAQ Accordion.
  */
+import { useEffect, useRef, useState } from "react";
 
 interface TickerItem {
   name: string;
@@ -216,7 +217,31 @@ const FAQ_ITEMS = [
   },
 ] as const;
 
+const E2E_COMMAND = "ODDSAY_E2E_DEVNET=1 npm run test --workspace @oddsay/trade-ui";
+
 export default function ShowcaseSections() {
+  const [openGuide, setOpenGuide] = useState<"pitch" | "tech" | null>(null);
+  const [copiedCmd, setCopiedCmd] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  const copyE2e = () => {
+    navigator.clipboard
+      ?.writeText(E2E_COMMAND)
+      .then(() => {
+        setCopiedCmd(true);
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setCopiedCmd(false), 1_500);
+      })
+      .catch(() => {});
+  };
+
   return (
     <div className="showcase">
       <section className="sc-section" id="pillars" aria-label="Core protocol primitives">
@@ -317,34 +342,55 @@ export default function ShowcaseSections() {
             <span className="serif-it grad-text">live devnet verification</span>
           </h2>
           <p className="sc-lead">
-            Dedicated slots prepared for upcoming pitch &amp; technical deep-dive recordings, plus
-            reproducible end-to-end verification against Solana devnet.
+            Interactive guided judge paths right inside the live terminal, plus reproducible
+            end-to-end verification against Solana devnet.
           </p>
         </div>
 
         <div className="sc-grid-2">
           <article className="sc-demo-card">
-            <div className="sc-demo-stage">
+            <button
+              type="button"
+              className="sc-demo-stage sc-demo-trigger"
+              onClick={() => setOpenGuide((cur) => (cur === "pitch" ? null : "pitch"))}
+            >
               <div className="sc-demo-grid" aria-hidden="true" />
               <div className="sc-play-badge">
                 <span className="sc-play-tri" aria-hidden="true" />
-                <span>PITCH WALKTHROUGH · MAX 3:00</span>
+                <span>
+                  {openGuide === "pitch" ? "HIDE PITCH SCRIPT" : "OPEN PITCH SCRIPT · 3:00"}
+                </span>
               </div>
-              <span className="badge net">VIDEO SLOT READY</span>
-            </div>
+              <span className="badge net">INTERACTIVE GUIDE</span>
+            </button>
             <div className="sc-demo-body">
               <h3>Product &amp; Problem Pitch</h3>
               <p>
                 Walkthrough covering why 15-minute SOL perp tail risk needs capped binary hedging,
                 how burner onboarding eliminates wallet friction, and live claim settlement.
               </p>
+              {openGuide === "pitch" && (
+                <ol className="sc-guide-steps">
+                  <li>
+                    <a href="#live-desk">Check auto-funded Burner Wallet</a> — no extension install.
+                  </li>
+                  <li>
+                    <a href="#perp-shield">Size a hedge in Perp Shield</a> — bounded max debit
+                    upfront.
+                  </li>
+                  <li>
+                    <a href="#live-round">Execute guarded Buy UP / Buy DOWN</a> — verify tx on
+                    Solscan.
+                  </li>
+                </ol>
+              )}
               <div className="sc-demo-actions">
                 <a className="pill-btn" href="#live-desk">
                   Open interactive desk ↑
                 </a>
                 <a
                   className="pill-btn ghost-link"
-                  href="https://oddsay.sieralabs.com/stats"
+                  href="https://oddsay-stats.sieralabs.com"
                   target="_blank"
                   rel="noreferrer noopener"
                 >
@@ -355,23 +401,41 @@ export default function ShowcaseSections() {
           </article>
 
           <article className="sc-demo-card">
-            <div className="sc-demo-stage alt">
+            <button
+              type="button"
+              className="sc-demo-stage alt sc-demo-trigger"
+              onClick={() => setOpenGuide((cur) => (cur === "tech" ? null : "tech"))}
+            >
               <div className="sc-demo-grid" aria-hidden="true" />
               <div className="sc-play-badge">
                 <span className="sc-play-tri" aria-hidden="true" />
-                <span>TECHNICAL DEMO · MAX 5:00</span>
+                <span>
+                  {openGuide === "tech" ? "HIDE TECHNICAL SPEC" : "OPEN TECHNICAL CHECKLIST · 5:00"}
+                </span>
               </div>
               <span className="badge replay">DEVNET E2E VERIFIED</span>
-            </div>
+            </button>
             <div className="sc-demo-body">
               <h3>pm-AMM Curve, Pyth Proof &amp; Recovery Lock</h3>
               <p>
                 Technical showcase spanning invariant quoting, cross-tab crash-recovery locking,
                 Pyth oracle evidence verification, and automated Playwright E2E flow.
               </p>
-              <pre className="sc-cmd-pre">
-                <code>ODDSAY_E2E_DEVNET=1 npm run test --workspace @oddsay/trade-ui</code>
-              </pre>
+              {openGuide === "tech" && (
+                <ol className="sc-guide-steps">
+                  <li>Curve accrual rescaling (`L_eff = L_0 * sqrt(T - t)`) + 2% USDC fee.</li>
+                  <li>Crash-safe localStorage tx intent lock reconciled against wallet history.</li>
+                  <li>Deterministic close ≥ open winner check with PENDING missing-data safety.</li>
+                </ol>
+              )}
+              <div className="sc-cmd-row">
+                <pre className="sc-cmd-pre">
+                  <code>{E2E_COMMAND}</code>
+                </pre>
+                <button type="button" className="ghost" onClick={copyE2e}>
+                  {copiedCmd ? "Copied" : "Copy"}
+                </button>
+              </div>
             </div>
           </article>
         </div>
