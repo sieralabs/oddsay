@@ -177,13 +177,14 @@ async function waitForServer(handle) {
 
 async function waitForSync() {
   // Wait until the collector reports a completed sync cycle.
-  const deadline = Date.now() + 300_000;
+  // 10 minutes: devnet RPC can be slow, and 5 minutes was flaky (CI failed twice).
+  const deadline = Date.now() + 600_000;
   while (Date.now() < deadline) {
     const { body } = await fetchJson("/api/stats");
     if (body.collector?.syncStatus === "synced" && body.collector.lastSyncAt) return body;
     await sleep(3000);
   }
-  throw new Error("collector did not finish a sync cycle within 5 minutes");
+  throw new Error("collector did not finish a sync cycle within 10 minutes");
 }
 
 async function main() {
