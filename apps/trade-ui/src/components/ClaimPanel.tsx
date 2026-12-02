@@ -34,26 +34,10 @@ export default function ClaimPanel({
         Claim winnings <span className="badge live">LIVE</span>
       </div>
       {positions.length === 0 ? (
-        <div className="claim-standby">
-          <div className="claim-empty">
-            {scanState !== "ok"
-              ? "Checking devnet for your winning positions…"
-              : "No claimable tickets yet — buy UP or DOWN in a live round and claim here once resolved."}
-          </div>
-          <div className="grid trio claim-rules">
-            <div className="stat-tile">
-              <div className="label">Win payout</div>
-              <div className="value">1.00 mUSDC</div>
-            </div>
-            <div className="stat-tile">
-              <div className="label">Claim fee</div>
-              <div className="value">0.00%</div>
-            </div>
-            <div className="stat-tile">
-              <div className="label">Tie rule</div>
-              <div className="value">≥ Open → UP</div>
-            </div>
-          </div>
+        <div className="claim-empty">
+          {scanState !== "ok"
+            ? "Checking devnet for your winning positions…"
+            : "No claimable tickets yet — winning positions redeem at 1.00 mUSDC with zero claim fee."}
         </div>
       ) : (
         <ul className="claim-list">
