@@ -1,0 +1,235 @@
+{
+  "ranAt": "2026-12-02T04:24:23.867Z",
+  "finishedAt": "2026-12-02T04:31:32.629Z",
+  "durationSec": 428.8,
+  "rpc": "https://api.devnet.solana.com/",
+  "wallet": "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF",
+  "round": {
+    "roundId": 10005987285,
+    "kind": "lab",
+    "T": 1796185500,
+    "Tiso": "2026-12-02T04:25:00Z",
+    "endTs": 1796185860,
+    "endTsIso": "2026-12-02T04:31:00Z",
+    "market": "EhGc1PnjHJtLM6Ht86m87Jo6ZFrcLancnkApCwfriSC6",
+    "status": "claimed",
+    "winner": "no",
+    "open": {
+      "price": "72.64090575",
+      "publishTime": 1796185522,
+      "publishTimeIso": "2026-12-02T04:25:22Z",
+      "accountSha256": "4d6788d63f3dfc8a86e89a34a0e834c9193d56c69d57b801b6207f42e9e57a62",
+      "slot": 528544115
+    },
+    "close": {
+      "price": "72.60798137",
+      "publishTime": 1796185873,
+      "publishTimeIso": "2026-12-02T04:31:13Z",
+      "accountSha256": "727817b5b7c13e197d81ab355f90f92de04a3cf4a655501457add6bc1f95c2bc",
+      "slot": 528545589
+    },
+    "signatures": {
+      "seed": "pcMvDBTDb9EqVGXtEKsa9eYvah8Vp75n5nsDB9w2tTiomJdeGDjtiayFpMjexFRR5bP9MHKjM3iU4bM5kaMQXGs",
+      "trades": [
+        "4TcHw2syZA2VHsZS2KNKi3ZUbmXGCKoAs3BJJwNYfuWTisdaKq4JzvvB4qZuienLzXmWCV1xoPXx5cPGdnkKkqrx",
+        "3B8oegVn6UzhXEmuekuuHmsPBNc5ZF6vs49Di4dZAT6qsL5S25xCxEJD3L6q4XjT6zqZ16yXzaivkuocxrtfrvz6"
+      ],
+      "resolve": "wGiaoRD6rkn4A6yRoZZVQggdQNsTZoSNfT8oHa36iuK6f4CYs7czuwk9JdD4mtN3avTwH3wZgJkD2acG96uEMQK",
+      "lpResiduals": "26grkeYrdZasJpu9zHAL5BHLAPfPXbQtrDkdGt3D5R6noShSRSgDCbSDaHKoQWsmQ6iEwrUQMGVfQY1ZCwEpcxjz",
+      "claim": "5hx2iahKR8jQoCEdjfhzy34uFzdHfQH2ANaMyQQV3XSk7hfgCsczBH6BBVZBFViws4xBmy36DgyZADuNJGGcuHuM"
+    },
+    "seedMusdc": 10,
+    "tradeMusdc": 1,
+    "stages": {
+      "queued-lab": {
+        "at": 1796185464243,
+        "iso": "2026-12-02T04:24:24.243Z",
+        "deltaSec": -62.9
+      },
+      "open-price": {
+        "at": 1796185526388,
+        "iso": "2026-12-02T04:25:26.388Z",
+        "deltaSec": -0.8
+      },
+      "created+seeded": {
+        "at": 1796185527183,
+        "iso": "2026-12-02T04:25:27.183Z",
+        "deltaSec": 0
+      },
+      "traded": {
+        "at": 1796185531982,
+        "iso": "2026-12-02T04:25:31.982Z",
+        "deltaSec": 4.8
+      },
+      "close-price": {
+        "at": 1796185880781,
+        "iso": "2026-12-02T04:31:20.781Z",
+        "deltaSec": 353.6
+      },
+      "resolved": {
+        "at": 1796185884558,
+        "iso": "2026-12-02T04:31:24.558Z",
+        "deltaSec": 357.4
+      },
+      "lp-residuals-claimed": {
+        "at": 1796185888119,
+        "iso": "2026-12-02T04:31:28.119Z",
+        "deltaSec": 360.9
+      },
+      "winnings-claimed": {
+        "at": 1796185889532,
+        "iso": "2026-12-02T04:31:29.532Z",
+        "deltaSec": 362.3
+      },
+      "claimed": {
+        "at": 1796185889534,
+        "iso": "2026-12-02T04:31:29.534Z",
+        "deltaSec": 362.4
+      }
+    },
+    "record": {
+      "roundId": 10005987285,
+      "kind": "lab",
+      "T": 1796185500,
+      "endTs": 1796185860,
+      "marketId": 10005987285,
+      "market": "EhGc1PnjHJtLM6Ht86m87Jo6ZFrcLancnkApCwfriSC6",
+      "name": "ODDSAY SOL/USD 6m lab 2026-12-02T04:25:00Z",
+      "status": "claimed",
+      "tradeSignatures": [
+        "4TcHw2syZA2VHsZS2KNKi3ZUbmXGCKoAs3BJJwNYfuWTisdaKq4JzvvB4qZuienLzXmWCV1xoPXx5cPGdnkKkqrx",
+        "3B8oegVn6UzhXEmuekuuHmsPBNc5ZF6vs49Di4dZAT6qsL5S25xCxEJD3L6q4XjT6zqZ16yXzaivkuocxrtfrvz6"
+      ],
+      "closeWindowSecs": 60,
+      "createdAt": 1796185464243,
+      "updatedAt": 1796185892627,
+      "history": [
+        {
+          "ts": 1796185464243,
+          "event": "queued-lab",
+          "detail": "T=1796185500 endTs=1796185860",
+          "prevHash": "",
+          "hash": "88ccce6f16178a3dee03a67877324f10d89e0cd440521da7fea139ae3e31c145"
+        },
+        {
+          "ts": 1796185526388,
+          "event": "open-price",
+          "detail": "72.64090575 @ 1796185522",
+          "prevHash": "88ccce6f16178a3dee03a67877324f10d89e0cd440521da7fea139ae3e31c145",
+          "hash": "6c39a27e8f55fccc32463e9ed18ee8becb5f574a0289da712e1b9e7e5694e0cc"
+        },
+        {
+          "ts": 1796185527183,
+          "event": "created+seeded",
+          "signature": "pcMvDBTDb9EqVGXtEKsa9eYvah8Vp75n5nsDB9w2tTiomJdeGDjtiayFpMjexFRR5bP9MHKjM3iU4bM5kaMQXGs",
+          "prevHash": "6c39a27e8f55fccc32463e9ed18ee8becb5f574a0289da712e1b9e7e5694e0cc",
+          "hash": "2b987bfc207d7cc4976746db563b086f3913c0450edc0d9d1cfd02ff2670d12d"
+        },
+        {
+          "ts": 1796185531982,
+          "event": "traded",
+          "detail": "yes expected=1902098min=1806993",
+          "signature": "4TcHw2syZA2VHsZS2KNKi3ZUbmXGCKoAs3BJJwNYfuWTisdaKq4JzvvB4qZuienLzXmWCV1xoPXx5cPGdnkKkqrx",
+          "prevHash": "2b987bfc207d7cc4976746db563b086f3913c0450edc0d9d1cfd02ff2670d12d",
+          "hash": "52c81a7c809206662cbc1b23e43888101a42aa86497c0eabce51df8454568705"
+        },
+        {
+          "ts": 1796185536804,
+          "event": "traded",
+          "detail": "no expected=2017371min=1916502",
+          "signature": "3B8oegVn6UzhXEmuekuuHmsPBNc5ZF6vs49Di4dZAT6qsL5S25xCxEJD3L6q4XjT6zqZ16yXzaivkuocxrtfrvz6",
+          "prevHash": "52c81a7c809206662cbc1b23e43888101a42aa86497c0eabce51df8454568705",
+          "hash": "0ff00e70d6f904332f361c70f602976522364494105156d27272456de9747f75"
+        },
+        {
+          "ts": 1796185880781,
+          "event": "close-price",
+          "detail": "72.60798137 @ 1796185873",
+          "prevHash": "0ff00e70d6f904332f361c70f602976522364494105156d27272456de9747f75",
+          "hash": "8ce45adb2c83670dd694fb88fbb0ed9ff9eb08b4a97283ba1f21b6e4b94dc484"
+        },
+        {
+          "ts": 1796185884558,
+          "event": "resolved",
+          "detail": "winner=no",
+          "signature": "wGiaoRD6rkn4A6yRoZZVQggdQNsTZoSNfT8oHa36iuK6f4CYs7czuwk9JdD4mtN3avTwH3wZgJkD2acG96uEMQK",
+          "prevHash": "8ce45adb2c83670dd694fb88fbb0ed9ff9eb08b4a97283ba1f21b6e4b94dc484",
+          "hash": "ea8caafc87a7e2737a88974ec0673048831f4fca8e9e299270d7ec8e0cb100bf"
+        },
+        {
+          "ts": 1796185888119,
+          "event": "lp-residuals-claimed",
+          "detail": "yes=10057984 no=9942628",
+          "signature": "26grkeYrdZasJpu9zHAL5BHLAPfPXbQtrDkdGt3D5R6noShSRSgDCbSDaHKoQWsmQ6iEwrUQMGVfQY1ZCwEpcxjz",
+          "prevHash": "ea8caafc87a7e2737a88974ec0673048831f4fca8e9e299270d7ec8e0cb100bf",
+          "hash": "436f066f3c68a49491ce3f4d3b1dd17dccb3ccc51551cd44aadc4e1418bede01"
+        },
+        {
+          "ts": 1796185889532,
+          "event": "winnings-claimed",
+          "detail": "pre-claim balances winning=11959999 losing=11959999",
+          "signature": "5hx2iahKR8jQoCEdjfhzy34uFzdHfQH2ANaMyQQV3XSk7hfgCsczBH6BBVZBFViws4xBmy36DgyZADuNJGGcuHuM",
+          "prevHash": "436f066f3c68a49491ce3f4d3b1dd17dccb3ccc51551cd44aadc4e1418bede01",
+          "hash": "0fc36ecf4aef49521ab8b97dd52ef265485f39aad803d069c80587992ad10909"
+        },
+        {
+          "ts": 1796185889534,
+          "event": "claimed",
+          "detail": "residuals+positions settled; pre-claim balances winning=11959999 losing=11959999",
+          "signature": "5hx2iahKR8jQoCEdjfhzy34uFzdHfQH2ANaMyQQV3XSk7hfgCsczBH6BBVZBFViws4xBmy36DgyZADuNJGGcuHuM",
+          "prevHash": "0fc36ecf4aef49521ab8b97dd52ef265485f39aad803d069c80587992ad10909",
+          "hash": "f8a5233a59cc846554ded27440a8921e6e9f61304fc3171a15ae1a0a58d0453b"
+        }
+      ],
+      "revision": 20,
+      "open": {
+        "source": "pyth-devnet-receiver",
+        "priceRaw": "7264090575",
+        "confRaw": "4273425",
+        "expo": -8,
+        "priceDecimal": "72.64090575",
+        "publishTime": 1796185522,
+        "prevPublishTime": 1796185521,
+        "feedId": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+        "account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "slot": 528544115,
+        "accountSha256": "4d6788d63f3dfc8a86e89a34a0e834c9193d56c69d57b801b6207f42e9e57a62",
+        "fetchedAt": 1796185526
+      },
+      "seedSignature": "pcMvDBTDb9EqVGXtEKsa9eYvah8Vp75n5nsDB9w2tTiomJdeGDjtiayFpMjexFRR5bP9MHKjM3iU4bM5kaMQXGs",
+      "seedRaw": "10000000",
+      "close": {
+        "source": "pyth-devnet-receiver",
+        "priceRaw": "7260798137",
+        "confRaw": "4567363",
+        "expo": -8,
+        "priceDecimal": "72.60798137",
+        "publishTime": 1796185873,
+        "prevPublishTime": 1796185872,
+        "feedId": "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+        "account": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+        "slot": 528545589,
+        "accountSha256": "727817b5b7c13e197d81ab355f90f92de04a3cf4a655501457add6bc1f95c2bc",
+        "fetchedAt": 1796185880
+      },
+      "winner": "no",
+      "resolveSignature": "wGiaoRD6rkn4A6yRoZZVQggdQNsTZoSNfT8oHa36iuK6f4CYs7czuwk9JdD4mtN3avTwH3wZgJkD2acG96uEMQK",
+      "residualSignature": "26grkeYrdZasJpu9zHAL5BHLAPfPXbQtrDkdGt3D5R6noShSRSgDCbSDaHKoQWsmQ6iEwrUQMGVfQY1ZCwEpcxjz",
+      "claimSignature": "5hx2iahKR8jQoCEdjfhzy34uFzdHfQH2ANaMyQQV3XSk7hfgCsczBH6BBVZBFViws4xBmy36DgyZADuNJGGcuHuM",
+      "claimNote": "pre-claim balances winning=11959999 losing=11959999"
+    }
+  },
+  "balances": {
+    "before": {
+      "sol": 6.57445735,
+      "musdc": 960.290285
+    },
+    "after": {
+      "sol": 6.546622825,
+      "musdc": 960.270284
+    },
+    "solSpent": 0.027835,
+    "musdcDelta": -0.020001
+  },
+  "pass": true
+}
