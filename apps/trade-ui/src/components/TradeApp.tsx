@@ -1899,34 +1899,36 @@ export default function TradeApp() {
                 {receipts.map((r) => (
                   <ReceiptCard key={r.signature} receipt={r} />
                 ))}
+              </div>
 
+              <div className="cockpit-side">
                 <div id="perp-shield">
                   <PerpShieldPanel round={activeRound} strike={strike} onPrefill={onPrefill} />
                 </div>
               </div>
+            </div>
 
-              <div className="cockpit-side">
-                <div id="claim-panel">
-                  <ClaimPanel
-                    positions={claimable}
-                    scanState={claimScanState}
-                    busyPda={claimBusy}
-                    disabled={
-                      buyBusy !== null ||
-                      resetBusy ||
-                      status === "funding" ||
-                      reconciliationPending ||
-                      uncertainTx !== null
-                    }
-                    error={claimError}
-                    receipts={receipts}
-                    onClaim={claim}
-                  />
-                </div>
+            <div className="cockpit cockpit-secondary">
+              <div id="claim-panel">
+                <ClaimPanel
+                  positions={claimable}
+                  scanState={claimScanState}
+                  busyPda={claimBusy}
+                  disabled={
+                    buyBusy !== null ||
+                    resetBusy ||
+                    status === "funding" ||
+                    reconciliationPending ||
+                    uncertainTx !== null
+                  }
+                  error={claimError}
+                  receipts={receipts}
+                  onClaim={claim}
+                />
+              </div>
 
-                <div id="replay-panel">
-                  <ReplayPanel records={records} onChainResolved={resolvedRounds} />
-                </div>
+              <div id="replay-panel">
+                <ReplayPanel records={records} onChainResolved={resolvedRounds} />
               </div>
             </div>
           </div>
