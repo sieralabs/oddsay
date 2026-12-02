@@ -387,10 +387,13 @@ function loadTraded(): string[] {
   }
 }
 
-function readUncertainTx(): UncertainTransaction | null {
+function uncertainTxKey(wallet: string): string {
+  return `${UNCERTAIN_TX_KEY}:${wallet}`;
+}
+
+function parseUncertainTx(raw: string | null): UncertainTransaction | null {
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(UNCERTAIN_TX_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<UncertainTransaction>;
     if (
       !parsed ||
@@ -410,27 +413,93 @@ function readUncertainTx(): UncertainTransaction | null {
   }
 }
 
+function readUncertainTx(wallet: string): UncertainTransaction | null {
+  try {
+    const key = uncertainTxKey(wallet);
+    let raw = localStorage.getItem(key);
+    if (!raw) {
+      const legacyRaw = localStorage.getItem(UNCERTAIN_TX_KEY);
+      const legacy = parseUncertainTx(legacyRaw);
+      if (legacy?.wallet === wallet) {
+        localStorage.setItem(key, legacyRaw as string);
+        localStorage.removeItem(UNCERTAIN_TX_KEY);
+        raw = legacyRaw;
+      }
+    }
+    return parseUncertainTx(raw);
+  } catch {
+    return null;
+  }
+}
+
 function writeUncertainTx(record: UncertainTransaction): boolean {
   try {
-    const persisted = readUncertainTx();
+    const persisted = readUncertainTx(record.wallet);
     if (persisted !== null && persisted.id !== record.id) return false;
-    localStorage.setItem(UNCERTAIN_TX_KEY, JSON.stringify(record));
+    localStorage.setItem(uncertainTxKey(record.wallet), JSON.stringify(record));
     return true;
   } catch {
     return false;
   }
 }
 
-function clearUncertainTx(expectedId?: string): boolean {
+function clearUncertainTx(expectedId: string | undefined, wallet: string): boolean {
   try {
-    const persisted = readUncertainTx();
+    const persisted = readUncertainTx(wallet);
     if (expectedId !== undefined && persisted !== null && persisted.id !== expectedId) return false;
-    localStorage.removeItem(UNCERTAIN_TX_KEY);
+    localStorage.removeItem(uncertainTxKey(wallet));
     return true;
   } catch {
-    // callers still clear their in-memory lock after explicit completion
     return true;
   }
+}
+
+type StoredTxReceipt = Omit<TxReceipt, "debitMicro" | "receivedMicro"> & {
+  debitMicro?: string;
+  receivedMicro?: string;
+};
+
+function receiptsKey(wallet: string): string {
+  return `oddsay-receipts:${wallet}`;
+}
+
+function loadStoredReceipts(wallet: string): TxReceipt[] {
+  try {
+    const raw = localStorage.getItem(receiptsKey(wallet));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as StoredTxReceipt[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 5).map((receipt) => ({
+      ...receipt,
+      debitMicro: receipt.debitMicro === undefined ? undefined : BigInt(receipt.debitMicro),
+      receivedMicro:
+        receipt.receivedMicro === undefined ? undefined : BigInt(receipt.receivedMicro),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredReceipts(wallet: string, receipts: TxReceipt[]): boolean {
+  try {
+    const serialized: StoredTxReceipt[] = receipts.slice(0, 5).map((receipt) => ({
+      ...receipt,
+      debitMicro: receipt.debitMicro?.toString(),
+      receivedMicro: receipt.receivedMicro?.toString(),
+    }));
+    localStorage.setItem(receiptsKey(wallet), JSON.stringify(serialized));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function appendStoredReceipt(wallet: string, receipt: TxReceipt): TxReceipt[] {
+  const next = [receipt, ...loadStoredReceipts(wallet)].slice(0, 5);
+  if (!writeStoredReceipts(wallet, next)) {
+    throw new Error("could not persist transaction receipt");
+  }
+  return next;
 }
 
 function rememberTraded(pda: string) {
@@ -540,12 +609,17 @@ export default function TradeApp() {
   }, []);
 
   useEffect(() => {
+    if (!publicKey) {
+      setUncertainTx(null);
+      return;
+    }
+    const walletAddress = publicKey.toBase58();
     const syncUncertain = () => {
-      setUncertainTx(readUncertainTx());
+      setUncertainTx(readUncertainTx(walletAddress));
     };
     syncUncertain();
     const onStorage = (event: StorageEvent) => {
-      if (event.key === UNCERTAIN_TX_KEY || event.key === null) syncUncertain();
+      if (event.key === uncertainTxKey(walletAddress) || event.key === null) syncUncertain();
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -559,7 +633,8 @@ export default function TradeApp() {
     setHasHeldPositions(false);
     setUnclassifiedTokenCount(0);
     setClaimScanState("idle");
-    setReceipts([]);
+    setReceipts(publicKey ? loadStoredReceipts(publicKey.toBase58()) : []);
+    setAmountStr("5");
     setGuard(null);
     setActionError(null);
     setClaimError(null);
@@ -735,6 +810,16 @@ export default function TradeApp() {
 
   const activeRoundPda = activeRound?.pda ?? null;
   const activeRoundAuthority = activeRound?.account.authority.toBase58() ?? null;
+  const previousRoundPdaRef = useRef<string | null>(null);
+  useEffect(() => {
+    const previousRoundPda = previousRoundPdaRef.current;
+    previousRoundPdaRef.current = activeRoundPda;
+    if (previousRoundPda !== null && previousRoundPda !== activeRoundPda && guard !== null) {
+      setAmountStr("5");
+      setGuard(null);
+    }
+  }, [activeRoundPda, guard]);
+
   useEffect(() => {
     setAcceptedCustomMarket((current) => {
       if (!current) return null;
@@ -823,7 +908,7 @@ export default function TradeApp() {
           setActionError("Burner wallet changed before submission; retry with the active wallet.");
           return;
         }
-        const existingUncertain = readUncertainTx();
+        const existingUncertain = readUncertainTx(walletAtStart.toBase58());
         if (existingUncertain !== null) {
           setUncertainTx(existingUncertain);
           return;
@@ -897,27 +982,21 @@ export default function TradeApp() {
           { mUsdc: 0n, tickets: ticketDelta },
           q.out / 1e6,
         );
-        if (clearUncertainTx(recoveryId)) {
-          setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
-        }
+        const txReceipt: TxReceipt = {
+          kind: "swap" as const,
+          signature: signature as string,
+          side,
+          expectedTokensMicro: q.out,
+          minTokensMicro: minOut,
+          feeMicro: q.fee,
+          actualTokens: receipt.tokensReceived,
+          debitMicro: receipt.debit,
+          matchesExpectation: receipt.shield.matchesExpectation,
+          at: Date.now(),
+        };
+        const nextReceipts = appendStoredReceipt(walletAtStart.toBase58(), txReceipt);
         if (!isCurrentWallet()) return;
-        setReceipts((prev) =>
-          [
-            {
-              kind: "swap" as const,
-              signature: signature as string,
-              side,
-              expectedTokensMicro: q.out,
-              minTokensMicro: minOut,
-              feeMicro: q.fee,
-              actualTokens: receipt.tokensReceived,
-              debitMicro: receipt.debit,
-              matchesExpectation: receipt.shield.matchesExpectation,
-              at: Date.now(),
-            },
-            ...prev,
-          ].slice(0, 5),
-        );
+        setReceipts(nextReceipts);
         if (guardForBuy) {
           setGuard((current) => (current === guardForBuy ? null : current));
         }
@@ -925,13 +1004,16 @@ export default function TradeApp() {
         if (!isCurrentWallet()) return;
         walletRefreshNeeded.current = !swapRefreshed;
         setReconciliationPending(!swapRefreshed);
+        if (swapRefreshed && clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
+          setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+        }
       } catch (e) {
         const captured = activeIntentRef.current;
         const effectiveSig = signature ?? captured?.signature ?? null;
         const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
         if (persistedIntent) {
           if (!signedOrBroadcast) {
-            if (clearUncertainTx(recoveryId)) {
+            if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
           } else {
@@ -1021,7 +1103,7 @@ export default function TradeApp() {
           setClaimError("Burner wallet changed before claim; retry with the active wallet.");
           return;
         }
-        const existingUncertain = readUncertainTx();
+        const existingUncertain = readUncertainTx(walletAtStart.toBase58());
         if (existingUncertain !== null) {
           setUncertainTx(existingUncertain);
           return;
@@ -1077,34 +1159,31 @@ export default function TradeApp() {
           MUSDC_MINT,
         ]);
         const received = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
-        if (clearUncertainTx(recoveryId)) {
-          setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
-        }
+        const txReceipt: TxReceipt = {
+          kind: "claim" as const,
+          signature: signature as string,
+          actualTokens: p.tickets,
+          payoutMusdc: p.payoutMusdc,
+          receivedMicro: received,
+          at: Date.now(),
+        };
+        const nextReceipts = appendStoredReceipt(walletAtStart.toBase58(), txReceipt);
         if (!isCurrentWallet()) return;
-        setReceipts((prev) =>
-          [
-            {
-              kind: "claim" as const,
-              signature: signature as string,
-              actualTokens: p.tickets,
-              payoutMusdc: p.payoutMusdc,
-              receivedMicro: received,
-              at: Date.now(),
-            },
-            ...prev,
-          ].slice(0, 5),
-        );
+        setReceipts(nextReceipts);
         const claimRefreshed = await refreshAll();
         if (!isCurrentWallet()) return;
         walletRefreshNeeded.current = !claimRefreshed;
         setReconciliationPending(!claimRefreshed);
+        if (claimRefreshed && clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
+          setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+        }
       } catch (e) {
         const captured = activeIntentRef.current;
         const effectiveSig = signature ?? captured?.signature ?? null;
         const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
         if (persistedIntent) {
           if (!signedOrBroadcast) {
-            if (clearUncertainTx(recoveryId)) {
+            if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
           } else {
@@ -1162,7 +1241,7 @@ export default function TradeApp() {
       return;
     }
     try {
-      const persisted = readUncertainTx();
+      const persisted = readUncertainTx(uncertainTx.wallet);
       if (persisted === null) {
         setActionError(null);
         setUncertainTx(null);
@@ -1311,7 +1390,7 @@ export default function TradeApp() {
         return;
       }
 
-      const latest = readUncertainTx();
+      const latest = readUncertainTx(current.wallet);
       if (latest?.id === current.id && latest.signature !== current.signature) {
         setUncertainTx(latest);
         setActionError(
@@ -1319,7 +1398,7 @@ export default function TradeApp() {
         );
         return;
       }
-      if (clearUncertainTx(current.id)) {
+      if (clearUncertainTx(current.id, current.wallet)) {
         setActionError(null);
         setRecoveryNotice(verifiedOutcome);
         setUncertainTx((currentState) => (currentState?.id === current.id ? null : currentState));
@@ -1330,7 +1409,12 @@ export default function TradeApp() {
   }, [uncertainTx, connection, refreshAll]);
 
   const runLockedWalletSwitch = useCallback(
-    async (actionLabel: string, applySwitch: () => void) => {
+    async (
+      actionLabel: string,
+      applySwitch: () => void,
+      options?: { allowPositions?: boolean },
+    ) => {
+      const allowPositions = options?.allowPositions === true;
       if (
         !publicKey ||
         walletMutationBusy.current ||
@@ -1339,8 +1423,7 @@ export default function TradeApp() {
         resetBusy ||
         reconciliationPending ||
         uncertainTx !== null ||
-        claimable.length > 0 ||
-        hasHeldPositions
+        (!allowPositions && (claimable.length > 0 || hasHeldPositions))
       ) {
         return;
       }
@@ -1365,7 +1448,7 @@ export default function TradeApp() {
           setResetError("Wallet changed in another tab; retry on the active wallet.");
           return;
         }
-        const existingUncertain = readUncertainTx();
+        const existingUncertain = readUncertainTx(walletAtStart.toBase58());
         if (existingUncertain !== null) {
           setUncertainTx(existingUncertain);
           setResetError(`Verify pending transaction recovery before ${actionLabel}.`);
@@ -1378,7 +1461,7 @@ export default function TradeApp() {
           readClient,
         );
         setUnclassifiedTokenCount(fresh.unclassifiedTokenCount);
-        if (fresh.positions.length > 0 || fresh.hasHeldPositions) {
+        if (!allowPositions && (fresh.positions.length > 0 || fresh.hasHeldPositions)) {
           setClaimable(fresh.positions);
           setHasHeldPositions(true);
           setResetError(`Cannot ${actionLabel} while active or claimable positions remain.`);
@@ -1414,7 +1497,9 @@ export default function TradeApp() {
 
   const restoreArchivedWallet = useCallback(
     (address: string) =>
-      runLockedWalletSwitch("switch wallets", () => burner.restoreArchived(address)),
+      runLockedWalletSwitch("switch wallets", () => burner.restoreArchived(address), {
+        allowPositions: true,
+      }),
     [runLockedWalletSwitch, burner],
   );
 
