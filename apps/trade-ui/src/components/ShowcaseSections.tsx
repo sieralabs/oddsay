@@ -221,7 +221,8 @@ const FAQ_ITEMS = [
 const E2E_COMMAND = "ODDSAY_E2E_DEVNET=1 npm run test --workspace @oddsay/trade-ui";
 
 export default function ShowcaseSections() {
-  const [openGuide, setOpenGuide] = useState<"pitch" | "tech" | null>(null);
+  const [pitchOpen, setPitchOpen] = useState(false);
+  const [techOpen, setTechOpen] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -353,14 +354,12 @@ export default function ShowcaseSections() {
             <button
               type="button"
               className="sc-demo-stage sc-demo-trigger"
-              onClick={() => setOpenGuide((cur) => (cur === "pitch" ? null : "pitch"))}
+              onClick={() => setPitchOpen((cur) => !cur)}
             >
               <div className="sc-demo-grid" aria-hidden="true" />
               <div className="sc-play-badge">
                 <span className="sc-play-tri" aria-hidden="true" />
-                <span>
-                  {openGuide === "pitch" ? "HIDE PITCH SCRIPT" : "OPEN PITCH SCRIPT · 3:00"}
-                </span>
+                <span>{pitchOpen ? "HIDE PITCH SCRIPT" : "OPEN PITCH SCRIPT · 3:00"}</span>
               </div>
               <span className="badge net">INTERACTIVE GUIDE</span>
             </button>
@@ -370,7 +369,7 @@ export default function ShowcaseSections() {
                 Walkthrough covering why 15-minute SOL perp tail risk needs capped binary hedging,
                 how burner onboarding eliminates wallet friction, and live claim settlement.
               </p>
-              {openGuide === "pitch" && (
+              {pitchOpen && (
                 <ol className="sc-guide-steps">
                   <li>
                     <Link href="/#live-desk">Check auto-funded Burner Wallet</Link> — no extension
@@ -406,14 +405,12 @@ export default function ShowcaseSections() {
             <button
               type="button"
               className="sc-demo-stage alt sc-demo-trigger"
-              onClick={() => setOpenGuide((cur) => (cur === "tech" ? null : "tech"))}
+              onClick={() => setTechOpen((cur) => !cur)}
             >
               <div className="sc-demo-grid" aria-hidden="true" />
               <div className="sc-play-badge">
                 <span className="sc-play-tri" aria-hidden="true" />
-                <span>
-                  {openGuide === "tech" ? "HIDE TECHNICAL SPEC" : "OPEN TECHNICAL CHECKLIST · 5:00"}
-                </span>
+                <span>{techOpen ? "HIDE TECHNICAL SPEC" : "OPEN TECHNICAL CHECKLIST · 5:00"}</span>
               </div>
               <span className="badge replay">DEVNET E2E VERIFIED</span>
             </button>
@@ -423,7 +420,7 @@ export default function ShowcaseSections() {
                 Technical showcase spanning invariant quoting, cross-tab crash-recovery locking,
                 Pyth oracle evidence verification, and automated Playwright E2E flow.
               </p>
-              {openGuide === "tech" && (
+              {techOpen && (
                 <ol className="sc-guide-steps">
                   <li>Curve accrual rescaling (`L_eff = L_0 * sqrt(T - t)`) + 2% USDC fee.</li>
                   <li>Crash-safe localStorage tx intent lock reconciled against wallet history.</li>
