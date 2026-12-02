@@ -1,0 +1,66 @@
+[
+  {
+    "ts": 1796139219,
+    "actor": "operator",
+    "action": "plan",
+    "agent": null,
+    "market": "B3NgSkEbNFug7ki4RXy7PLnqueE7uwFbwbL6FoowqLEt",
+    "detail": {
+      "commitmentsSha256": "14457adc11888c9900addf0f0dc079517c062ae9e0460687d15b9c5b14b67d43",
+      "inputsHash": "1805c45ce8e959e14763135fc2f292aed9980630672f4466629fe0e1c86d9c52",
+      "poolPrice": 0.5,
+      "shieldTicketCost": 0.52263,
+      "marketCreationSignature": "2BrF7tM4ij8zWXtHTzoFcgd3co88UD7vAmBpk5jPCt9man67W3vwxrhHprQUiqKSjMhGhqpBdNNUZXNikigJ9F3n"
+    },
+    "seq": 0,
+    "detailHash": "3fd742bc3cb80d1e966e79a0e0b630606ebaef8ac0bc207afebc7767401c46f7",
+    "prevReceiptHash": null
+  },
+  {
+    "ts": 1796139219,
+    "actor": "rule-bot",
+    "action": "requote-commit",
+    "agent": "B",
+    "market": "B3NgSkEbNFug7ki4RXy7PLnqueE7uwFbwbL6FoowqLEt",
+    "detail": {
+      "ts": 1796139219,
+      "declaredSizeUsdc": 10,
+      "side": "UP",
+      "quoteOutMicro": 18368287,
+      "allInPrice": 0.544417,
+      "poolPrice": 0.5,
+      "secondsLeft": 681,
+      "action": "SKIP",
+      "reasons": [
+        "rule side UP; all-in 0.544417 mUSDC/share vs buy threshold 0.48",
+        "quote above threshold → skip"
+      ],
+      "rules": [
+        "momentum logret(4b)=0.00260 vs ±0.0025",
+        "reversion z(16b)=-0.78 vs ±1",
+        "rv24h=0.003149 in [0.0001, 0.004]"
+      ],
+      "decisionSha256": "0906728a5a2292eda411645149df9291b96ea75f8945d746e9515f7442871d76"
+    },
+    "seq": 1,
+    "detailHash": "faeacd34d9584995b32caadbd86ead357b7e17b50e61ff1ed1e242eb37a0cc3c",
+    "prevReceiptHash": "8e9b5b0a5c8300eaad07358f1b97a81cedb6fc166d419706b2367d694fbfa75b"
+  },
+  {
+    "ts": 1796139903,
+    "actor": "operator",
+    "action": "resolve",
+    "agent": null,
+    "market": "B3NgSkEbNFug7ki4RXy7PLnqueE7uwFbwbL6FoowqLEt",
+    "detail": {
+      "outcome": "UP",
+      "open": 73.25,
+      "close": 73.25,
+      "source": "coinbase"
+    },
+    "signature": "4GyAL1QtgUWREaF8vNfvXZZT65UPhbXbH5rTtqSDSxNyCefYB2TYhXwCDwTMXp6fdfombM4ankbpJbtDXNEnGwq3",
+    "seq": 2,
+    "detailHash": "72af0f3915d4cd146497b070b005bffc9ec614b32684169c4aa8f96d10c381c9",
+    "prevReceiptHash": "d0c375a958224617fff431787b27445a002e5a0d4e06620ba3bfb22422c02c2c"
+  }
+]
