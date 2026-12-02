@@ -87,6 +87,11 @@ test("round classification: only builder-authority 900 s grid rounds", () => {
   const now = 1_800_000_000;
   assert.equal(isOddsayRound(marketFixture(), BUILDER, now), true);
   assert.equal(
+    isOddsayRound(marketFixture({ startTs: new BN(now + 3) }), BUILDER, now),
+    true,
+    "pm-AMM clock confirmation lag of a few seconds is valid",
+  );
+  assert.equal(
     isOddsayRound(marketFixture({ endTs: new BN(now + 600) }), BUILDER, now),
     false,
     "not 900 s long",
@@ -288,6 +293,8 @@ test("open evidence is keyed by round and verified market", () => {
   };
   const pythRound = { ...round, open: pythOpen };
   assert.equal(trustedOpenEvidenceFor([pythRound], 1, "market-a"), pythOpen);
+  const leadRound = { ...pythRound, open: { ...pythOpen, publishTime: round.T - 1 } };
+  assert.equal(trustedOpenEvidenceFor([leadRound], 1, "market-a"), leadRound.open);
   const lateRound = { ...pythRound, open: { ...pythOpen, publishTime: round.T + 61 } };
   assert.equal(trustedOpenEvidenceFor([lateRound], 1, "market-a"), null);
 });
