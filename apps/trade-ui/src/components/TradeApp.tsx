@@ -898,10 +898,10 @@ export default function TradeApp() {
     if (!activeRound || !activeRound.oddsayRound || !records || records.fixture) return null;
     const open = trustedOpenEvidenceFor(
       records.rounds,
-      roundIdAt(activeRound.startTs),
+      roundIdAt(activeRound.endTs - ROUND_SECS),
       activeRound.pda,
     );
-    return open && open.publishTime >= activeRound.startTs ? open.price : null;
+    return open ? open.price : null;
   }, [activeRound, records]);
 
   const activeGuard = useMemo(() => {
