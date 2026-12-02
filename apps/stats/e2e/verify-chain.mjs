@@ -2,9 +2,9 @@
 /**
  * Independent devnet verification for the ODDSAY stats page.
  *
- * Reads the same devnet RPC the page reads (OrbitFlare when
- * ORBITFLARE_API_KEY is set, the public devnet RPC otherwise), with its own decoding
- * path (raw JSON-RPC for signatures/transactions, the @pm-amm/sdk IDL coder
+ * Reads the same devnet RPC the page reads (Helius when HELIUS_API_KEY is
+ * set, the public devnet RPC otherwise), with its own decoding path
+ * (raw JSON-RPC for signatures/transactions, the @pm-amm/sdk IDL coder
  * for instruction decode, and aggregation logic written separately from the
  * app's collector). Prints a JSON summary on stdout; run-e2e.mjs compares it
  * with what the page shows.
@@ -22,7 +22,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getOrbitflareHeaders, getRpcUrl } from "@oddsay/rpc-config";
+import { getHeliusRpcUrl } from "@oddsay/rpc-config";
 
 const require = createRequire(import.meta.url);
 const { Connection, PublicKey } = require("@solana/web3.js");
@@ -33,8 +33,10 @@ const base58 = require("bs58").default ?? require("bs58");
 const PROG = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 const USDC = "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-const RPC_URL = getRpcUrl();
-const RPC_HEADERS = getOrbitflareHeaders();
+const RPC_URL = getHeliusRpcUrl();
+// No auth headers: the Helius key travels in the URL query string and the
+// public devnet fallback needs no auth.
+const RPC_HEADERS = {};
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cohorts = JSON.parse(readFileSync(path.join(here, "..", "config", "cohorts.json"), "utf8"));

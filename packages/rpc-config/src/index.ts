@@ -3,6 +3,7 @@ import { Connection, type Commitment, type ConnectionConfig } from "@solana/web3
 export const ORBITFLARE_DEVNET_RPC = "https://devnet.rpc.orbitflare.com";
 export const ORBITFLARE_DEVNET_WS = "wss://devnet.rpc.orbitflare.com";
 export const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
+export const HELIUS_DEVNET_RPC = "https://devnet.helius-rpc.com";
 export const DEFAULT_RPC_TIMEOUT_MS = 10_000;
 
 export interface RpcConnectionOptions {
@@ -30,6 +31,28 @@ function getOrbitflareWebSocketUrl(): string | undefined {
 
   const url = new URL(ORBITFLARE_DEVNET_WS);
   url.searchParams.set("api_key", apiKey);
+  return url.toString();
+}
+
+function getHeliusApiKey(): string | undefined {
+  const apiKey = process.env.HELIUS_API_KEY?.trim();
+  return apiKey ? apiKey : undefined;
+}
+
+/**
+ * Devnet RPC URL for apps that read transaction history
+ * (getSignaturesForAddress, getTransaction): the Helius devnet node serves
+ * full history, while OrbitFlare's devnet node rejects those methods with
+ * -32011. Returns the Helius endpoint with the API key in the query string
+ * when HELIUS_API_KEY is set, and the public devnet RPC otherwise (keyless
+ * environments such as CI).
+ */
+export function getHeliusRpcUrl(): string {
+  const apiKey = getHeliusApiKey();
+  if (!apiKey) return PUBLIC_DEVNET_RPC;
+
+  const url = new URL(HELIUS_DEVNET_RPC);
+  url.searchParams.set("api-key", apiKey);
   return url.toString();
 }
 

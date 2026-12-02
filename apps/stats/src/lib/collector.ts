@@ -1,8 +1,9 @@
 /**
  * Server-side stats collector. Reads ODDSAY rounds and their transaction
- * history from Solana devnet via the public RPC, indexes swaps / resolutions /
- * claims once per transaction, and serves aggregates from an in-memory
- * snapshot persisted to disk so a cold server start is fast.
+ * history from Solana devnet via the configured RPC (Helius when
+ * HELIUS_API_KEY is set, the public devnet RPC otherwise), indexes swaps /
+ * resolutions / claims once per transaction, and serves aggregates from an
+ * in-memory snapshot persisted to disk so a cold server start is fast.
  *
  * Honesty rules baked in: every figure comes from chain; nothing is invented;
  * the page labels everything devnet and never presents test trades as paying

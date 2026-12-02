@@ -1,7 +1,7 @@
 /**
- * Minimal JSON-RPC client for the public devnet RPC with polite backoff.
- * The public endpoint rate-limits (HTTP 429); every call retries with
- * exponential backoff so a burst of 429s does not break a sync cycle.
+ * Minimal JSON-RPC client for the configured devnet RPC with polite backoff.
+ * Rate-limited endpoints answer HTTP 429; every call retries with exponential
+ * backoff so a burst of 429s does not break a sync cycle.
  */
 import { RPC_HEADERS, RPC_URL } from "./config";
 
