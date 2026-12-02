@@ -56,6 +56,37 @@ export function getHeliusRpcUrl(): string {
   return url.toString();
 }
 
+/**
+ * The exact form URLSearchParams serializes the Helius API key into in
+ * getHeliusRpcUrl's query string ("+" for spaces, and !'()* percent-encoded,
+ * which encodeURIComponent leaves bare).
+ */
+function formEncodedHeliusApiKey(apiKey: string): string {
+  return new URLSearchParams({ "api-key": apiKey }).toString().slice("api-key=".length);
+}
+
+/**
+ * Removes the Helius API key from arbitrary text. The key travels in the RPC
+ * URL query string, so an upstream error echoing that URL can carry it raw,
+ * in the application/x-www-form-urlencoded form the URL builder produces, or
+ * in the encodeURIComponent form. All three are replaced with "[redacted]".
+ */
+export function redactHeliusApiKey(text: string): string {
+  const apiKey = getHeliusApiKey();
+  if (!apiKey) return text;
+
+  const forms = new Set<string>([
+    apiKey,
+    formEncodedHeliusApiKey(apiKey),
+    encodeURIComponent(apiKey),
+  ]);
+  let out = text;
+  for (const form of [...forms].sort((a, b) => b.length - a.length)) {
+    out = out.split(form).join("[redacted]");
+  }
+  return out;
+}
+
 function createTimeoutFetch(timeoutMs: number): typeof fetch {
   return async (input, init) => {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);

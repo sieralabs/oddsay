@@ -3,6 +3,7 @@
  * Rate-limited endpoints answer HTTP 429; every call retries with exponential
  * backoff so a burst of 429s does not break a sync cycle.
  */
+import { redactHeliusApiKey } from "@oddsay/rpc-config";
 import { RPC_HEADERS, RPC_URL } from "./config";
 
 export interface RpcStats {
@@ -31,12 +32,11 @@ export class RpcError extends Error {
  * Removes the Helius API key from upstream error text. The key travels in
  * the RPC URL, so an upstream error echoing the URL (transport failures,
  * JSON-RPC error messages) would otherwise leak the credential into
- * syncError, which the unauthenticated snapshot publishes.
+ * syncError, which the unauthenticated snapshot publishes. The shared
+ * helper covers the raw key and both URL-encoded forms (the exact
+ * serialization the URL builder produces, and encodeURIComponent).
  */
-export function redactRpcSecrets(text: string): string {
-  const key = process.env.HELIUS_API_KEY?.trim();
-  return key ? text.split(key).join("[redacted]") : text;
-}
+export const redactRpcSecrets = redactHeliusApiKey;
 
 let idCounter = 0;
 

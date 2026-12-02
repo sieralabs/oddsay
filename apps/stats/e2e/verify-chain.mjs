@@ -22,7 +22,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getHeliusRpcUrl } from "@oddsay/rpc-config";
+import { getHeliusRpcUrl, redactHeliusApiKey } from "@oddsay/rpc-config";
 
 const require = createRequire(import.meta.url);
 const { Connection, PublicKey } = require("@solana/web3.js");
@@ -36,28 +36,10 @@ const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // `next start` (the server run-e2e.mjs compares this script against) loads
-// apps/stats/.env.local; mirror that here so both processes select the same
-// RPC. Real environment variables keep priority, like Next itself.
-function loadEnvLocal() {
-  let text;
-  try {
-    text = readFileSync(path.join(here, "..", ".env.local"), "utf8");
-  } catch {
-    return; // no .env.local: the inherited environment decides
-  }
-  for (const line of text.split("\n")) {
-    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/.exec(line);
-    if (!match || line.trim().startsWith("#")) continue;
-    if (process.env[match[1]] !== undefined) continue;
-    const value = match[2];
-    const quoted =
-      value.length >= 2 &&
-      ((value.startsWith('"') && value.endsWith('"')) ||
-        (value.startsWith("'") && value.endsWith("'")));
-    process.env[match[1]] = quoted ? value.slice(1, -1) : value;
-  }
-}
-loadEnvLocal();
+// apps/stats/.env.local through @next/env; do exactly the same here, in the
+// same production mode, so both processes select the same RPC. Real
+// environment variables keep priority, exactly like the server.
+require("@next/env").loadEnvConfig(path.join(here, ".."), false);
 
 const RPC_URL = getHeliusRpcUrl();
 // No auth headers: the Helius key travels in the URL query string and the
@@ -69,6 +51,13 @@ const CREATOR_WALLETS = cohorts.creatorWallets ?? [];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Upstream error text can echo the RPC URL, which carries the Helius key:
+// strip it (raw and URL-encoded forms) before anything reaches stdout/stderr
+// or a runner's error message.
+function redact(text) {
+  return redactHeliusApiKey(text.split(RPC_URL).join("[redacted]"));
+}
+
 async function rpc(method, params, tries = 8) {
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -79,7 +68,7 @@ async function rpc(method, params, tries = 8) {
       });
       if (response.status === 429 || response.status === 503) throw new Error("rate limited");
       const body = await response.json();
-      if (body.error) throw new Error(JSON.stringify(body.error));
+      if (body.error) throw new Error(redact(JSON.stringify(body.error)));
       return body.result;
     } catch (error) {
       if (attempt >= tries - 1) throw error;
@@ -265,6 +254,9 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error);
+  // The final error sink: transport errors reach stderr unredacted otherwise.
+  console.error(
+    redact(error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error)),
+  );
   process.exit(1);
 });

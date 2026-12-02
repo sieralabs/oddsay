@@ -11,6 +11,7 @@ import {
   getHeliusRpcUrl,
   getOrbitflareHeaders,
   getRpcUrl,
+  redactHeliusApiKey,
 } from "./index.js";
 
 const API_KEY_ENV = "ORBITFLARE_API_KEY";
@@ -124,6 +125,68 @@ test("encodes the Helius API key into the query string", () => {
   process.env[HELIUS_KEY_ENV] = "test key&?";
   try {
     assert.equal(getHeliusRpcUrl(), `${HELIUS_DEVNET_RPC}/?api-key=test+key%26%3F`);
+  } finally {
+    restoreEnv(HELIUS_KEY_ENV, originalValue);
+  }
+});
+
+test("redacts the raw Helius API key", () => {
+  const originalValue = process.env[HELIUS_KEY_ENV];
+  process.env[HELIUS_KEY_ENV] = "test key&?";
+  try {
+    assert.equal(
+      redactHeliusApiKey(`echoed url: ${HELIUS_DEVNET_RPC}/?api-key=test key&? failed`),
+      "echoed url: https://devnet.helius-rpc.com/?api-key=[redacted] failed",
+    );
+  } finally {
+    restoreEnv(HELIUS_KEY_ENV, originalValue);
+  }
+});
+
+test("redacts the form-encoded Helius API key the URL builder serializes", () => {
+  const originalValue = process.env[HELIUS_KEY_ENV];
+  process.env[HELIUS_KEY_ENV] = "test key&?";
+  try {
+    assert.equal(
+      redactHeliusApiKey(`echoed url: ${getHeliusRpcUrl()} failed`),
+      "echoed url: https://devnet.helius-rpc.com/?api-key=[redacted] failed",
+    );
+  } finally {
+    restoreEnv(HELIUS_KEY_ENV, originalValue);
+  }
+});
+
+test("redacts the encodeURIComponent form of the Helius API key", () => {
+  const originalValue = process.env[HELIUS_KEY_ENV];
+  process.env[HELIUS_KEY_ENV] = "test key&?";
+  try {
+    assert.equal(
+      redactHeliusApiKey("echoed api-key=test%20key%26%3F failed"),
+      "echoed api-key=[redacted] failed",
+    );
+  } finally {
+    restoreEnv(HELIUS_KEY_ENV, originalValue);
+  }
+});
+
+test("redacts keys with characters that encodeURIComponent leaves bare", () => {
+  const originalValue = process.env[HELIUS_KEY_ENV];
+  process.env[HELIUS_KEY_ENV] = "key!'()*~";
+  try {
+    assert.equal(
+      redactHeliusApiKey(`echoed url: ${getHeliusRpcUrl()} failed`),
+      "echoed url: https://devnet.helius-rpc.com/?api-key=[redacted] failed",
+    );
+  } finally {
+    restoreEnv(HELIUS_KEY_ENV, originalValue);
+  }
+});
+
+test("returns text unchanged when no Helius API key is set", () => {
+  const originalValue = process.env[HELIUS_KEY_ENV];
+  delete process.env[HELIUS_KEY_ENV];
+  try {
+    assert.equal(redactHeliusApiKey("nothing to redact"), "nothing to redact");
   } finally {
     restoreEnv(HELIUS_KEY_ENV, originalValue);
   }

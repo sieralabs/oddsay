@@ -46,8 +46,15 @@ const TX_FETCH_CONCURRENCY = 4;
 
 interface CacheShape {
   savedAt: string;
+  /**
+   * Redacted RPC URL the cache was written with. Abandoned signatures are
+   * only skipped while the endpoint stays the same (see loadCache).
+   */
+  rpcUrl?: string;
   markets: RoundMarket[];
   processed: Array<[string, string[]]>;
+  /** Signatures given up on after repeated null getTransaction responses. */
+  abandoned?: Array<[string, string[]]>;
   swaps: SwapRecord[];
   liquidity: LpRecord[];
   resolves: Array<[string, ResolveRecord]>;
@@ -82,6 +89,12 @@ class StatsCollector {
   private processed = new Map<string, Set<string>>();
   /** Transactions that returned null from getTransaction, by attempt count. */
   private unavailable = new Map<string, number>();
+  /**
+   * Signatures given up on after MAX_NULL_TX_RETRIES null responses, kept
+   * separate from successfully indexed ones so a cutover to a different RPC
+   * endpoint can retry them instead of skipping them forever.
+   */
+  private abandoned = new Map<string, Set<string>>();
   private swaps: SwapRecord[] = [];
   private liquidity: LpRecord[] = [];
   private resolves = new Map<string, ResolveRecord>();
@@ -246,10 +259,21 @@ class StatsCollector {
         const unavailableKey = `${pda}:${signature}`;
         const misses = (this.unavailable.get(unavailableKey) ?? 0) + 1;
         this.unavailable.set(unavailableKey, misses);
-        if (misses >= MAX_NULL_TX_RETRIES) done.add(signature);
+        if (misses >= MAX_NULL_TX_RETRIES) {
+          done.add(signature);
+          // Keep abandoned lookups distinguishable from indexed ones so an
+          // RPC endpoint cutover can retry them from the cache.
+          let market = this.abandoned.get(pda);
+          if (!market) {
+            market = new Set();
+            this.abandoned.set(pda, market);
+          }
+          market.add(signature);
+        }
         return;
       }
       this.unavailable.delete(`${pda}:${signature}`);
+      this.abandoned.get(pda)?.delete(signature);
       done.add(signature);
       this.recordTx(pda, signature, tx);
     });
@@ -267,6 +291,7 @@ class StatsCollector {
       if (eligiblePdas.has(pda)) continue;
       this.markets.delete(pda);
       this.processed.delete(pda);
+      this.abandoned.delete(pda);
       this.resolves.delete(pda);
       this.claims.delete(pda);
     }
@@ -524,6 +549,19 @@ class StatsCollector {
       const raw = JSON.parse(await readFile(file, "utf8")) as CacheShape;
       this.markets = new Map(raw.markets.map((m) => [m.marketPda, m]));
       this.processed = new Map(raw.processed.map(([pda, sigs]) => [pda, new Set(sigs)]));
+      // Abandoned lookups stay skipped only while the cache was written by
+      // the same RPC endpoint. After a cutover (public devnet <-> Helius, key
+      // rotation) the new endpoint may serve them, so they are retried;
+      // otherwise their history is silently dropped from the published
+      // totals. The stored URL is redacted, so the key never hits disk.
+      if (raw.rpcUrl === redactRpcSecrets(RPC_URL)) {
+        for (const [pda, sigs] of raw.abandoned ?? []) {
+          const market = new Set(sigs);
+          this.abandoned.set(pda, market);
+          const done = this.processed.get(pda);
+          if (done) for (const sig of market) done.add(sig);
+        }
+      }
       this.swaps = raw.swaps ?? [];
       this.liquidity = raw.liquidity ?? [];
       this.resolves = new Map(raw.resolves ?? []);
@@ -542,8 +580,15 @@ class StatsCollector {
       this.persistQueued = false;
       const payload: CacheShape = {
         savedAt: new Date().toISOString(),
+        rpcUrl: redactRpcSecrets(RPC_URL),
         markets: [...this.markets.values()],
-        processed: [...this.processed.entries()].map(([pda, set]) => [pda, [...set]]),
+        // Persist only genuinely indexed signatures as processed; abandoned
+        // ones are stored separately so a future cutover can retry them.
+        processed: [...this.processed.entries()].map(([pda, set]) => {
+          const market = this.abandoned.get(pda);
+          return [pda, market ? [...set].filter((sig) => !market.has(sig)) : [...set]];
+        }),
+        abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
         swaps: [...this.swaps],
         liquidity: [...this.liquidity],
         resolves: [...this.resolves.entries()],
