@@ -53,6 +53,11 @@ export function useBurnerWallet(
   const keypairRef = useRef<Keypair | null>(null);
   const onSignedRef = useRef(onSigned);
   const refreshSeq = useRef(0);
+  const statusRef = useRef<BurnerStatus>("loading");
+  const setStatusSafe = useCallback((next: BurnerStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
 
   useEffect(() => {
     onSignedRef.current = onSigned;
@@ -76,9 +81,9 @@ export function useBurnerWallet(
       setError(
         `Browser storage unavailable — enable localStorage to use the devnet burner wallet (${e instanceof Error ? e.message : String(e)})`,
       );
-      setStatus("error");
+      setStatusSafe("error");
     }
-  }, [storageKey]);
+  }, [setStatusSafe, storageKey]);
 
   // localStorage only exists in the browser: create/load after mount (SSR-safe).
   useEffect(() => {
@@ -116,7 +121,7 @@ export function useBurnerWallet(
   useEffect(() => {
     if (!keypair) return;
     let cancelled = false;
-    setStatus("funding");
+    setStatusSafe("funding");
     setBalances(null);
     ensureFunded(connection, keypair.publicKey)
       .then(({ balances, fund }) => {
@@ -125,43 +130,59 @@ export function useBurnerWallet(
         const empty = balances.sol === 0 || balances.usdc === 0;
         if (fund && !fund.funded && empty) {
           setError(fund.reason);
-          setStatus("error");
+          setStatusSafe("error");
         } else {
           setError(null);
-          setStatus("ready");
+          setStatusSafe("ready");
         }
       })
       .catch((e) => {
         if (cancelled) return;
         setError(e instanceof Error ? e.message : String(e));
-        setStatus("error");
+        setStatusSafe("error");
       });
     return () => {
       cancelled = true;
     };
-  }, [connection, keypair]);
+  }, [connection, keypair, setStatusSafe]);
 
   /** Re-read balances (call after a trade or manual SOL top-up). */
   const refresh = useCallback(async () => {
     if (!keypair) return false;
     const wallet = keypair;
     const seq = ++refreshSeq.current;
-    const next = await getBalances(connection, wallet.publicKey);
-    if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
-    setBalances(next);
-    if (next.sol > 0 && next.usdc > 0) {
-      setError(null);
-      setStatus("ready");
+    try {
+      const next = await getBalances(connection, wallet.publicKey);
+      if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
+      setBalances(next);
+      if (next.sol > 0 && next.usdc > 0) {
+        setError(null);
+        setStatusSafe("ready");
+      } else if (statusRef.current === "funding") {
+        setError(
+          next.sol === 0
+            ? "Burner wallet has 0 SOL for devnet transaction fees."
+            : "Burner wallet has 0 mUSDC.",
+        );
+        setStatusSafe("error");
+      }
+      return true;
+    } catch (e) {
+      if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
+      if (statusRef.current === "funding") {
+        setError(e instanceof Error ? e.message : String(e));
+        setStatusSafe("error");
+      }
+      return false;
     }
-    return true;
-  }, [connection, keypair]);
+  }, [connection, keypair, setStatusSafe]);
 
   /** Re-check balances and re-attempt faucet drip on demand. */
   const retryFunding = useCallback(async () => {
     if (!keypair) return false;
     const wallet = keypair;
     const seq = ++refreshSeq.current;
-    setStatus("funding");
+    setStatusSafe("funding");
     try {
       const { balances: next, fund } = await ensureFunded(connection, wallet.publicKey);
       if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
@@ -169,26 +190,26 @@ export function useBurnerWallet(
       const empty = next.sol === 0 || next.usdc === 0;
       if (fund && !fund.funded && empty) {
         setError(fund.reason);
-        setStatus("error");
+        setStatusSafe("error");
       } else if (empty) {
         setError(
           next.sol === 0
             ? "Burner wallet has 0 SOL for devnet transaction fees."
             : "Burner wallet has 0 mUSDC.",
         );
-        setStatus("error");
+        setStatusSafe("error");
       } else {
         setError(null);
-        setStatus("ready");
+        setStatusSafe("ready");
       }
       return true;
     } catch (e) {
       if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
       setError(e instanceof Error ? e.message : String(e));
-      setStatus("error");
+      setStatusSafe("error");
       return false;
     }
-  }, [connection, keypair]);
+  }, [connection, keypair, setStatusSafe]);
 
   // Keypair.publicKey is a getter that returns a NEW PublicKey on every access:
   // returning it raw would re-run every effect that depends on it on every
