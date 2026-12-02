@@ -1,9 +1,10 @@
 /**
- * Minimal JSON-RPC client for the public devnet RPC with polite backoff.
- * The public endpoint rate-limits (HTTP 429); every call retries with
- * exponential backoff so a burst of 429s does not break a sync cycle.
+ * Minimal JSON-RPC client for the configured devnet RPC with polite backoff.
+ * Rate-limited endpoints answer HTTP 429; every call retries with exponential
+ * backoff so a burst of 429s does not break a sync cycle.
  */
-import { RPC_URL } from "./config";
+import { redactHeliusApiKey } from "@oddsay/rpc-config";
+import { RPC_HEADERS, RPC_URL } from "./config";
 
 export interface RpcStats {
   calls: number;
@@ -27,6 +28,16 @@ export class RpcError extends Error {
   }
 }
 
+/**
+ * Removes the Helius API key from upstream error text. The key travels in
+ * the RPC URL, so an upstream error echoing the URL (transport failures,
+ * JSON-RPC error messages) would otherwise leak the credential into
+ * syncError, which the unauthenticated snapshot publishes. The shared
+ * helper covers the raw key and both URL-encoded forms (the exact
+ * serialization the URL builder produces, and encodeURIComponent).
+ */
+export const redactRpcSecrets = redactHeliusApiKey;
+
 let idCounter = 0;
 
 export async function rpc<T = unknown>(method: string, params: unknown[], tries = 7): Promise<T> {
@@ -44,7 +55,7 @@ export async function rpc<T = unknown>(method: string, params: unknown[], tries 
     try {
       const response = await fetch(RPC_URL, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...RPC_HEADERS },
         body: JSON.stringify({ jsonrpc: "2.0", id: (idCounter += 1), method, params }),
         cache: "no-store",
         signal: controller.signal,

@@ -10,7 +10,9 @@
  * Requirements:
  *   - ODDSAY_SEED_KEYPAIR: path to the builder keypair JSON (NEVER committed;
  *     the repo contains no keys). If unset, the script exits 0 (no-op).
- *   - ODDSAY_RPC_URL (optional, defaults to the public devnet RPC)
+ *   - HELIUS_API_KEY (optional; switches the RPC from the public devnet
+ *     endpoint to the Helius devnet endpoint, with the key in the URL query
+ *     string)
  *
  * The script does NOT resolve the market: resolution is authority-only and
  * ODDSAY only resolves from verified Pyth evidence (no key in this
@@ -19,6 +21,7 @@
  */
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
+import { getHeliusRpcUrl, redactHeliusApiKey } from "@oddsay/rpc-config";
 
 const require = createRequire(import.meta.url);
 const { Connection, Keypair, PublicKey, LAMPORTS_PER_SOL } = require("@solana/web3.js");
@@ -29,7 +32,10 @@ const { getAssociatedTokenAddress, getAccount, TOKEN_PROGRAM_ID } = require("@so
 const PROG = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 const USDC = new PublicKey("3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ");
 const FAUCET = "https://pm-amm-devnet.vercel.app/api/faucet";
-const RPC_URL = process.env.ODDSAY_RPC_URL || "https://api.devnet.solana.com";
+const RPC_URL = getHeliusRpcUrl();
+// No auth headers: the Helius key travels in the URL query string and the
+// public devnet fallback needs no auth.
+const RPC_HEADERS = {};
 const KEYPATH = process.env.ODDSAY_SEED_KEYPAIR || "";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,7 +82,7 @@ async function main() {
   const builder = Keypair.fromSecretKey(Buffer.from(JSON.parse(readFileSync(KEYPATH, "utf8"))));
   console.log(`[seed] builder wallet: ${builder.publicKey.toBase58()}`);
 
-  const connection = new Connection(RPC_URL, "confirmed");
+  const connection = new Connection(RPC_URL, { commitment: "confirmed", httpHeaders: RPC_HEADERS });
   const provider = new AnchorProvider(connection, new Wallet(builder), {
     commitment: "confirmed",
   });
@@ -182,6 +188,12 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error);
+  // The connection URL carries the Helius key; upstream/SDK error text can
+  // echo it, so nothing reaches stderr unredacted.
+  console.error(
+    redactHeliusApiKey(
+      error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error),
+    ),
+  );
   process.exit(1);
 });

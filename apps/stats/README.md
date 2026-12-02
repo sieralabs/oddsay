@@ -61,11 +61,11 @@ the round stays pending per the published VOID rule.
 
 ## Configuration
 
-| Variable             | Default                         | Meaning                                                |
-| -------------------- | ------------------------------- | ------------------------------------------------------ |
-| `ODDSAY_RPC_URL`     | `https://api.devnet.solana.com` | RPC endpoint (public; polled at most every 15 s)       |
-| `ODDSAY_PROOF_STORE` | unset                           | Path to the decision-proof JSON store (per-round Pyth) |
-| `ODDSAY_CACHE_DIR`   | `.cache` (app dir)              | Disk cache for the last snapshot (fast cold start)     |
+| Variable             | Default            | Meaning                                                                                                             |
+| -------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `HELIUS_API_KEY`     | unset              | When set, RPC calls use the Helius devnet RPC with the key in the URL query string; otherwise the public devnet RPC |
+| `ODDSAY_PROOF_STORE` | unset              | Path to the decision-proof JSON store (per-round Pyth)                                                              |
+| `ODDSAY_CACHE_DIR`   | `.cache` (app dir) | Disk cache for the last snapshot (fast cold start)                                                                  |
 
 ## How it works
 

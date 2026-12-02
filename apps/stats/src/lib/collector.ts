@@ -1,14 +1,16 @@
 /**
  * Server-side stats collector. Reads ODDSAY rounds and their transaction
- * history from Solana devnet via the public RPC, indexes swaps / resolutions /
- * claims once per transaction, and serves aggregates from an in-memory
- * snapshot persisted to disk so a cold server start is fast.
+ * history from Solana devnet via the configured RPC (Helius when
+ * HELIUS_API_KEY is set, the public devnet RPC otherwise), indexes swaps /
+ * resolutions / claims once per transaction, and serves aggregates from an
+ * in-memory snapshot persisted to disk so a cold server start is fast.
  *
  * Honesty rules baked in: every figure comes from chain; nothing is invented;
  * the page labels everything devnet and never presents test trades as paying
  * demand.
  */
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { PmAmmClient } from "@pm-amm/sdk";
@@ -17,12 +19,13 @@ import {
   MUSDC_MINT,
   PM_AMM_PROGRAM_ID,
   REFRESH_MS,
+  RPC_HEADERS,
   RPC_URL,
   cohortOf,
   getCohortConfig,
   type Cohort,
 } from "./config";
-import { rpc, mapWithConcurrency, rpcStats } from "./rpc";
+import { mapWithConcurrency, rpc, rpcStats, redactRpcSecrets } from "./rpc";
 import { decodeTransaction, swapMetricsFrom, winnerOfSide, bindCoder } from "./decode";
 import type {
   ClaimRecord,
@@ -44,8 +47,21 @@ const TX_FETCH_CONCURRENCY = 4;
 
 interface CacheShape {
   savedAt: string;
+  /**
+   * Redacted RPC URL the cache was written with. Abandoned signatures are
+   * only skipped while the endpoint stays the same (see loadCache).
+   */
+  rpcUrl?: string;
+  /**
+   * One-way SHA-256 fingerprint of the Helius API key the cache was written
+   * with, so a rotated key invalidates abandoned markers without the key
+   * ever hitting disk. Absent when no key is configured.
+   */
+  apiKeyFingerprint?: string;
   markets: RoundMarket[];
   processed: Array<[string, string[]]>;
+  /** Signatures given up on after repeated null getTransaction responses. */
+  abandoned?: Array<[string, string[]]>;
   swaps: SwapRecord[];
   liquidity: LpRecord[];
   resolves: Array<[string, ResolveRecord]>;
@@ -80,6 +96,12 @@ class StatsCollector {
   private processed = new Map<string, Set<string>>();
   /** Transactions that returned null from getTransaction, by attempt count. */
   private unavailable = new Map<string, number>();
+  /**
+   * Signatures given up on after MAX_NULL_TX_RETRIES null responses, kept
+   * separate from successfully indexed ones so a cutover to a different RPC
+   * endpoint can retry them instead of skipping them forever.
+   */
+  private abandoned = new Map<string, Set<string>>();
   private swaps: SwapRecord[] = [];
   private liquidity: LpRecord[] = [];
   private resolves = new Map<string, ResolveRecord>();
@@ -99,7 +121,10 @@ class StatsCollector {
     // import resolves to the SDK's CJS build (dist/index.cjs) in the built
     // server - its ESM build does a named BN import from CommonJS
     // @anchor-lang/core, which Node 22 rejects.
-    const connection = new Connection(RPC_URL, { commitment: "confirmed" });
+    const connection = new Connection(RPC_URL, {
+      commitment: "confirmed",
+      httpHeaders: RPC_HEADERS,
+    });
     this.client = PmAmmClient.readOnly(
       connection,
       new PublicKey(PM_AMM_PROGRAM_ID),
@@ -149,7 +174,9 @@ class StatsCollector {
       this.syncError = null;
       void this.persist();
     } catch (error) {
-      this.syncError = error instanceof Error ? error.message : String(error);
+      // syncError is published by the unauthenticated snapshot, so upstream
+      // error text must never carry the RPC credential (see rpc.ts).
+      this.syncError = redactRpcSecrets(error instanceof Error ? error.message : String(error));
     } finally {
       this.syncing = false;
     }
@@ -239,10 +266,21 @@ class StatsCollector {
         const unavailableKey = `${pda}:${signature}`;
         const misses = (this.unavailable.get(unavailableKey) ?? 0) + 1;
         this.unavailable.set(unavailableKey, misses);
-        if (misses >= MAX_NULL_TX_RETRIES) done.add(signature);
+        if (misses >= MAX_NULL_TX_RETRIES) {
+          done.add(signature);
+          // Keep abandoned lookups distinguishable from indexed ones so an
+          // RPC endpoint cutover can retry them from the cache.
+          let market = this.abandoned.get(pda);
+          if (!market) {
+            market = new Set();
+            this.abandoned.set(pda, market);
+          }
+          market.add(signature);
+        }
         return;
       }
       this.unavailable.delete(`${pda}:${signature}`);
+      this.abandoned.get(pda)?.delete(signature);
       done.add(signature);
       this.recordTx(pda, signature, tx);
     });
@@ -260,6 +298,7 @@ class StatsCollector {
       if (eligiblePdas.has(pda)) continue;
       this.markets.delete(pda);
       this.processed.delete(pda);
+      this.abandoned.delete(pda);
       this.resolves.delete(pda);
       this.claims.delete(pda);
     }
@@ -515,8 +554,31 @@ class StatsCollector {
     try {
       const file = path.join(this.cacheDir, CACHE_FILENAME);
       const raw = JSON.parse(await readFile(file, "utf8")) as CacheShape;
+      if (typeof raw.rpcUrl !== "string") {
+        // Pre-cutover cache format: abandoned lookups are indistinguishable
+        // from indexed ones, so their history cannot be repaired in place.
+        // Rebuild from scratch against the current endpoint instead.
+        return;
+      }
       this.markets = new Map(raw.markets.map((m) => [m.marketPda, m]));
       this.processed = new Map(raw.processed.map(([pda, sigs]) => [pda, new Set(sigs)]));
+      // Abandoned lookups stay skipped only while the cache was written by
+      // the same RPC endpoint and the same Helius API key. After a cutover
+      // (public devnet <-> Helius) or a key rotation the new endpoint may
+      // serve them, so they are retried; otherwise their history is
+      // silently dropped from the published totals. The gate uses the
+      // redacted URL plus a one-way key fingerprint, so the key never hits
+      // disk yet a rotated key still invalidates the markers.
+      const endpointMatches = raw.rpcUrl === redactRpcSecrets(RPC_URL);
+      const keyMatches = (raw.apiKeyFingerprint ?? null) === heliusKeyFingerprint();
+      if (endpointMatches && keyMatches) {
+        for (const [pda, sigs] of raw.abandoned ?? []) {
+          const market = new Set(sigs);
+          this.abandoned.set(pda, market);
+          const done = this.processed.get(pda);
+          if (done) for (const sig of market) done.add(sig);
+        }
+      }
       this.swaps = raw.swaps ?? [];
       this.liquidity = raw.liquidity ?? [];
       this.resolves = new Map(raw.resolves ?? []);
@@ -535,8 +597,16 @@ class StatsCollector {
       this.persistQueued = false;
       const payload: CacheShape = {
         savedAt: new Date().toISOString(),
+        rpcUrl: redactRpcSecrets(RPC_URL),
+        apiKeyFingerprint: heliusKeyFingerprint() ?? undefined,
         markets: [...this.markets.values()],
-        processed: [...this.processed.entries()].map(([pda, set]) => [pda, [...set]]),
+        // Persist only genuinely indexed signatures as processed; abandoned
+        // ones are stored separately so a future cutover can retry them.
+        processed: [...this.processed.entries()].map(([pda, set]) => {
+          const market = this.abandoned.get(pda);
+          return [pda, market ? [...set].filter((sig) => !market.has(sig)) : [...set]];
+        }),
+        abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
         swaps: [...this.swaps],
         liquidity: [...this.liquidity],
         resolves: [...this.resolves.entries()],
@@ -555,6 +625,16 @@ class StatsCollector {
       })();
     }, 500);
   }
+}
+
+/**
+ * One-way SHA-256 fingerprint of the configured Helius API key: proves a
+ * rotated key differs from the one a cache was written with, without storing
+ * the key. Null when no key is configured (keyless public devnet).
+ */
+function heliusKeyFingerprint(): string | null {
+  const key = process.env.HELIUS_API_KEY?.trim();
+  return key ? createHash("sha256").update(key).digest("hex") : null;
 }
 
 function roundIdOf(market: RoundMarket): string {

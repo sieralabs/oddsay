@@ -38,7 +38,8 @@ never invented: rounds without published evidence show "—". A round whose
 oracle data is missing stays **pending** and the page says so (the published
 VOID rule — never a winner from bad data).
 
-**Fast and cache-friendly.** The server-side collector polls the public RPC
+**Fast and cache-friendly.** The server-side collector polls the devnet RPC
+(Helius when `HELIUS_API_KEY` is set, the public devnet endpoint otherwise)
 once every 60 s (limit: no more than once per 15 s) with polite 429 backoff;
 the browser polls the app's own `/api/stats` every 15 s (5 s while indexing,
 which never touches the RPC). A disk cache (`.cache/oddsay-stats-cache.json`)
@@ -121,8 +122,10 @@ via the workspace script.
 
 ## Risks
 
-The one real dependency is the public devnet RPC: it rate-limits (HTTP 429)
-under load, so the collector retries with exponential backoff and the e2e
-tolerates slow cycles (runtime is 3–8 minutes, dominated by the independent
-RPC read). If the coordinator's deployment wants faster sync, point
-`ODDSAY_RPC_URL` at a private endpoint; nothing else changes.
+The one real dependency is the devnet RPC: the public endpoint rate-limits
+(HTTP 429) under load, so the collector retries with exponential backoff and
+the e2e tolerates slow cycles (runtime is 3–8 minutes, dominated by the
+independent RPC read). If the coordinator's deployment wants faster sync, set
+`HELIUS_API_KEY` — the app and the e2e scripts then route every call through
+the Helius devnet RPC, with the key in the URL query string (see
+`getHeliusRpcUrl()` in `@oddsay/rpc-config`); nothing else changes.

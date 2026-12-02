@@ -2,8 +2,9 @@
 /**
  * Independent devnet verification for the ODDSAY stats page.
  *
- * Reads the same public devnet RPC the page reads, with its own decoding
- * path (raw JSON-RPC for signatures/transactions, the @pm-amm/sdk IDL coder
+ * Reads the same devnet RPC the page reads (Helius when HELIUS_API_KEY is
+ * set, the public devnet RPC otherwise), with its own decoding path
+ * (raw JSON-RPC for signatures/transactions, the @pm-amm/sdk IDL coder
  * for instruction decode, and aggregation logic written separately from the
  * app's collector). Prints a JSON summary on stdout; run-e2e.mjs compares it
  * with what the page shows.
@@ -21,6 +22,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getHeliusRpcUrl, redactHeliusApiKey } from "@oddsay/rpc-config";
 
 const require = createRequire(import.meta.url);
 const { Connection, PublicKey } = require("@solana/web3.js");
@@ -31,26 +33,42 @@ const base58 = require("bs58").default ?? require("bs58");
 const PROG = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 const USDC = "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-const RPC_URL = process.env.ODDSAY_RPC_URL || "https://api.devnet.solana.com";
-
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+// `next start` (the server run-e2e.mjs compares this script against) loads
+// apps/stats/.env.local through @next/env; do exactly the same here, in the
+// same production mode, so both processes select the same RPC. Real
+// environment variables keep priority, exactly like the server.
+require("@next/env").loadEnvConfig(path.join(here, ".."), false);
+
+const RPC_URL = getHeliusRpcUrl();
+// No auth headers: the Helius key travels in the URL query string and the
+// public devnet fallback needs no auth.
+const RPC_HEADERS = {};
 const cohorts = JSON.parse(readFileSync(path.join(here, "..", "config", "cohorts.json"), "utf8"));
 const BUILDER_WALLETS = cohorts.builderWallets ?? [];
 const CREATOR_WALLETS = cohorts.creatorWallets ?? [];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Upstream error text can echo the RPC URL, which carries the Helius key:
+// strip it (raw and URL-encoded forms) before anything reaches stdout/stderr
+// or a runner's error message.
+function redact(text) {
+  return redactHeliusApiKey(text.split(RPC_URL).join("[redacted]"));
+}
+
 async function rpc(method, params, tries = 8) {
   for (let attempt = 0; ; attempt += 1) {
     try {
       const response = await fetch(RPC_URL, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...RPC_HEADERS },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       });
       if (response.status === 429 || response.status === 503) throw new Error("rate limited");
       const body = await response.json();
-      if (body.error) throw new Error(JSON.stringify(body.error));
+      if (body.error) throw new Error(redact(JSON.stringify(body.error)));
       return body.result;
     } catch (error) {
       if (attempt >= tries - 1) throw error;
@@ -81,7 +99,7 @@ function splTransferAmount(info) {
 }
 
 async function main() {
-  const connection = new Connection(RPC_URL, "confirmed");
+  const connection = new Connection(RPC_URL, { commitment: "confirmed", httpHeaders: RPC_HEADERS });
   const client = PmAmmClient.readOnly(connection, new PublicKey(PROG), new PublicKey(USDC));
   const program = client.program;
   const swapDef = program.idl.instructions.find((ix) => ix.name === "swap");
@@ -236,6 +254,9 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error);
+  // The final error sink: transport errors reach stderr unredacted otherwise.
+  console.error(
+    redact(error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error)),
+  );
   process.exit(1);
 });
