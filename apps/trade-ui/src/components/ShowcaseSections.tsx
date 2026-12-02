@@ -7,6 +7,7 @@
  *     Walkthroughs + Command Copy, Built-For Participants, and FAQ Accordion.
  */
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 
 interface TickerItem {
   name: string;
@@ -328,9 +329,9 @@ export default function ShowcaseSections() {
               evidence stays PENDING until verified.
             </p>
           </div>
-          <a className="pill-btn" href="#live-desk">
-            Try live terminal ↑
-          </a>
+          <Link className="pill-btn" href="/#live-desk">
+            Open live terminal →
+          </Link>
         </div>
       </section>
 
@@ -372,22 +373,23 @@ export default function ShowcaseSections() {
               {openGuide === "pitch" && (
                 <ol className="sc-guide-steps">
                   <li>
-                    <a href="#live-desk">Check auto-funded Burner Wallet</a> — no extension install.
+                    <Link href="/#live-desk">Check auto-funded Burner Wallet</Link> — no extension
+                    install.
                   </li>
                   <li>
-                    <a href="#perp-shield">Size a hedge in Perp Shield</a> — bounded max debit
-                    upfront.
+                    <Link href="/#perp-shield">Size a hedge in Perp Shield</Link> — bounded max
+                    debit upfront.
                   </li>
                   <li>
-                    <a href="#live-round">Execute guarded Buy UP / Buy DOWN</a> — verify tx on
-                    Solscan.
+                    <Link href="/#live-round">Execute guarded Buy UP / Buy DOWN</Link> — verify tx
+                    on Solscan.
                   </li>
                 </ol>
               )}
               <div className="sc-demo-actions">
-                <a className="pill-btn" href="#live-desk">
-                  Open interactive desk ↑
-                </a>
+                <Link className="pill-btn" href="/#live-desk">
+                  Open interactive desk →
+                </Link>
                 <a
                   className="pill-btn ghost-link"
                   href="https://oddsay-stats.sieralabs.com"
