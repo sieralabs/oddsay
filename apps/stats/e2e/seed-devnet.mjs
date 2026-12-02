@@ -21,7 +21,7 @@
  */
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-import { getHeliusRpcUrl } from "@oddsay/rpc-config";
+import { getHeliusRpcUrl, redactHeliusApiKey } from "@oddsay/rpc-config";
 
 const require = createRequire(import.meta.url);
 const { Connection, Keypair, PublicKey, LAMPORTS_PER_SOL } = require("@solana/web3.js");
@@ -188,6 +188,12 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error);
+  // The connection URL carries the Helius key; upstream/SDK error text can
+  // echo it, so nothing reaches stderr unredacted.
+  console.error(
+    redactHeliusApiKey(
+      error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error),
+    ),
+  );
   process.exit(1);
 });

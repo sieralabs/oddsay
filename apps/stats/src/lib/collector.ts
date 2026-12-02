@@ -10,6 +10,7 @@
  * demand.
  */
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { PmAmmClient } from "@pm-amm/sdk";
@@ -51,6 +52,12 @@ interface CacheShape {
    * only skipped while the endpoint stays the same (see loadCache).
    */
   rpcUrl?: string;
+  /**
+   * One-way SHA-256 fingerprint of the Helius API key the cache was written
+   * with, so a rotated key invalidates abandoned markers without the key
+   * ever hitting disk. Absent when no key is configured.
+   */
+  apiKeyFingerprint?: string;
   markets: RoundMarket[];
   processed: Array<[string, string[]]>;
   /** Signatures given up on after repeated null getTransaction responses. */
@@ -547,14 +554,24 @@ class StatsCollector {
     try {
       const file = path.join(this.cacheDir, CACHE_FILENAME);
       const raw = JSON.parse(await readFile(file, "utf8")) as CacheShape;
+      if (typeof raw.rpcUrl !== "string") {
+        // Pre-cutover cache format: abandoned lookups are indistinguishable
+        // from indexed ones, so their history cannot be repaired in place.
+        // Rebuild from scratch against the current endpoint instead.
+        return;
+      }
       this.markets = new Map(raw.markets.map((m) => [m.marketPda, m]));
       this.processed = new Map(raw.processed.map(([pda, sigs]) => [pda, new Set(sigs)]));
       // Abandoned lookups stay skipped only while the cache was written by
-      // the same RPC endpoint. After a cutover (public devnet <-> Helius, key
-      // rotation) the new endpoint may serve them, so they are retried;
-      // otherwise their history is silently dropped from the published
-      // totals. The stored URL is redacted, so the key never hits disk.
-      if (raw.rpcUrl === redactRpcSecrets(RPC_URL)) {
+      // the same RPC endpoint and the same Helius API key. After a cutover
+      // (public devnet <-> Helius) or a key rotation the new endpoint may
+      // serve them, so they are retried; otherwise their history is
+      // silently dropped from the published totals. The gate uses the
+      // redacted URL plus a one-way key fingerprint, so the key never hits
+      // disk yet a rotated key still invalidates the markers.
+      const endpointMatches = raw.rpcUrl === redactRpcSecrets(RPC_URL);
+      const keyMatches = (raw.apiKeyFingerprint ?? null) === heliusKeyFingerprint();
+      if (endpointMatches && keyMatches) {
         for (const [pda, sigs] of raw.abandoned ?? []) {
           const market = new Set(sigs);
           this.abandoned.set(pda, market);
@@ -581,6 +598,7 @@ class StatsCollector {
       const payload: CacheShape = {
         savedAt: new Date().toISOString(),
         rpcUrl: redactRpcSecrets(RPC_URL),
+        apiKeyFingerprint: heliusKeyFingerprint() ?? undefined,
         markets: [...this.markets.values()],
         // Persist only genuinely indexed signatures as processed; abandoned
         // ones are stored separately so a future cutover can retry them.
@@ -607,6 +625,16 @@ class StatsCollector {
       })();
     }, 500);
   }
+}
+
+/**
+ * One-way SHA-256 fingerprint of the configured Helius API key: proves a
+ * rotated key differs from the one a cache was written with, without storing
+ * the key. Null when no key is configured (keyless public devnet).
+ */
+function heliusKeyFingerprint(): string | null {
+  const key = process.env.HELIUS_API_KEY?.trim();
+  return key ? createHash("sha256").update(key).digest("hex") : null;
 }
 
 function roundIdOf(market: RoundMarket): string {
