@@ -52,6 +52,7 @@ import { receiptFromWalletDeltas, transactionTokenDeltas } from "@/lib/receipt";
 import type { ClaimablePosition, RoundView, TxReceipt } from "@/lib/views";
 import type { ShieldPrefill } from "@/components/PerpShieldPanel";
 import WalletBar from "@/components/WalletBar";
+import MarketSelector from "@/components/MarketSelector";
 import LiveRound from "@/components/LiveRound";
 import ReceiptCard from "@/components/ReceiptCard";
 import ClaimPanel from "@/components/ClaimPanel";
