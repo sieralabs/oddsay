@@ -1,0 +1,29 @@
+{
+  "name": "@oddsay/agent-lane",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ODDSAY agent lane: one model agent and one rule bot in the same pm-AMM pool, with precommitted forecasts, auditable receipts, Brier score and PnL kept separate.",
+  "main": "dist/src/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "data:fetch": "npm run build && node dist/src/data/fetch.js",
+    "check": "npm run build && node dist/scripts/run-round.js --checks-only",
+    "test": "npm run check",
+    "e2e": "npm run build && node dist/scripts/run-round.js",
+    "lane": "npm run build && node dist/src/cli.js"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "1.0.1",
+    "@pm-amm/sdk": "0.2.0",
+    "@solana/spl-token": "0.4.14",
+    "@solana/web3.js": "1.98.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
