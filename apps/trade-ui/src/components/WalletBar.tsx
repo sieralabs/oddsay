@@ -4,7 +4,7 @@
  * LIVE badge — this is the visitor's real devnet wallet, funded by the
  * pm-AMM faucet (1,000 mUSDC + 0.02 SOL per claim, once per wallet per hour).
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { shortAddress } from "@/lib/rounds";
 
 export interface WalletBarProps {
@@ -29,7 +29,12 @@ export default function WalletBar({
   resetDisabled,
 }: WalletBarProps) {
   const [confirmReset, setConfirmReset] = useState(false);
-  const [keyCopied, setKeyCopied] = useState(false);
+  const [copiedKeyFor, setCopiedKeyFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    setConfirmReset(false);
+    setCopiedKeyFor(null);
+  }, [address]);
   return (
     <section className="card wallet" aria-label="Burner wallet">
       <div className="wallet-head">
@@ -72,8 +77,8 @@ export default function WalletBar({
               if (key) {
                 navigator.clipboard
                   ?.writeText(key)
-                  .then(() => setKeyCopied(true))
-                  .catch(() => setKeyCopied(false));
+                  .then(() => setCopiedKeyFor(address))
+                  .catch(() => setCopiedKeyFor(null));
               }
             }}
             title="Copy the burner secret key for recovery"
@@ -84,7 +89,7 @@ export default function WalletBar({
             <button
               type="button"
               className="danger ghost"
-              disabled={resetDisabled || !keyCopied}
+              disabled={resetDisabled || copiedKeyFor !== address}
               onClick={() => {
                 setConfirmReset(false);
                 onReset();

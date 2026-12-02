@@ -75,6 +75,31 @@ function loadTraded(): string[] {
   }
 }
 
+function readUncertainTx(): UncertainTransaction | null {
+  try {
+    const raw = localStorage.getItem(UNCERTAIN_TX_KEY);
+    return raw ? (JSON.parse(raw) as UncertainTransaction) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeUncertainTx(record: UncertainTransaction) {
+  try {
+    localStorage.setItem(UNCERTAIN_TX_KEY, JSON.stringify(record));
+  } catch {
+    // callers keep an in-memory lock for this tab
+  }
+}
+
+function clearUncertainTx() {
+  try {
+    localStorage.removeItem(UNCERTAIN_TX_KEY);
+  } catch {
+    // callers still clear their in-memory lock after explicit completion
+  }
+}
+
 function rememberTraded(pda: string) {
   try {
     const list = (JSON.parse(localStorage.getItem(TRADED_KEY) ?? "[]") as TradedMarket[]).filter(
@@ -151,17 +176,20 @@ export default function TradeApp() {
   }, [override]);
 
   useEffect(() => {
-    if (!publicKey) {
-      setUncertainTx(null);
-      return;
-    }
-    try {
-      const raw = localStorage.getItem(UNCERTAIN_TX_KEY);
-      const record = raw ? (JSON.parse(raw) as UncertainTransaction) : null;
+    const syncUncertain = () => {
+      if (!publicKey) {
+        setUncertainTx(null);
+        return;
+      }
+      const record = readUncertainTx();
       setUncertainTx(record?.wallet === publicKey.toBase58() ? record : null);
-    } catch {
-      setUncertainTx(null);
-    }
+    };
+    syncUncertain();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === UNCERTAIN_TX_KEY) syncUncertain();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [publicKey]);
 
   useEffect(() => {
@@ -436,6 +464,13 @@ export default function TradeApp() {
         // Persist the intended market before submission so a reload during the
         // broadcast/confirmation window still leaves the position discoverable.
         rememberTraded(activeRound.pda);
+        writeUncertainTx({
+          wallet: publicKey.toBase58(),
+          market: activeRound.pda,
+          kind: "swap",
+          signature: null,
+          at: Date.now(),
+        });
         submissionStarted = true;
         signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
         const deltas = await transactionTokenDeltas(connection, signature, publicKey, [
@@ -449,6 +484,8 @@ export default function TradeApp() {
           { mUsdc: 0n, tickets: ticketDelta },
           q.out / 1e6,
         );
+        clearUncertainTx();
+        setUncertainTx(null);
         if (!isCurrentWallet()) return;
         setReceipts((prev) =>
           [
@@ -495,11 +532,7 @@ export default function TradeApp() {
             signature,
             at: Date.now(),
           };
-          try {
-            localStorage.setItem(UNCERTAIN_TX_KEY, JSON.stringify(uncertain));
-          } catch {
-            // state below still protects this tab for the current session
-          }
+          writeUncertainTx(uncertain);
           setUncertainTx(uncertain);
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
@@ -543,10 +576,19 @@ export default function TradeApp() {
       let signature: string | null = null;
       let submissionStarted = false;
       try {
+        writeUncertainTx({
+          wallet: publicKey.toBase58(),
+          market: p.pda,
+          kind: "claim",
+          signature: null,
+          at: Date.now(),
+        });
         submissionStarted = true;
         signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
         const deltas = await transactionTokenDeltas(connection, signature, publicKey, [MUSDC_MINT]);
         const received = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
+        clearUncertainTx();
+        setUncertainTx(null);
         if (!isCurrentWallet()) return;
         setReceipts((prev) =>
           [
@@ -586,11 +628,7 @@ export default function TradeApp() {
             signature,
             at: Date.now(),
           };
-          try {
-            localStorage.setItem(UNCERTAIN_TX_KEY, JSON.stringify(uncertain));
-          } catch {
-            // state below still protects this tab for the current session
-          }
+          writeUncertainTx(uncertain);
           setUncertainTx(uncertain);
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
@@ -605,6 +643,28 @@ export default function TradeApp() {
     },
     [walletClient, publicKey, connection, refreshAll, uncertainTx],
   );
+
+  const acknowledgeUncertain = useCallback(async () => {
+    if (!uncertainTx) return;
+    if (uncertainTx.signature) {
+      try {
+        const status = await connection.getSignatureStatus(uncertainTx.signature);
+        if (!status?.value) {
+          setActionError(
+            `Transaction ${uncertainTx.signature} is not visible on chain yet; trading stays locked until the outcome can be checked.`,
+          );
+          return;
+        }
+      } catch (e) {
+        setActionError(
+          `Could not verify transaction ${uncertainTx.signature}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+        return;
+      }
+    }
+    clearUncertainTx();
+    setUncertainTx(null);
+  }, [uncertainTx, connection]);
 
   const onPrefill = useCallback(
     (p: ShieldPrefill) => {
@@ -680,18 +740,7 @@ export default function TradeApp() {
               .
             </>
           )}
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => {
-              try {
-                localStorage.removeItem(UNCERTAIN_TX_KEY);
-              } catch {
-                // in-memory lock still clears below after explicit user acknowledgement
-              }
-              setUncertainTx(null);
-            }}
-          >
+          <button type="button" className="ghost" onClick={() => void acknowledgeUncertain()}>
             I verified the outcome — unlock trading
           </button>
         </div>
@@ -705,7 +754,13 @@ export default function TradeApp() {
         usdc={burner.balances?.usdc ?? null}
         onReset={burner.reset}
         exportKey={burner.exportKey}
-        resetDisabled={buyBusy !== null || claimBusy !== null || reconciliationPending}
+        resetDisabled={
+          buyBusy !== null ||
+          claimBusy !== null ||
+          reconciliationPending ||
+          uncertainTx !== null ||
+          claimable.length > 0
+        }
       />
 
       <div id="live-round">
