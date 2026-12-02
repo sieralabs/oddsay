@@ -126,22 +126,24 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
       <p className="fine">{HONESTY.scope}</p>
       <div className="grid trio">
         <div>
-          <label className="label" htmlFor="shield-size">
-            Perp size (SOL, simulated)
+          <label className="label perp-label" htmlFor="shield-size">
+            Perp size (SOL)
           </label>
           <input
             id="shield-size"
+            aria-label="Perp size (SOL, simulated)"
             inputMode="decimal"
             value={sizeSol}
             onChange={(e) => setSizeSol(e.target.value.replace(/[^0-9.]/g, ""))}
           />
         </div>
         <div>
-          <label className="label" htmlFor="shield-entry">
-            Entry ($/SOL, simulated)
+          <label className="label perp-label" htmlFor="shield-entry">
+            Entry ($/SOL)
           </label>
           <input
             id="shield-entry"
+            aria-label="Entry ($/SOL, simulated)"
             inputMode="decimal"
             value={entry}
             onChange={(e) => {
@@ -151,18 +153,18 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
           />
         </div>
         <div>
-          <span className="label">Ticket side</span>
+          <span className="label perp-label">Ticket side</span>
           <div className="seg">
             <button
               type="button"
-              className={side === "DOWN" ? "active" : ""}
+              className={side === "DOWN" ? "active down" : ""}
               onClick={() => setSide("DOWN")}
             >
               DOWN
             </button>
             <button
               type="button"
-              className={side === "UP" ? "active" : ""}
+              className={side === "UP" ? "active up" : ""}
               onClick={() => setSide("UP")}
             >
               UP
@@ -178,19 +180,19 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
       ) : (
         <>
           <div className="grid quad">
-            <div>
+            <div className="stat-tile">
               <div className="label">Tickets ({side})</div>
               <div className="value">{shield.tickets}</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">Total debit (all-in)</div>
               <div className="value">{(shield.exactGrossMicro / 1e6).toFixed(6)} mUSDC</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">Max payout if {side} wins</div>
               <div className="value">{shield.maxPayout.toFixed(2)} mUSDC</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">All-in price / ticket</div>
               <div className="value">{shield.ticketPrice.toFixed(6)}</div>
             </div>

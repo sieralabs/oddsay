@@ -4,7 +4,7 @@
  * LIVE badge — this is the visitor's real devnet wallet, funded by the
  * pm-AMM faucet (1,000 mUSDC + 0.02 SOL per claim, once per wallet per hour).
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { addressFromSecret, type ArchivedBurner } from "@/lib/kit/burner";
 import { shortAddress } from "@/lib/rounds";
 
@@ -78,18 +78,41 @@ export default function WalletBar({
   const [downloadRequestedFor, setDownloadRequestedFor] = useState<string | null>(null);
   const [backupSavedFor, setBackupSavedFor] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
+  const [copiedLabel, setCopiedLabel] = useState<"addr" | "key" | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setConfirmReset(false);
     setDownloadRequestedFor(null);
     setBackupSavedFor(null);
     setBackupError(null);
+    setCopiedLabel(null);
   }, [address]);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  const markCopied = (which: "addr" | "key") => {
+    setCopiedLabel(which);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(
+      () => setCopiedLabel((cur) => (cur === which ? null : cur)),
+      1_500,
+    );
+  };
   return (
     <section className="card wallet" aria-label="Burner wallet">
       <div className="wallet-head">
         <div>
           <div className="card-title">
+            <span
+              className={`live-dot ${status === "error" ? "err" : status === "ready" ? "" : "warn"}`}
+              aria-hidden="true"
+            />
             Burner wallet <span className="badge live">LIVE</span>
             <span className="badge net">DEVNET</span>
           </div>
@@ -113,10 +136,15 @@ export default function WalletBar({
             <button
               type="button"
               className="ghost"
-              onClick={() => navigator.clipboard?.writeText(address).catch(() => {})}
+              onClick={() =>
+                navigator.clipboard
+                  ?.writeText(address)
+                  .then(() => markCopied("addr"))
+                  .catch(() => {})
+              }
               title="Copy the wallet address"
             >
-              Copy {shortAddress(address)}
+              {copiedLabel === "addr" ? "Copied" : `Copy ${shortAddress(address)}`}
             </button>
           )}
           <button
@@ -132,11 +160,14 @@ export default function WalletBar({
                 return;
               }
               setBackupError(null);
-              navigator.clipboard?.writeText(key).catch(() => {});
+              navigator.clipboard
+                ?.writeText(key)
+                .then(() => markCopied("key"))
+                .catch(() => {});
             }}
             title="Copy the burner secret key"
           >
-            Copy key
+            {copiedLabel === "key" ? "Key copied" : "Copy key"}
           </button>
           {address && (
             <button
@@ -195,11 +226,13 @@ export default function WalletBar({
           )}
         </div>
       </div>
-      <p className="fine">
-        No wallet install needed: the key lives in this browser (localStorage), devnet play money
-        only. Download and verify you saved the key file before replacing the wallet if you need
-        access to its positions. Anyone with the key spends it — never reuse a burner on mainnet.
-      </p>
+      <div className="wallet-foot">
+        <p className="fine">
+          No wallet install needed: the key lives in this browser (localStorage), devnet play money
+          only. Download and verify you saved the key file before replacing the wallet if you need
+          access to its positions. Anyone with the key spends it — never reuse a burner on mainnet.
+        </p>
+      </div>
       {confirmReset && address && downloadRequestedFor !== address && (
         <p className="pending">
           Download the key file first to enable wallet replacement. The current key is also archived

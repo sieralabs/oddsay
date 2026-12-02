@@ -9,22 +9,36 @@
  */
 import type { ReplayRound, RoundsResponse } from "@/lib/replay";
 import { lastResolved, missingDataExample } from "@/lib/replay";
-import { roundWindowLabel, sideOfWinner } from "@/lib/rounds";
+import { roundWindowLabel, shortAddress, sideOfWinner } from "@/lib/rounds";
 import type { RoundView } from "@/lib/views";
 
 function iso(sec: number): string {
   return new Date(sec * 1000).toISOString().replace(".000Z", "Z");
 }
 
-function EvidenceRow({ label, e }: { label: string; e: ReplayRound["open"] }) {
-  if (!e) return <div className="pending">{label}: missing</div>;
+function utcShort(sec: number): string {
+  return new Date(sec * 1000).toISOString().replace(".000Z", " UTC").replace("T", " ");
+}
+
+function EvidenceTile({ label, e }: { label: string; e: ReplayRound["open"] }) {
+  if (!e) {
+    return (
+      <div className="evidence-tile">
+        <div className="label">{label}</div>
+        <div className="pending">missing</div>
+      </div>
+    );
+  }
   return (
-    <div className="kv">
-      <span className="label">{label}</span>
-      <span className="mono">
-        ${e.price} @ publish_time {iso(e.publishTime)} · conf {e.conf ?? "missing"} (expo{" "}
-        {e.expo ?? "missing"})
-      </span>
+    <div className="evidence-tile">
+      <div className="label">{label}</div>
+      <div className="evidence-price">${e.price}</div>
+      <div className="evidence-meta" title={iso(e.publishTime)}>
+        {utcShort(e.publishTime)}
+      </div>
+      <div className="evidence-meta">
+        conf {e.conf ?? "missing"} (expo {e.expo ?? "missing"})
+      </div>
     </div>
   );
 }
@@ -39,6 +53,12 @@ function winnerLabel(winner: ReplayRound["winner"]): string {
   if (winner === "yes" || winner === "UP") return "UP won";
   if (winner === "no" || winner === "DOWN") return "DOWN won";
   return "winner unknown";
+}
+
+function winnerBadgeClass(winner: ReplayRound["winner"]): string {
+  if (winner === "yes" || winner === "UP") return "badge up";
+  if (winner === "no" || winner === "DOWN") return "badge down";
+  return "badge net";
 }
 
 export default function ReplayPanel({ records, onChainResolved }: ReplayPanelProps) {
@@ -59,62 +79,77 @@ export default function ReplayPanel({ records, onChainResolved }: ReplayPanelPro
 
       {resolved ? (
         <div className="replay-card">
-          <div className="kv">
-            <span className="label">Round</span>
-            <span className="value">
-              {roundWindowLabel(resolved.T, resolved.endTs)} · {winnerLabel(resolved.winner)} (close
-              vs open)
+          <div className="replay-head">
+            <div>
+              <div className="label">Round</div>
+              <div className="value">{roundWindowLabel(resolved.T, resolved.endTs)}</div>
+            </div>
+            <span className={winnerBadgeClass(resolved.winner)}>
+              {winnerLabel(resolved.winner)} (close vs open)
             </span>
           </div>
-          <EvidenceRow label="Pyth open" e={resolved.open} />
-          <EvidenceRow label="Pyth close" e={resolved.close} />
-          {resolved.close?.account && (
-            <div className="kv">
-              <span className="label">Posted update account</span>
-              <a
-                className="mono link"
-                href={`https://solscan.io/account/${resolved.close.account}?cluster=devnet`}
-                target="_blank"
-                rel="noreferrer noopener"
-              >
-                {resolved.close.account}
-              </a>
-            </div>
-          )}
-          {resolved.resolveSignature && (
-            <div className="kv">
-              <span className="label">Operator resolve tx</span>
-              <a
-                className="mono link"
-                href={`https://solscan.io/tx/${resolved.resolveSignature}?cluster=devnet`}
-                target="_blank"
-                rel="noreferrer noopener"
-              >
-                {resolved.resolveSignature.slice(0, 24)}…
-              </a>
-            </div>
-          )}
-          {resolved.claimSignature && (
-            <div className="kv">
-              <span className="label">Claim tx</span>
-              <a
-                className="mono link"
-                href={`https://solscan.io/tx/${resolved.claimSignature}?cluster=devnet`}
-                target="_blank"
-                rel="noreferrer noopener"
-              >
-                {resolved.claimSignature.slice(0, 24)}…
-              </a>
+
+          <div className="evidence-grid">
+            <EvidenceTile label="Pyth open" e={resolved.open} />
+            <EvidenceTile label="Pyth close" e={resolved.close} />
+          </div>
+
+          {(resolved.close?.account || resolved.resolveSignature || resolved.claimSignature) && (
+            <div className="proof-links">
+              {resolved.close?.account && (
+                <div className="proof-link">
+                  <span className="label">Update account</span>
+                  <a
+                    className="mono link"
+                    href={`https://solscan.io/account/${resolved.close.account}?cluster=devnet`}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    title={resolved.close.account}
+                  >
+                    {shortAddress(resolved.close.account)} ↗
+                  </a>
+                </div>
+              )}
+              {resolved.resolveSignature && (
+                <div className="proof-link">
+                  <span className="label">Resolve tx</span>
+                  <a
+                    className="mono link"
+                    href={`https://solscan.io/tx/${resolved.resolveSignature}?cluster=devnet`}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    title={resolved.resolveSignature}
+                  >
+                    {resolved.resolveSignature.slice(0, 12)}… ↗
+                  </a>
+                </div>
+              )}
+              {resolved.claimSignature && (
+                <div className="proof-link">
+                  <span className="label">Claim tx</span>
+                  <a
+                    className="mono link"
+                    href={`https://solscan.io/tx/${resolved.claimSignature}?cluster=devnet`}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    title={resolved.claimSignature}
+                  >
+                    {resolved.claimSignature.slice(0, 12)}… ↗
+                  </a>
+                </div>
+              )}
             </div>
           )}
         </div>
       ) : chainRound && chainRound.state.winner ? (
         <div className="replay-card">
-          <div className="kv">
-            <span className="label">On-chain round</span>
-            <span className="value">
-              {roundWindowLabel(chainRound.startTs, chainRound.endTs)} ·{" "}
-              {sideOfWinner(chainRound.state.winner)} won (authority resolution on chain)
+          <div className="replay-head">
+            <div>
+              <div className="label">On-chain round</div>
+              <div className="value">{roundWindowLabel(chainRound.startTs, chainRound.endTs)}</div>
+            </div>
+            <span className="badge ok">
+              {sideOfWinner(chainRound.state.winner)} won (authority)
             </span>
           </div>
           <div className="kv">

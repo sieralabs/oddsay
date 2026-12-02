@@ -9,7 +9,7 @@ import type { MarketAccount } from "@pm-amm/sdk";
 import { minOutput } from "@/lib/kit/pm-amm-helpers";
 import { quoteBothSides } from "@/lib/quote";
 import { formatCountdown, formatMusdc, roundWindowLabel } from "@/lib/rounds";
-import { DEFAULT_SLIPPAGE_BPS, MICROS } from "@/lib/config";
+import { DEFAULT_SLIPPAGE_BPS, MICROS, ROUND_SECS } from "@/lib/config";
 import type { RoundView } from "@/lib/views";
 
 export interface LiveRoundProps {
@@ -56,14 +56,21 @@ export default function LiveRound({
 
   const secondsLeft = (round ? round.endTs : roundWindow.endTs) - nowSecs;
   const expired = secondsLeft <= 0;
+  const epochProgress = Math.min(
+    100,
+    Math.max(3, ((ROUND_SECS - Math.max(0, secondsLeft)) / ROUND_SECS) * 100),
+  );
+  const upPct = round ? Math.min(100, Math.max(0, round.state.price * 100)) : 50;
+  const downPct = 100 - upPct;
 
   return (
-    <section className="card" aria-label="Live round">
+    <section className="card card-featured" aria-label="Live round">
       <div className="card-title">
+        <span className="live-dot" aria-hidden="true" />
         Current round <span className="badge live">LIVE</span>
       </div>
       <div className="grid trio">
-        <div>
+        <div className="stat-tile">
           <div className="label">Window</div>
           <div className="value">
             {round
@@ -71,50 +78,69 @@ export default function LiveRound({
               : roundWindowLabel(roundWindow.T, roundWindow.endTs)}
           </div>
         </div>
-        <div>
+        <div className="stat-tile">
           <div className="label">Strike (Pyth open)</div>
           <div className="value">
             {strike ? `$${strike}` : <span className="pending">awaiting open evidence</span>}
           </div>
         </div>
-        <div>
+        <div className="stat-tile">
           <div className="label">Closes in</div>
           <div className="value big">{formatCountdown(secondsLeft)}</div>
         </div>
       </div>
 
       {!round ? (
-        <div className="notice">
-          {expired
-            ? "This window has closed. The next round opens at the next 15-minute UTC boundary."
-            : "The round market is not on chain yet — the keeper creates each round at the UTC boundary. The window and countdown are fixed by the clock, and quotes appear as soon as the market exists."}
-        </div>
+        <>
+          <div className="epoch-track" aria-hidden="true">
+            <div className="epoch-fill" style={{ width: `${epochProgress.toFixed(1)}%` }} />
+          </div>
+          <div className="notice">
+            {expired
+              ? "This window has closed. The next round opens at the next 15-minute UTC boundary."
+              : "The round market is not on chain yet — the keeper creates each round at the UTC boundary. The window and countdown are fixed by the clock, and quotes appear as soon as the market exists."}
+          </div>
+        </>
       ) : (
         <>
-          <div className="grid duo">
-            <div>
-              <div className="label">Market probability of UP</div>
-              <div className="value">{(round.state.price * 100).toFixed(2)}%</div>
-            </div>
-            <div>
-              <div className="label">Rule</div>
-              <div className="value small">
+          <div className="prob-wrap">
+            <div className="prob-head">
+              <span className="prob-up">UP {upPct.toFixed(2)}%</span>
+              <span className="label">
                 {round.oddsayRound ? "UP if close ≥ open · tie → UP" : "unverified custom market"}
-              </div>
+              </span>
+              <span className="prob-down">DOWN {downPct.toFixed(2)}%</span>
+            </div>
+            <div className="prob-track" aria-label="Market implied probability split">
+              <div className="prob-fill" style={{ width: `${upPct}%` }} />
             </div>
           </div>
 
-          <div className="amount-row">
-            <label htmlFor="amount" className="label">
-              Amount (mUSDC, exact input)
-            </label>
-            <input
-              id="amount"
-              inputMode="decimal"
-              value={amountStr}
-              onChange={(e) => onAmountChange(e.target.value.replace(/[^0-9.]/g, ""))}
-              placeholder="5"
-            />
+          <div className="amount-block">
+            <div className="amount-row">
+              <label htmlFor="amount" className="label">
+                Amount (mUSDC, exact input)
+              </label>
+              <input
+                id="amount"
+                inputMode="decimal"
+                value={amountStr}
+                onChange={(e) => onAmountChange(e.target.value.replace(/[^0-9.]/g, ""))}
+                placeholder="5"
+              />
+            </div>
+            <div className="preset-row" aria-label="Quick stake presets">
+              {["1", "5", "10", "25"].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`preset-chip ${amountStr === preset ? "active" : ""}`}
+                  onClick={() => onAmountChange(preset)}
+                >
+                  {preset} mUSDC
+                </button>
+              ))}
+            </div>
           </div>
 
           {quotes ? (

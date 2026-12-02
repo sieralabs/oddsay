@@ -19,15 +19,15 @@ export default function ReceiptCard({ receipt }: { receipt: TxReceipt }) {
       <div className="grid trio">
         {isSwap ? (
           <>
-            <div>
+            <div className="stat-tile">
               <div className="label">Expected tokens ({receipt.side})</div>
               <div className="value">{formatMusdc(receipt.expectedTokensMicro ?? 0)}</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">Minimum accepted</div>
               <div className="value">{formatMusdc(receipt.minTokensMicro ?? 0)}</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">Tokens received</div>
               <div className="value">
                 {receipt.actualTokens.toFixed(6)}
@@ -36,26 +36,26 @@ export default function ReceiptCard({ receipt }: { receipt: TxReceipt }) {
                 )}
               </div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">Total debit</div>
               <div className="value">{formatMusdc(receipt.debitMicro ?? 0n)} mUSDC</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">Fee (2% USDC leg)</div>
               <div className="value">{formatMusdc(receipt.feeMicro ?? 0)}</div>
             </div>
           </>
         ) : (
           <>
-            <div>
+            <div className="stat-tile">
               <div className="label">Tickets claimed</div>
               <div className="value">{receipt.actualTokens.toFixed(6)}</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">Expected payout</div>
               <div className="value">{(receipt.payoutMusdc ?? 0).toFixed(2)} mUSDC</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">mUSDC received</div>
               <div className="value">{formatMusdc(receipt.receivedMicro ?? 0n)}</div>
             </div>
