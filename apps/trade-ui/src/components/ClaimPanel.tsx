@@ -51,7 +51,7 @@ export default function ClaimPanel({
             </div>
             <div className="stat-tile">
               <div className="label">Tie rule</div>
-              <div className="value">Close ≥ Open → UP</div>
+              <div className="value">≥ Open → UP</div>
             </div>
           </div>
         </div>

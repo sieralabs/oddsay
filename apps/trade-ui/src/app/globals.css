@@ -682,6 +682,15 @@ input {
   min-width: 0;
 }
 
+#live-round,
+#perp-shield {
+  flex: 1;
+}
+
+#claim-panel .claim-rules {
+  align-items: stretch;
+}
+
 #live-round > .card,
 #perp-shield > .card,
 #claim-panel > .card,
