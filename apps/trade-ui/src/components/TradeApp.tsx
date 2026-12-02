@@ -48,10 +48,19 @@ import PerpShieldPanel from "@/components/PerpShieldPanel";
 import ReplayPanel from "@/components/ReplayPanel";
 
 const TRADED_KEY = "oddsay-traded-markets";
+const UNCERTAIN_TX_KEY = "oddsay-uncertain-transaction";
 const POLL_MS = 15_000;
 
 interface TradedMarket {
   pda: string;
+  at: number;
+}
+
+interface UncertainTransaction {
+  wallet: string;
+  market: string;
+  kind: "swap" | "claim";
+  signature: string | null;
   at: number;
 }
 
@@ -120,6 +129,7 @@ export default function TradeApp() {
   const [claimError, setClaimError] = useState<string | null>(null);
   const [reconciliationPending, setReconciliationPending] = useState(false);
   const [customMarketAccepted, setCustomMarketAccepted] = useState(false);
+  const [uncertainTx, setUncertainTx] = useState<UncertainTransaction | null>(null);
   const polling = useRef(false);
   const walletMutationBusy = useRef(false);
   const walletRefreshNeeded = useRef(false);
@@ -139,6 +149,20 @@ export default function TradeApp() {
   useEffect(() => {
     setCustomMarketAccepted(false);
   }, [override]);
+
+  useEffect(() => {
+    if (!publicKey) {
+      setUncertainTx(null);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(UNCERTAIN_TX_KEY);
+      const record = raw ? (JSON.parse(raw) as UncertainTransaction) : null;
+      setUncertainTx(record?.wallet === publicKey.toBase58() ? record : null);
+    } catch {
+      setUncertainTx(null);
+    }
+  }, [publicKey]);
 
   useEffect(() => {
     claimScanSeq.current += 1;
@@ -339,10 +363,12 @@ export default function TradeApp() {
   }, []);
 
   const activeRound = useMemo(() => {
-    const live = rounds.filter((v) => !v.state.resolved && v.state.secondsLeft > 0);
+    const live = rounds.filter(
+      (v) => !v.state.resolved && v.state.secondsLeft > 0 && v.startTs <= nowSecs,
+    );
     if (override) return live.find((v) => v.directLink) ?? null;
     return live.find((v) => v.oddsayRound) ?? null;
-  }, [rounds, override]);
+  }, [rounds, override, nowSecs]);
 
   const resolvedRounds = useMemo(
     () =>
@@ -382,7 +408,8 @@ export default function TradeApp() {
         !walletClient ||
         !publicKey ||
         walletMutationBusy.current ||
-        walletRefreshNeeded.current
+        walletRefreshNeeded.current ||
+        uncertainTx !== null
       )
         return;
       const amount = Number(amountStr);
@@ -461,6 +488,19 @@ export default function TradeApp() {
             : reason,
         );
         if (signature || submissionStarted) {
+          const uncertain: UncertainTransaction = {
+            wallet: publicKey.toBase58(),
+            market: activeRound.pda,
+            kind: "swap",
+            signature,
+            at: Date.now(),
+          };
+          try {
+            localStorage.setItem(UNCERTAIN_TX_KEY, JSON.stringify(uncertain));
+          } catch {
+            // state below still protects this tab for the current session
+          }
+          setUncertainTx(uncertain);
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
           const recovered = await refreshAll();
@@ -481,12 +521,19 @@ export default function TradeApp() {
       readClient,
       connection,
       refreshAll,
+      uncertainTx,
     ],
   );
 
   const claim = useCallback(
     async (p: ClaimablePosition) => {
-      if (!walletClient || !publicKey || walletMutationBusy.current || walletRefreshNeeded.current)
+      if (
+        !walletClient ||
+        !publicKey ||
+        walletMutationBusy.current ||
+        walletRefreshNeeded.current ||
+        uncertainTx !== null
+      )
         return;
       const walletAtStart = publicKey;
       const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
@@ -532,6 +579,19 @@ export default function TradeApp() {
             : reason,
         );
         if (signature || submissionStarted) {
+          const uncertain: UncertainTransaction = {
+            wallet: publicKey.toBase58(),
+            market: p.pda,
+            kind: "claim",
+            signature,
+            at: Date.now(),
+          };
+          try {
+            localStorage.setItem(UNCERTAIN_TX_KEY, JSON.stringify(uncertain));
+          } catch {
+            // state below still protects this tab for the current session
+          }
+          setUncertainTx(uncertain);
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
           const recovered = await refreshAll();
@@ -543,7 +603,7 @@ export default function TradeApp() {
         setClaimBusy(null);
       }
     },
-    [walletClient, publicKey, connection, refreshAll],
+    [walletClient, publicKey, connection, refreshAll, uncertainTx],
   );
 
   const onPrefill = useCallback(
@@ -602,6 +662,41 @@ export default function TradeApp() {
         </div>
       )}
 
+      {uncertainTx && (
+        <div className="banner error-text">
+          A previous {uncertainTx.kind} submission may have been broadcast before the app could
+          confirm it. Further buys and claims are locked until you verify the wallet history.
+          {uncertainTx.signature && (
+            <>
+              {" "}
+              Check transaction{" "}
+              <a
+                href={`https://solscan.io/tx/${uncertainTx.signature}?cluster=devnet`}
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                {uncertainTx.signature.slice(0, 8)}…
+              </a>
+              .
+            </>
+          )}
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              try {
+                localStorage.removeItem(UNCERTAIN_TX_KEY);
+              } catch {
+                // in-memory lock still clears below after explicit user acknowledgement
+              }
+              setUncertainTx(null);
+            }}
+          >
+            I verified the outcome — unlock trading
+          </button>
+        </div>
+      )}
+
       <WalletBar
         status={status}
         error={burner.error}
@@ -629,6 +724,7 @@ export default function TradeApp() {
             !walletClient ||
             claimBusy !== null ||
             reconciliationPending ||
+            uncertainTx !== null ||
             (activeRound?.directLink === true && !activeRound.oddsayRound && !customMarketAccepted)
           }
           error={actionError}
@@ -648,7 +744,9 @@ export default function TradeApp() {
         positions={claimable}
         scanState={claimScanState}
         busyPda={claimBusy}
-        disabled={buyBusy !== null || status === "funding" || reconciliationPending}
+        disabled={
+          buyBusy !== null || status === "funding" || reconciliationPending || uncertainTx !== null
+        }
         error={claimError}
         receipts={receipts}
         onClaim={claim}

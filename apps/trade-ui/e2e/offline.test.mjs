@@ -254,6 +254,10 @@ test("replay: normalization, last resolved, and the missing-data example", () =>
   assert.equal(normalizeRound({ roundId: 1, T: 1_800_000_000, endTs: null }), null);
   assert.equal(normalizeRound({ roundId: 1, T: 8.64e12 + 1, endTs: 8.64e12 + 901 }), null);
   assert.ok(normalizeRound({ roundId: 2_000_000, T: 1_800_000_000, endTs: 1_800_000_900 }));
+  assert.equal(
+    normalizeRound({ roundId: 2_000_000, T: 1_800_000_001, endTs: 1_800_000_901 }),
+    null,
+  );
 });
 
 test("open evidence is keyed by round and verified market", () => {

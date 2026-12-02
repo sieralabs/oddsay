@@ -141,8 +141,13 @@ export async function ensureFunded(connection: Connection, owner: PublicKey) {
 // ---- signing client -------------------------------------------------------
 
 /** Anchor wallet interface backed by a local keypair (signs without popups). */
-export function keypairWallet(kp: Keypair) {
+export function burnerMatchesStorage(kp: Keypair, storageKey = DEFAULT_KEY): boolean {
+  return localStorage.getItem(storageKey) === bs58.encode(kp.secretKey);
+}
+
+export function keypairWallet(kp: Keypair, isCurrent?: () => boolean) {
   const sign = <T extends Transaction | VersionedTransaction>(tx: T): T => {
+    if (isCurrent && !isCurrent()) throw new Error("burner wallet was replaced");
     if (tx instanceof VersionedTransaction) tx.sign([kp]);
     else tx.partialSign(kp);
     return tx;
@@ -157,7 +162,13 @@ export function keypairWallet(kp: Keypair) {
 }
 
 /** A pm-AMM client that signs with the burner. */
-export function createBurnerClient(connection: Connection, kp: Keypair): PmAmmClient {
-  const provider = new AnchorProvider(connection, keypairWallet(kp), { commitment: "confirmed" });
+export function createBurnerClient(
+  connection: Connection,
+  kp: Keypair,
+  isCurrent?: () => boolean,
+): PmAmmClient {
+  const provider = new AnchorProvider(connection, keypairWallet(kp, isCurrent), {
+    commitment: "confirmed",
+  });
   return PmAmmClient.fromProvider(provider, DEVNET.programId, DEVNET.usdcMint);
 }

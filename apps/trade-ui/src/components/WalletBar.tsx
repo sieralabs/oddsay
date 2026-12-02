@@ -29,6 +29,7 @@ export default function WalletBar({
   resetDisabled,
 }: WalletBarProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [keyCopied, setKeyCopied] = useState(false);
   return (
     <section className="card wallet" aria-label="Burner wallet">
       <div className="wallet-head">
@@ -68,7 +69,12 @@ export default function WalletBar({
             className="ghost"
             onClick={() => {
               const key = exportKey();
-              if (key) navigator.clipboard?.writeText(key).catch(() => {});
+              if (key) {
+                navigator.clipboard
+                  ?.writeText(key)
+                  .then(() => setKeyCopied(true))
+                  .catch(() => setKeyCopied(false));
+              }
             }}
             title="Copy the burner secret key for recovery"
           >
@@ -78,7 +84,7 @@ export default function WalletBar({
             <button
               type="button"
               className="danger ghost"
-              disabled={resetDisabled}
+              disabled={resetDisabled || !keyCopied}
               onClick={() => {
                 setConfirmReset(false);
                 onReset();

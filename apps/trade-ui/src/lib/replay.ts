@@ -95,7 +95,7 @@ export function normalizeRound(v: unknown): ReplayRound | null {
   const endTs = unixSeconds(v.endTs);
   const roundId = num(v.roundId);
   if (T === undefined || endTs === undefined || roundId === undefined) return null;
-  if (Math.floor(T / 900) !== roundId || endTs - T !== 900) return null;
+  if (Math.floor(T / 900) !== roundId || T % 900 !== 0 || endTs - T !== 900) return null;
   return {
     roundId,
     T,

@@ -18,6 +18,7 @@ import type { PmAmmClient } from "@pm-amm/sdk";
 import {
   DEVNET,
   type Balances,
+  burnerMatchesStorage,
   createBurnerClient,
   ensureFunded,
   exportBurner,
@@ -57,8 +58,11 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
   }, [storageKey]);
 
   const client: PmAmmClient | null = useMemo(
-    () => (keypair ? createBurnerClient(connection, keypair) : null),
-    [connection, keypair],
+    () =>
+      keypair
+        ? createBurnerClient(connection, keypair, () => burnerMatchesStorage(keypair, storageKey))
+        : null,
+    [connection, keypair, storageKey],
   );
 
   // Fund on first load (and whenever the wallet changes), if it is low.
