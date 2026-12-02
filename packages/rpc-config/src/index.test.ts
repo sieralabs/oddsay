@@ -75,7 +75,12 @@ async function getHealthWithRetry(
       }
     }
   }
-  throw lastError;
+  throw lastError instanceof Error
+    ? // The keyed Helius URL carries the credential; upstream or transport
+      // error text could echo it into test diagnostics, so redact at the
+      // single sink where failures surface.
+      new Error(redactHeliusApiKey(lastError.message))
+    : new Error(redactHeliusApiKey(String(lastError)));
 }
 
 test("uses the public devnet RPC when ORBITFLARE_API_KEY is not set", () => {
