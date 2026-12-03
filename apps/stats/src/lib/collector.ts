@@ -60,6 +60,8 @@ interface CacheShape {
   apiKeyFingerprint?: string;
   markets: RoundMarket[];
   processed: Array<[string, string[]]>;
+  /** Newest fully-processed signature per market - the `until` cursor for incremental fetches. */
+  newestProcessed?: Array<[string, string]>;
   /** Signatures given up on after repeated null getTransaction responses. */
   abandoned?: Array<[string, string[]]>;
   swaps: SwapRecord[];
@@ -94,6 +96,13 @@ class StatsCollector {
 
   private markets = new Map<string, RoundMarket>();
   private processed = new Map<string, Set<string>>();
+  /**
+   * Newest signature fully processed per market - the `until` cursor for the
+   * next incremental fetch. Advanced only on a completed sync cycle (no fetch
+   * failures), so a transient failure never strands an unprocessed signature
+   * behind the cursor.
+   */
+  private newestProcessed = new Map<string, string>();
   /** Transactions that returned null from getTransaction, by attempt count. */
   private unavailable = new Map<string, number>();
   /**
@@ -218,8 +227,11 @@ class StatsCollector {
 
     const pdas = [...eligiblePdas];
     const sigLists = await mapWithConcurrency(pdas, 3, async (pda) => {
-      // Page through the market's whole retained signature history (newest
-      // first), following the `before` cursor until the RPC reports no more.
+      // Incremental fetch: only signatures newer than the newest one already
+      // processed. `until` is exclusive, so the cursor itself is never
+      // re-fetched. First run (no cursor) pages the whole retained history
+      // once; every later cycle fetches just the new tail.
+      const until = this.newestProcessed.get(pda);
       const sigs: Array<{ signature: string }> = [];
       for (;;) {
         const before = sigs.length > 0 ? sigs[sigs.length - 1].signature : undefined;
@@ -229,6 +241,7 @@ class StatsCollector {
             limit: SIGNATURES_PER_PAGE,
             commitment: "confirmed",
             ...(before ? { before } : {}),
+            ...(until ? { until } : {}),
           },
         ]);
         if (!batch || batch.length === 0) break;
@@ -285,6 +298,14 @@ class StatsCollector {
       this.recordTx(pda, signature, tx);
     });
     for (const { pda } of sigLists) this.processed.set(pda, this.processed.get(pda) ?? new Set());
+    if (fetchFailures === 0) {
+      // Advance the `until` cursor to the newest signature fetched per
+      // market. Only on a completed cycle: a failed fetch leaves the cursor
+      // behind so the next cycle re-fetches (and retries) the failed one.
+      for (const { pda, sigs } of sigLists) {
+        if (sigs.length > 0) this.newestProcessed.set(pda, sigs[0].signature);
+      }
+    }
     if (fetchFailures > 0) {
       // A partial scan must not be reported as a successful sync: keep the
       // previous lastSyncAt and surface the failure in the snapshot.
@@ -298,6 +319,7 @@ class StatsCollector {
       if (eligiblePdas.has(pda)) continue;
       this.markets.delete(pda);
       this.processed.delete(pda);
+      this.newestProcessed.delete(pda);
       this.abandoned.delete(pda);
       this.resolves.delete(pda);
       this.claims.delete(pda);
@@ -562,6 +584,7 @@ class StatsCollector {
       }
       this.markets = new Map(raw.markets.map((m) => [m.marketPda, m]));
       this.processed = new Map(raw.processed.map(([pda, sigs]) => [pda, new Set(sigs)]));
+      this.newestProcessed = new Map(raw.newestProcessed ?? []);
       // Abandoned lookups stay skipped only while the cache was written by
       // the same RPC endpoint and the same Helius API key. After a cutover
       // (public devnet <-> Helius) or a key rotation the new endpoint may
@@ -607,6 +630,7 @@ class StatsCollector {
           return [pda, market ? [...set].filter((sig) => !market.has(sig)) : [...set]];
         }),
         abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
+        newestProcessed: [...this.newestProcessed.entries()],
         swaps: [...this.swaps],
         liquidity: [...this.liquidity],
         resolves: [...this.resolves.entries()],
