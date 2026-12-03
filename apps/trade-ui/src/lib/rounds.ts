@@ -27,6 +27,9 @@ export function currentRoundWindow(nowSecs: number = Math.floor(Date.now() / 100
   return { roundId: T / ROUND_SECS, T, endTs: T + ROUND_SECS };
 }
 
+/** On-chain initializeMarket sets startTs to block clock time (up to ~45 s after :00). */
+const OPEN_CLOCK_SKEW_SECS = 45;
+
 /** True when a market is an ODDSAY production round (see header comment). */
 export function isOddsayRound(
   m: MarketAccount,
@@ -35,11 +38,13 @@ export function isOddsayRound(
 ): boolean {
   const start = Number(m.startTs);
   const end = Number(m.endTs);
+  const expectedStart = end - ROUND_SECS;
   return (
     m.authority.toBase58() === builderAuthority &&
-    end - start === ROUND_SECS &&
-    start % ROUND_SECS === 0 &&
-    start <= nowSecs + ROUND_SECS // allow the next round's early creation
+    end % ROUND_SECS === 0 &&
+    Number(m.marketId) === expectedStart / ROUND_SECS &&
+    Math.abs(start - expectedStart) <= OPEN_CLOCK_SKEW_SECS &&
+    expectedStart <= nowSecs + ROUND_SECS // allow the next round's early creation
   );
 }
 

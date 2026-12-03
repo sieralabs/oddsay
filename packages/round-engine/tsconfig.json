@@ -6,8 +6,14 @@
     "types": ["node"],
     "baseUrl": ".",
     "paths": {
-      "@pm-amm/sdk": ["./node_modules/@pm-amm/sdk/dist/index.d.cts"],
-      "@pm-amm/sdk/math": ["./node_modules/@pm-amm/sdk/dist/math.d.cts"]
+      "@pm-amm/sdk": [
+        "./node_modules/@pm-amm/sdk/dist/index.d.cts",
+        "../../node_modules/@pm-amm/sdk/dist/index.d.cts"
+      ],
+      "@pm-amm/sdk/math": [
+        "./node_modules/@pm-amm/sdk/dist/math.d.cts",
+        "../../node_modules/@pm-amm/sdk/dist/math.d.cts"
+      ]
     },
     "rootDir": ".",
     "outDir": "dist",

@@ -33,10 +33,16 @@ export interface ShieldPrefill {
 export interface PerpShieldPanelProps {
   round: RoundView | null;
   strike: string | null;
+  loading?: boolean;
   onPrefill: (p: ShieldPrefill) => void;
 }
 
-export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShieldPanelProps) {
+export default function PerpShieldPanel({
+  round,
+  strike,
+  loading = false,
+  onPrefill,
+}: PerpShieldPanelProps) {
   const [sizeSol, setSizeSol] = useState("1");
   const [entry, setEntry] = useState("100");
   const [side, setSide] = useState<ShieldSide>("DOWN");
@@ -74,8 +80,20 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
         1,
         Math.round((notional * DEFAULT_COVERAGE_RATIO) / TICKET_PAYOUT_MUSDC),
       );
-      const minimumGrossMicro = amountInForTokens(account, direction, requested * Number(MICROS));
-      if (minimumGrossMicro === null) return null;
+      const nowSecs = Math.floor(Date.now() / 1000);
+      const bufferSecs = Math.min(round.endTs - 1, nowSecs + 30);
+      // Reserve small execution headroom (+0.5%, min 0.05 ticket, and +30s decay)
+      // so the minTokensAccepted guard survives normal click-to-block latency.
+      const targetTokensMicro =
+        requested * Number(MICROS) +
+        Math.max(50_000, Math.round(requested * Number(MICROS) * 0.005));
+      const grossNow = amountInForTokens(account, direction, targetTokensMicro, nowSecs);
+      if (grossNow === null) return null;
+      const grossLater =
+        bufferSecs > nowSecs
+          ? amountInForTokens(account, direction, targetTokensMicro, bufferSecs)
+          : grossNow;
+      const minimumGrossMicro = grossLater !== null ? Math.max(grossNow, grossLater) : grossNow;
       // Round the per-ticket price up to an integer micro and carry the same
       // total into sizeProtection and the prefill. The dust difference from the
       // curve minimum is below one micro per ticket and keeps displayed debit,
@@ -116,6 +134,14 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
     [shield, openPrice],
   );
 
+  const quoteStatusMessage = !round
+    ? loading
+      ? "Syncing live 15m SOL/USD pool reserves from Solana devnet."
+      : "Awaiting the next 15m SOL/USD round on Solana devnet."
+    : !shield
+      ? "Enter a size and entry price to size the Perp Shield quote."
+      : `Quote ready: ${shield.tickets} ${side} tickets for ${(shield.exactGrossMicro / 1e6).toFixed(6)} mUSDC.`;
+
   return (
     <section className="card" aria-label="Perp Shield">
       <div className="card-title">
@@ -126,22 +152,24 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
       <p className="fine">{HONESTY.scope}</p>
       <div className="grid trio">
         <div>
-          <label className="label" htmlFor="shield-size">
-            Perp size (SOL, simulated)
+          <label className="label perp-label" htmlFor="shield-size">
+            Perp size (SOL)
           </label>
           <input
             id="shield-size"
+            aria-label="Perp size (SOL, simulated)"
             inputMode="decimal"
             value={sizeSol}
             onChange={(e) => setSizeSol(e.target.value.replace(/[^0-9.]/g, ""))}
           />
         </div>
         <div>
-          <label className="label" htmlFor="shield-entry">
-            Entry ($/SOL, simulated)
+          <label className="label perp-label" htmlFor="shield-entry">
+            Entry ($/SOL)
           </label>
           <input
             id="shield-entry"
+            aria-label="Entry ($/SOL, simulated)"
             inputMode="decimal"
             value={entry}
             onChange={(e) => {
@@ -151,18 +179,18 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
           />
         </div>
         <div>
-          <span className="label">Ticket side</span>
+          <span className="label perp-label">Ticket side</span>
           <div className="seg">
             <button
               type="button"
-              className={side === "DOWN" ? "active" : ""}
+              className={side === "DOWN" ? "active down" : ""}
               onClick={() => setSide("DOWN")}
             >
               DOWN
             </button>
             <button
               type="button"
-              className={side === "UP" ? "active" : ""}
+              className={side === "UP" ? "active up" : ""}
               onClick={() => setSide("UP")}
             >
               UP
@@ -171,26 +199,111 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
         </div>
       </div>
 
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {quoteStatusMessage}
+      </div>
+
       {!round ? (
-        <div className="notice">Waiting for a live round market to quote against.</div>
+        (() => {
+          const simSize = Number(sizeSol) || 0;
+          const simEntry = Number(entry) || 0;
+          const notional = simSize * simEntry;
+          const refBase = strikeNum ?? (simEntry > 0 ? simEntry : 100);
+          const standbyTable = [
+            "close   skip   payout  shield  shield - skip  loss removed",
+            "-----  -----  -------  ------  -------------  ------------",
+            ...[refBase - 5, refBase - 2, refBase, refBase + 1, refBase + 2].map(
+              (lvl) => `${lvl.toFixed(2).padStart(6)}    —       —       —          —            —`,
+            ),
+          ].join("\n");
+          return (
+            <>
+              <div className="grid quad">
+                <div className="stat-tile">
+                  <div className="label">Tickets ({side})</div>
+                  <div className="value pending">—</div>
+                </div>
+                <div className="stat-tile">
+                  <div className="label">Simulated exposure</div>
+                  <div className="value">${notional.toFixed(2)}</div>
+                </div>
+                <div className="stat-tile">
+                  <div className="label">Selected side</div>
+                  <div className="value">
+                    <span className={`badge ${side === "DOWN" ? "down" : "up"}`}>
+                      {side} TICKET
+                    </span>
+                  </div>
+                </div>
+                <div className="stat-tile">
+                  <div className="label">On-chain quote</div>
+                  <div className="value pending">{loading ? "Syncing…" : "Awaiting round"}</div>
+                </div>
+              </div>
+              <div className="grid duo">
+                <div className="objective">
+                  <div className="label">Bot objective — EV</div>
+                  <div>
+                    EV = maxPayout * P(win) - totalDebit; break-even P({side}) updates once live
+                    reserves load.
+                  </div>
+                </div>
+                <div className="objective">
+                  <div className="label">Hedger objective — risk</div>
+                  <div>
+                    {loading
+                      ? "Syncing live pm-AMM reserves from Solana devnet for protected floor sizing."
+                      : `Awaiting the next 15m devnet round (simulated perp entry: $${simEntry.toFixed(2)}).`}
+                  </div>
+                </div>
+              </div>
+              <div className="notice">
+                {loading
+                  ? "Syncing live 15m SOL/USD pool reserves from Solana devnet…"
+                  : side === "DOWN"
+                    ? `DOWN selected: tickets win if the next 15m round closes below its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`
+                    : `UP selected: tickets win if the next 15m round closes ≥ its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`}
+              </div>
+              <pre className="table-pre">{standbyTable}</pre>
+              <div className="cockpit-cta-dock">
+                <div className="shield-payoff-summary">
+                  Example hedge: fixed upfront mUSDC cost → 1.00 mUSDC payout per winning ticket
+                </div>
+                <button type="button" className="primary" disabled>
+                  Size this trade in the live round
+                </button>
+                <div className="cockpit-fine-dock">
+                  <p className="fine">
+                    Prefills the trade panel once the next 15m devnet round opens on chain with an
+                    exact minimum-output guard.
+                  </p>
+                  <p className="fine">
+                    Simulated: {HONESTY.simulated.join(", ")}. Excluded:{" "}
+                    {HONESTY.excluded.join(", ")}.
+                  </p>
+                </div>
+              </div>
+            </>
+          );
+        })()
       ) : !shield ? (
         <div className="notice">Enter a size and entry to size the shield.</div>
       ) : (
         <>
           <div className="grid quad">
-            <div>
+            <div className="stat-tile">
               <div className="label">Tickets ({side})</div>
               <div className="value">{shield.tickets}</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">Total debit (all-in)</div>
               <div className="value">{(shield.exactGrossMicro / 1e6).toFixed(6)} mUSDC</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">Max payout if {side} wins</div>
               <div className="value">{shield.maxPayout.toFixed(2)} mUSDC</div>
             </div>
-            <div>
+            <div className="stat-tile">
               <div className="label">All-in price / ticket</div>
               <div className="value">{shield.ticketPrice.toFixed(6)}</div>
             </div>
@@ -222,32 +335,46 @@ export default function PerpShieldPanel({ round, strike, onPrefill }: PerpShield
             </ul>
           )}
 
-          <button
-            type="button"
-            className="primary"
-            disabled={shield.tickets <= 0}
-            onClick={() => {
-              if (!round) return;
-              onPrefill({
-                side: side === "DOWN" ? "DOWN" : "UP",
-                amountMusdc: shield.exactGrossMicro / 1e6,
-                minTokens: shield.tickets,
-                marketPda: round.pda,
-              });
-            }}
-          >
-            Size this trade in the live round
-          </button>
-          <p className="fine">
-            Prefills the trade panel with the exact gross input and a {shield.tickets}-token
-            minimum-output guard. The swap either delivers at least {shield.tickets} tokens or fails
-            — it never silently under-delivers.
-          </p>
-
           {table && <pre className="table-pre">{table.text}</pre>}
-          <p className="fine">
-            Simulated: {HONESTY.simulated.join(", ")}. Excluded: {HONESTY.excluded.join(", ")}.
-          </p>
+
+          <div className="cockpit-cta-dock">
+            <div className="shield-payoff-summary">
+              Pay <strong>{(shield.exactGrossMicro / 1e6).toFixed(2)} mUSDC</strong> → Collect{" "}
+              <strong>{shield.maxPayout.toFixed(2)} mUSDC</strong> (
+              {shield.exactGrossMicro > 0
+                ? `+${(((shield.maxPayout - shield.exactGrossMicro / 1e6) / (shield.exactGrossMicro / 1e6)) * 100).toFixed(0)}%`
+                : "0%"}{" "}
+              max){" "}
+              {strikeNum !== null
+                ? `if SOL ${side === "DOWN" ? "<" : "≥"} $${strikeNum.toFixed(2)}`
+                : "while opening strike is pending"}
+            </div>
+            <button
+              type="button"
+              className="primary"
+              disabled={shield.tickets <= 0}
+              onClick={() => {
+                if (!round) return;
+                onPrefill({
+                  side: side === "DOWN" ? "DOWN" : "UP",
+                  amountMusdc: shield.exactGrossMicro / 1e6,
+                  minTokens: shield.tickets,
+                  marketPda: round.pda,
+                });
+              }}
+            >
+              Size this trade in the live round
+            </button>
+            <div className="cockpit-fine-dock">
+              <p className="fine">
+                Prefills the trade panel with the exact gross input and a {shield.tickets}-token
+                minimum-output guard — it never silently under-delivers.
+              </p>
+              <p className="fine">
+                Simulated: {HONESTY.simulated.join(", ")}. Excluded: {HONESTY.excluded.join(", ")}.
+              </p>
+            </div>
+          </div>
         </>
       )}
     </section>

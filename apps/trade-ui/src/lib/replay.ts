@@ -51,6 +51,13 @@ export interface RoundsResponse {
   /** True when the records are illustrative fixtures, not operator output. */
   fixture: boolean;
   rounds: ReplayRound[];
+  /**
+   * Missing-close example kept outside `rounds` so fixture data is never mixed
+   * into the operator's newest-round list. Null only when no example is available.
+   */
+  missingExample: ReplayRound | null;
+  /** True when `missingExample` came from the labelled bundled fixture. */
+  missingExampleFixture: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
@@ -165,6 +172,7 @@ export function openEvidenceFor(
 }
 
 const PYTH_LEGACY_SOL_USD_FEED = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
+const OPEN_PUBLISH_LEAD_SECS = 15;
 const OPEN_PUBLISH_GRACE_SECS = 60;
 
 /** Open evidence only when it is the expected SOL/USD Pyth feed at the round opening. */
@@ -179,6 +187,7 @@ export function trustedOpenEvidenceFor(
   const feed = open.feedId.toLowerCase().replace(/^0x/, "");
   const validFeed = feed === PYTH_LEGACY_SOL_USD_FEED || feed === "5";
   const validTime =
-    open.publishTime >= round.T && open.publishTime <= round.T + OPEN_PUBLISH_GRACE_SECS;
+    open.publishTime >= round.T - OPEN_PUBLISH_LEAD_SECS &&
+    open.publishTime <= round.T + OPEN_PUBLISH_GRACE_SECS;
   return validFeed && validTime ? open : null;
 }

@@ -12,6 +12,7 @@
  *   - the REPLAY panel from the operator's round records (/api/rounds).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   type Connection,
@@ -25,7 +26,8 @@ import { PmAmmClient, mapAnchorError } from "@pm-amm/sdk";
 import bs58 from "bs58";
 import { round6, TICKET_PAYOUT_MUSDC } from "@oddsay/perp-shield";
 import { isWalletStored, type SignedTransactionInfo } from "@/lib/kit/burner";
-import { useBurnerWallet } from "@/lib/kit/useBurnerWallet";
+import { useWalletSession } from "@/lib/kit/useWalletSession";
+import ConnectWalletMenu from "@/components/ConnectWalletMenu";
 import { fetchMarkets, marketState, minOutput, quoteSwap } from "@/lib/kit/pm-amm-helpers";
 import {
   BUILDER_WALLET,
@@ -40,21 +42,26 @@ import {
 import {
   currentRoundWindow,
   directionFor,
+  formatCountdown,
   isOddsayRound,
   roundIdAt,
+  roundWindowLabel,
   shortAddress,
   sideOfWinner,
 } from "@/lib/rounds";
 import { trustedOpenEvidenceFor, type RoundsResponse } from "@/lib/replay";
 import { receiptFromWalletDeltas, transactionTokenDeltas } from "@/lib/receipt";
-import type { ClaimablePosition, RoundView, TxReceipt } from "@/lib/views";
+import type { ClaimablePosition, HeldPosition, PythSpot, RoundView, TxReceipt } from "@/lib/views";
 import type { ShieldPrefill } from "@/components/PerpShieldPanel";
 import WalletBar from "@/components/WalletBar";
+import MarketSelector from "@/components/MarketSelector";
 import LiveRound from "@/components/LiveRound";
 import ReceiptCard from "@/components/ReceiptCard";
 import ClaimPanel from "@/components/ClaimPanel";
 import PerpShieldPanel from "@/components/PerpShieldPanel";
 import ReplayPanel from "@/components/ReplayPanel";
+import { PartnerTicker } from "@/components/ShowcaseSections";
+import SiteFooter from "@/components/SiteFooter";
 
 const TRADED_KEY = "oddsay-traded-markets";
 const UNCERTAIN_TX_KEY = "oddsay-uncertain-transaction";
@@ -95,6 +102,39 @@ type HistoryScanResult =
   | { outcome: "matched"; signature: string }
   | { outcome: "incomplete"; reason: string }
   | { outcome: "absent" };
+
+function isPreflightRejection(err: unknown, mapped: ReturnType<typeof mapAnchorError>): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return (
+    /simulation failed/i.test(message) &&
+    (mapped !== null || /custom program error|InstructionError/i.test(message))
+  );
+}
+
+function formatFailedSubmission(params: {
+  err: unknown;
+  mapped: ReturnType<typeof mapAnchorError>;
+  fallbackLabel: string;
+  postBalanceMsg: string;
+  sendReturned: boolean;
+  needsRecovery: boolean;
+  effectiveSig: string | null;
+}): string {
+  const { err, mapped, fallbackLabel, postBalanceMsg, sendReturned, needsRecovery, effectiveSig } =
+    params;
+  const reason = mapped
+    ? `${mapped.name}: ${mapped.msg ?? fallbackLabel}`
+    : err instanceof Error
+      ? err.message
+      : String(err);
+  if (sendReturned && effectiveSig) {
+    return `${reason} Transaction ${effectiveSig} was submitted, ${postBalanceMsg}`;
+  }
+  if (needsRecovery && effectiveSig) {
+    return `${reason} Signed transaction ${effectiveSig} did not return confirmation; its outcome is unknown and trading stays locked until verified.`;
+  }
+  return reason;
+}
 
 function isCustomMarketConsentValid(
   round: RoundView,
@@ -251,6 +291,7 @@ async function fetchWalletPositions(
   readClient: PmAmmClient,
 ): Promise<{
   positions: ClaimablePosition[];
+  heldPositions: HeldPosition[];
   hasHeldPositions: boolean;
   unclassifiedTokenCount: number;
   heldForDebug: Array<[string, number]>;
@@ -283,6 +324,7 @@ async function fetchWalletPositions(
   const verifiedPositionMints = new Set<string>();
   const knownLosingMints = new Set<string>();
   const positions: ClaimablePosition[] = [];
+  const heldPositions: HeldPosition[] = [];
   for (const v of rounds) {
     const pda = new PublicKey(v.pda);
     const yesMint58 = readClient.yesMint(pda).toBase58();
@@ -315,10 +357,38 @@ async function fetchWalletPositions(
     } else {
       verifiedPositionMints.add(yesMint58);
       verifiedPositionMints.add(noMint58);
+      const yesAta = getAssociatedTokenAddressSync(readClient.yesMint(pda), owner).toBase58();
+      const noAta = getAssociatedTokenAddressSync(readClient.noMint(pda), owner).toBase58();
+      const upTickets = byAccountUi.get(yesAta) ?? 0;
+      const downTickets = byAccountUi.get(noAta) ?? 0;
+      if (upTickets > 0) {
+        heldPositions.push({
+          pda: v.pda,
+          marketId: v.marketId,
+          startTs: v.startTs,
+          endTs: v.endTs,
+          side: "UP",
+          tickets: upTickets,
+          maxPayoutMusdc: round6(upTickets * TICKET_PAYOUT_MUSDC),
+          oddsayRound: v.oddsayRound,
+        });
+      }
+      if (downTickets > 0) {
+        heldPositions.push({
+          pda: v.pda,
+          marketId: v.marketId,
+          startTs: v.startTs,
+          endTs: v.endTs,
+          side: "DOWN",
+          tickets: downTickets,
+          maxPayoutMusdc: round6(downTickets * TICKET_PAYOUT_MUSDC),
+          oddsayRound: v.oddsayRound,
+        });
+      }
     }
   }
 
-  let hasHeldPositions = positions.length > 0;
+  let hasHeldPositions = positions.length > 0 || heldPositions.length > 0;
   if (!hasHeldPositions) {
     for (const mint of verifiedPositionMints) {
       if ((byMintRaw.get(mint) ?? 0n) > 0n) {
@@ -343,6 +413,7 @@ async function fetchWalletPositions(
 
   return {
     positions,
+    heldPositions,
     hasHeldPositions,
     unclassifiedTokenCount,
     heldForDebug: [...byMintUi.entries()].map(([m, n]) => [m.slice(0, 8), n]),
@@ -583,8 +654,26 @@ export default function TradeApp() {
     setUncertainTx(updated);
   }, []);
 
-  const burner = useBurnerWallet({ storageKey: "oddsay-burner", rpc: RPC_URL, onSigned });
-  const { publicKey, client: walletClient, connection, status, refresh: refreshWallet } = burner;
+  const browserRpc = useMemo(
+    () =>
+      process.env.NEXT_PUBLIC_ODDSAY_RPC || typeof window === "undefined"
+        ? RPC_URL
+        : `${window.location.origin}/api/rpc`,
+    [],
+  );
+  const session = useWalletSession({ storageKey: "oddsay-burner", rpc: browserRpc, onSigned });
+  const {
+    publicKey,
+    client: walletClient,
+    connection,
+    status,
+    refresh: refreshWallet,
+    switchToBurner,
+    importBurnerKey,
+    resetBurnerWallet,
+    restoreBurnerArchived,
+    burner,
+  } = session;
 
   const readClient = useMemo(
     () => PmAmmClient.readOnly(connection, PROGRAM_ID, MUSDC_MINT),
@@ -617,6 +706,9 @@ export default function TradeApp() {
   } | null>(null);
   const [receipts, setReceipts] = useState<TxReceipt[]>([]);
   const [claimable, setClaimable] = useState<ClaimablePosition[]>([]);
+  const [heldPositions, setHeldPositions] = useState<HeldPosition[]>([]);
+  const [spot, setSpot] = useState<PythSpot | null>(null);
+  const [quickstartOpen, setQuickstartOpen] = useState(false);
   const [hasHeldPositions, setHasHeldPositions] = useState(false);
   const [unclassifiedTokenCount, setUnclassifiedTokenCount] = useState(0);
   const [claimScanState, setClaimScanState] = useState<"idle" | "scanning" | "ok">("idle");
@@ -683,6 +775,7 @@ export default function TradeApp() {
     walletRefreshNeeded.current = false;
     setReconciliationPending(false);
     setClaimable([]);
+    setHeldPositions([]);
     setHasHeldPositions(false);
     setUnclassifiedTokenCount(0);
     setClaimScanState("idle");
@@ -714,12 +807,14 @@ export default function TradeApp() {
         setClaimScanState("scanning");
         const {
           positions,
+          heldPositions: activeHeld,
           hasHeldPositions: held,
           unclassifiedTokenCount: unclassified,
           heldForDebug,
         } = await fetchWalletPositions(connection, walletAtStart, allViews, readClient);
         if (!isCurrent()) return;
         setClaimable(positions);
+        setHeldPositions(activeHeld);
         setHasHeldPositions(held);
         setUnclassifiedTokenCount(unclassified);
         setClaimScanState("ok");
@@ -813,11 +908,43 @@ export default function TradeApp() {
       // claim scan on every tick (keeps retrying through devnet 429s)
       void scanClaimable(views);
     } catch (e) {
-      setPollError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setPollError(
+        /429|rate limit/i.test(msg) ? "Devnet RPC busy — retrying automatically in 15 s…" : msg,
+      );
     } finally {
       polling.current = false;
     }
   }, [readClient, override, scanClaimable, refreshWallet]);
+
+  useEffect(() => {
+    try {
+      setQuickstartOpen(localStorage.getItem("oddsay-quickstart-dismissed") !== "1");
+    } catch {
+      setQuickstartOpen(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadSpot = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void fetch("/api/spot", { cache: "no-store" })
+        .then((r) => (r.ok ? (r.json() as Promise<PythSpot>) : null))
+        .then((data) => {
+          if (!active) return;
+          if (data && typeof data.price === "number") setSpot(data);
+          else setSpot((cur) => (cur && Date.now() / 1000 - cur.publishTime > 120 ? null : cur));
+        })
+        .catch(() => {});
+    };
+    loadSpot();
+    const spotTimer = setInterval(loadSpot, 5_000);
+    return () => {
+      active = false;
+      clearInterval(spotTimer);
+    };
+  }, []);
 
   useEffect(() => {
     poll();
@@ -834,7 +961,17 @@ export default function TradeApp() {
     };
   }, [poll]);
 
-  // Operator round records (REPLAY + strike evidence).
+  const activeRound = useMemo(() => {
+    const live = rounds.filter(
+      (v) => !v.state.resolved && v.state.secondsLeft > 0 && v.startTs <= nowSecs,
+    );
+    if (overridePda) return live.find((v) => v.pda === overridePda) ?? null;
+    return live.find((v) => v.oddsayRound) ?? null;
+  }, [rounds, overridePda, nowSecs]);
+
+  const activeRoundPda = activeRound?.pda ?? null;
+
+  // Operator round records (REPLAY + strike evidence). Refresh every 15s and on round transition.
   useEffect(() => {
     let stop = false;
     const load = async () => {
@@ -846,22 +983,12 @@ export default function TradeApp() {
       }
     };
     load();
-    const id = setInterval(load, 60_000);
+    const id = setInterval(load, 15_000);
     return () => {
       stop = true;
       clearInterval(id);
     };
-  }, []);
-
-  const activeRound = useMemo(() => {
-    const live = rounds.filter(
-      (v) => !v.state.resolved && v.state.secondsLeft > 0 && v.startTs <= nowSecs,
-    );
-    if (overridePda) return live.find((v) => v.pda === overridePda) ?? null;
-    return live.find((v) => v.oddsayRound) ?? null;
-  }, [rounds, overridePda, nowSecs]);
-
-  const activeRoundPda = activeRound?.pda ?? null;
+  }, [activeRoundPda]);
   const activeRoundAuthority = activeRound?.account.authority.toBase58() ?? null;
   const previousRoundPdaRef = useRef<string | null>(null);
   useEffect(() => {
@@ -894,10 +1021,10 @@ export default function TradeApp() {
     if (!activeRound || !activeRound.oddsayRound || !records || records.fixture) return null;
     const open = trustedOpenEvidenceFor(
       records.rounds,
-      roundIdAt(activeRound.startTs),
+      roundIdAt(activeRound.endTs - ROUND_SECS),
       activeRound.pda,
     );
-    return open && open.publishTime >= activeRound.startTs ? open.price : null;
+    return open ? open.price : null;
   }, [activeRound, records]);
 
   const activeGuard = useMemo(() => {
@@ -957,8 +1084,8 @@ export default function TradeApp() {
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const guardForBuy = activeGuard;
       try {
-        if (!isCurrentWallet() || !isWalletStored(walletAtStart.toBase58(), "oddsay-burner")) {
-          setActionError("Burner wallet changed before submission; retry with the active wallet.");
+        if (!isCurrentWallet() || !session.isSubmissionValid(walletAtStart.toBase58())) {
+          setActionError("Active wallet changed before submission; retry with the active wallet.");
           return;
         }
         const existingUncertain = readUncertainTx(walletAtStart.toBase58());
@@ -1079,8 +1206,11 @@ export default function TradeApp() {
         const captured = activeIntentRef.current;
         const effectiveSig = signature ?? captured?.signature ?? null;
         const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
+        const mapped = mapAnchorError(e);
+        const needsRecovery =
+          signedOrBroadcast && (sendReturned || !isPreflightRejection(e, mapped));
         if (persistedIntent) {
-          if (!signedOrBroadcast) {
+          if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
@@ -1094,20 +1224,18 @@ export default function TradeApp() {
           }
         }
         if (!isCurrentWallet()) return;
-        const mapped = mapAnchorError(e);
-        const reason = mapped
-          ? `${mapped.name}: ${mapped.msg ?? "swap failed"}`
-          : e instanceof Error
-            ? e.message
-            : String(e);
         setActionError(
-          sendReturned && effectiveSig
-            ? `${reason} Transaction ${effectiveSig} was submitted, but the post-swap balance snapshot failed.`
-            : effectiveSig
-              ? `${reason} Signed transaction ${effectiveSig} did not return confirmation; its outcome is unknown and trading stays locked until verified.`
-              : reason,
+          formatFailedSubmission({
+            err: e,
+            mapped,
+            fallbackLabel: "swap failed",
+            postBalanceMsg: "but the post-swap balance snapshot failed.",
+            sendReturned,
+            needsRecovery,
+            effectiveSig,
+          }),
         );
-        if (persistedIntent && signedOrBroadcast) {
+        if (persistedIntent && needsRecovery) {
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
           const recovered = await refreshAll();
@@ -1167,8 +1295,8 @@ export default function TradeApp() {
       let persistedIntent: UncertainTransaction | null = null;
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
-        if (!isCurrentWallet() || !isWalletStored(walletAtStart.toBase58(), "oddsay-burner")) {
-          setClaimError("Burner wallet changed before claim; retry with the active wallet.");
+        if (!isCurrentWallet() || !session.isSubmissionValid(walletAtStart.toBase58())) {
+          setClaimError("Active wallet changed before claim; retry with the active wallet.");
           return;
         }
         const existingUncertain = readUncertainTx(walletAtStart.toBase58());
@@ -1264,8 +1392,11 @@ export default function TradeApp() {
         const captured = activeIntentRef.current;
         const effectiveSig = signature ?? captured?.signature ?? null;
         const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
+        const mapped = mapAnchorError(e);
+        const needsRecovery =
+          signedOrBroadcast && (sendReturned || !isPreflightRejection(e, mapped));
         if (persistedIntent) {
-          if (!signedOrBroadcast) {
+          if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
@@ -1279,20 +1410,18 @@ export default function TradeApp() {
           }
         }
         if (!isCurrentWallet()) return;
-        const mapped = mapAnchorError(e);
-        const reason = mapped
-          ? `${mapped.name}: ${mapped.msg ?? "claim failed"}`
-          : e instanceof Error
-            ? e.message
-            : String(e);
         setClaimError(
-          sendReturned && effectiveSig
-            ? `${reason} Transaction ${effectiveSig} was submitted, but the post-claim balance lookup failed.`
-            : effectiveSig
-              ? `${reason} Signed transaction ${effectiveSig} did not return confirmation; its outcome is unknown and trading stays locked until verified.`
-              : reason,
+          formatFailedSubmission({
+            err: e,
+            mapped,
+            fallbackLabel: "claim failed",
+            postBalanceMsg: "but the post-claim balance lookup failed.",
+            sendReturned,
+            needsRecovery,
+            effectiveSig,
+          }),
         );
-        if (persistedIntent && signedOrBroadcast) {
+        if (persistedIntent && needsRecovery) {
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
           const recovered = await refreshAll();
@@ -1501,7 +1630,7 @@ export default function TradeApp() {
       actionLabel: string,
       applySwitch: () => void,
       options?: { allowPositions?: boolean },
-    ) => {
+    ): Promise<boolean> => {
       const allowPositions = options?.allowPositions === true;
       if (
         !publicKey ||
@@ -1513,7 +1642,7 @@ export default function TradeApp() {
         uncertainTx !== null ||
         (!allowPositions && (claimable.length > 0 || hasHeldPositions))
       ) {
-        return;
+        return false;
       }
       const walletAtStart = publicKey;
       const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
@@ -1529,18 +1658,18 @@ export default function TradeApp() {
         setResetError(
           `Could not take the wallet lock: ${e instanceof Error ? e.message : String(e)}`,
         );
-        return;
+        return false;
       }
       try {
         if (!isCurrentWallet() || !isWalletStored(walletAtStart.toBase58(), "oddsay-burner")) {
           setResetError("Wallet changed in another tab; retry on the active wallet.");
-          return;
+          return false;
         }
         const existingUncertain = readUncertainTx(walletAtStart.toBase58());
         if (existingUncertain !== null) {
           setUncertainTx(existingUncertain);
           setResetError(`Verify pending transaction recovery before ${actionLabel}.`);
-          return;
+          return false;
         }
         const fresh = await fetchWalletPositions(
           connection,
@@ -1553,11 +1682,13 @@ export default function TradeApp() {
           setClaimable(fresh.positions);
           setHasHeldPositions(true);
           setResetError(`Cannot ${actionLabel} while active or claimable positions remain.`);
-          return;
+          return false;
         }
         applySwitch();
+        return true;
       } catch (e) {
         setResetError(`Could not ${actionLabel}: ${e instanceof Error ? e.message : String(e)}`);
+        return false;
       } finally {
         releaseLock();
         walletMutationBusy.current = false;
@@ -1579,16 +1710,42 @@ export default function TradeApp() {
   );
 
   const resetWallet = useCallback(
-    () => runLockedWalletSwitch("replace the wallet", () => burner.reset()),
-    [runLockedWalletSwitch, burner],
+    () =>
+      runLockedWalletSwitch("replace the wallet", () => {
+        switchToBurner();
+        resetBurnerWallet();
+      }),
+    [runLockedWalletSwitch, switchToBurner, resetBurnerWallet],
   );
 
   const restoreArchivedWallet = useCallback(
     (address: string) =>
-      runLockedWalletSwitch("switch wallets", () => burner.restoreArchived(address), {
-        allowPositions: true,
-      }),
-    [runLockedWalletSwitch, burner],
+      runLockedWalletSwitch(
+        "switch wallets",
+        () => {
+          switchToBurner();
+          restoreBurnerArchived(address);
+        },
+        {
+          allowPositions: true,
+        },
+      ),
+    [runLockedWalletSwitch, switchToBurner, restoreBurnerArchived],
+  );
+
+  const importSecretWallet = useCallback(
+    (secret: string) =>
+      runLockedWalletSwitch(
+        "import wallet",
+        () => {
+          switchToBurner();
+          importBurnerKey(secret);
+        },
+        {
+          allowPositions: true,
+        },
+      ),
+    [runLockedWalletSwitch, switchToBurner, importBurnerKey],
   );
 
   const onPrefill = useCallback(
@@ -1614,200 +1771,429 @@ export default function TradeApp() {
   const nextRoundHint = ROUND_SECS - (nowSecs % ROUND_SECS);
 
   return (
-    <main className="page">
-      <header className="hero">
-        <h1>
-          ODDSAY <span className="badge live">LIVE</span>
-        </h1>
-        <p className="tagline">
-          15-minute SOL/USD rounds on the PREDICT pm-AMM · devnet · open, quote with the 2% fee
-          included, buy UP or DOWN in one tap, claim when your side wins.
-        </p>
-      </header>
-
-      {overridePda &&
-        activeRound &&
-        activeRound.pda === overridePda &&
-        !activeRound.oddsayRound && (
-          <div className="banner error-text">
-            Direct market view (?market= link): this is not a verified ODDSAY 15-minute round. The
-            authority, window, and outcome rule are not the production ODDSAY rule; minimum-output
-            protection does not verify the market itself. Market {activeRound.pda}; authority{" "}
-            {activeRound.account.authority.toBase58()}.
-            <label className="fine" style={{ display: "block", marginTop: 8 }}>
-              <input
-                type="checkbox"
-                checked={isCustomMarketConsentValid(activeRound, acceptedCustomMarket)}
-                onChange={(e) =>
-                  setAcceptedCustomMarket(
-                    e.target.checked
-                      ? {
-                          market: activeRound.pda,
-                          authority: activeRound.account.authority.toBase58(),
-                        }
-                      : null,
-                  )
-                }
-              />{" "}
-              I understand this is an unverified custom devnet market.
-            </label>
-          </div>
-        )}
-      {overridePda && activeRound && activeRound.pda === overridePda && activeRound.oddsayRound && (
-        <div className="banner">
-          Direct market view (?market= link): this market passes the same ODDSAY builder and
-          15-minute round checks as discovery.
-        </div>
-      )}
-
-      {uncertainTx && buyBusy === null && claimBusy === null && (
-        <div className="banner error-text">
-          A previous {uncertainTx.kind} submission
-          {publicKey && uncertainTx.wallet !== publicKey.toBase58()
-            ? ` for wallet ${shortAddress(uncertainTx.wallet)}`
-            : ""}{" "}
-          may have been broadcast before the app could confirm it. Further buys and claims are
-          locked until you verify the wallet history.
-          {uncertainTx.signature && (
-            <>
-              {" "}
-              Check transaction{" "}
-              <a
-                href={`https://solscan.io/tx/${uncertainTx.signature}?cluster=devnet`}
-                target="_blank"
-                rel="noreferrer noopener"
-              >
-                {uncertainTx.signature.slice(0, 8)}…
-              </a>
-              .
-            </>
-          )}
-          {actionError && <div className="fine">{actionError}</div>}
-          <button type="button" className="ghost" onClick={() => void acknowledgeUncertain()}>
-            I verified the outcome — unlock trading
-          </button>
-        </div>
-      )}
-
-      {!uncertainTx && recoveryNotice && (
-        <div className="banner">
-          {recoveryNotice.message}
-          {recoveryNotice.signature && (
-            <>
-              {" "}
-              <a
-                href={`https://solscan.io/tx/${recoveryNotice.signature}?cluster=devnet`}
-                target="_blank"
-                rel="noreferrer noopener"
-              >
-                {recoveryNotice.signature.slice(0, 8)}…
-              </a>
-            </>
-          )}{" "}
-          <button type="button" className="ghost" onClick={() => setRecoveryNotice(null)}>
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      <WalletBar
-        status={status}
-        error={burner.error}
-        address={publicKey ? publicKey.toBase58() : null}
-        sol={burner.balances?.sol ?? null}
-        usdc={burner.balances?.usdc ?? null}
-        onReset={resetWallet}
-        exportKey={burner.exportKey}
-        archivedKeys={burner.archivedKeys}
-        onRestoreArchived={restoreArchivedWallet}
-        resetError={resetError}
-        unclassifiedTokenCount={unclassifiedTokenCount}
-        resetDisabled={
-          buyBusy !== null ||
-          claimBusy !== null ||
-          resetBusy ||
-          reconciliationPending ||
-          uncertainTx !== null ||
-          claimable.length > 0 ||
-          hasHeldPositions ||
-          claimScanState !== "ok"
-        }
-        restoreDisabled={
-          buyBusy !== null ||
-          claimBusy !== null ||
-          resetBusy ||
-          reconciliationPending ||
-          uncertainTx !== null ||
-          claimScanState !== "ok"
-        }
-      />
-
-      <div id="live-round">
-        <LiveRound
-          round={activeRound}
-          roundWindow={roundWindow}
-          nowSecs={nowSecs}
-          strike={strike}
-          amountStr={amountStr}
-          onAmountChange={onAmountChange}
-          minTokensGuard={activeGuard}
-          busy={buyBusy}
-          onBuy={buy}
-          disabled={
-            status !== "ready" ||
-            !walletClient ||
-            claimBusy !== null ||
-            resetBusy ||
-            reconciliationPending ||
-            uncertainTx !== null ||
-            (activeRound !== null && !isCustomMarketConsentValid(activeRound, acceptedCustomMarket))
-          }
-          error={uncertainTx ? null : actionError}
-          updatedAt={updatedAt}
-        />
+    <>
+      <div className="aurora" aria-hidden="true">
+        <i />
+        <i />
       </div>
+      <div className="gridlines" aria-hidden="true" />
 
-      {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
-
-      {receipts.map((r) => (
-        <ReceiptCard key={r.signature} receipt={r} />
-      ))}
-
-      <PerpShieldPanel round={activeRound} strike={strike} onPrefill={onPrefill} />
-
-      <ClaimPanel
-        positions={claimable}
-        scanState={claimScanState}
-        busyPda={claimBusy}
-        disabled={
-          buyBusy !== null ||
-          resetBusy ||
-          status === "funding" ||
-          reconciliationPending ||
-          uncertainTx !== null
-        }
-        error={claimError}
-        receipts={receipts}
-        onClaim={claim}
-      />
-
-      <ReplayPanel records={records} onChainResolved={resolvedRounds} />
-
-      <footer className="footer">
-        <p className="fine">
-          Devnet only. mUSDC and tickets have no real value; devnet trades are not paying demand.
-          Resolution is authority-only (the operator resolves and posts the Pyth proof); rounds with
-          missing oracle data stay PENDING.
-        </p>
-        <p className="fine">
-          Next round opens in {nextRoundHint}s · markets every 15 minutes at UTC boundaries.
-        </p>
-        <p className="fine">
-          <a href="https://github.com/sieralabs/oddsay" target="_blank" rel="noreferrer noopener">
-            github.com/sieralabs/oddsay
+      <main className="page">
+        <header className="topbar">
+          <a className="topbar-brand" href="#top" aria-label="ODDSAY Trade Home">
+            <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+              <rect width="32" height="32" rx="8" fill="#0b0e14" stroke="rgba(255,255,255,0.14)" />
+              <circle cx="16" cy="16" r="8.5" fill="none" stroke="#14f195" strokeWidth="2.4" />
+              <path d="M16 7.5 A8.5 8.5 0 0 1 24.5 16 L16 16 Z" fill="#9945ff" />
+            </svg>
+            <span>ODDSAY</span>
+            <span className="badge net">DEVNET</span>
           </a>
-        </p>
-      </footer>
-    </main>
+
+          <nav className="topbar-nav" aria-label="Workspace sections">
+            <a href="#live-desk">Terminal</a>
+            <Link href="/docs#pillars">Architecture</Link>
+            <Link href="/docs#how-it-works">Workflow</Link>
+            <Link href="/docs#demo">Demo</Link>
+            <Link href="/docs#faq">FAQ</Link>
+            <a href="https://oddsay-stats.sieralabs.com" target="_blank" rel="noreferrer noopener">
+              Stats ↗
+            </a>
+          </nav>
+
+          <div className="topbar-meta">
+            <span className="clock-pill" title="Next 15-minute UTC round boundary">
+              <span className={`live-dot ${activeRound ? "" : "warn"}`} aria-hidden="true" />
+              {formatCountdown(nextRoundHint)}
+            </span>
+            <ConnectWalletMenu
+              mode={session.mode}
+              walletName={session.walletName}
+              address={publicKey ? publicKey.toBase58() : null}
+              burnerAddress={burner.publicKey ? burner.publicKey.toBase58() : null}
+              burnerUsdc={burner.balances?.usdc ?? null}
+              sol={session.balances?.sol ?? null}
+              usdc={session.balances?.usdc ?? null}
+              wallets={session.discoveredWallets}
+              connectingId={session.connectingId}
+              error={session.connectError}
+              open={session.pickerOpen}
+              disabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null
+              }
+              onOpenChange={session.setPickerOpen}
+              onBeforeOpen={session.refreshDiscovered}
+              onConnect={session.connectExternal}
+              walletConnectAvailable={session.walletConnectAvailable}
+              onDisconnect={session.disconnectExternal}
+              onSwitchToBurner={session.switchToBurner}
+              onRefresh={session.refresh}
+              onDripFaucet={session.dripExternalFaucet}
+            />
+          </div>
+        </header>
+
+        <section className="hero-stage" id="top">
+          <span className="hero-eyebrow">
+            <span className="live-dot" aria-hidden="true" />
+            SOL/USD · 15-Minute UTC Prediction Markets · Pyth Oracle
+          </span>
+          <h1>
+            ODDSAY{" "}
+            <span className="hero-core-badge" aria-hidden="true">
+              <svg viewBox="0 0 32 32">
+                <circle cx="16" cy="16" r="9.5" fill="none" stroke="#5eead4" strokeWidth="2.4" />
+                <path d="M16 6.5 A9.5 9.5 0 0 1 25.5 16 L16 16 Z" fill="#d6adf2" />
+              </svg>
+            </span>{" "}
+            <span className="serif-it grad-text">protection markets</span>
+          </h1>
+          <p className="tagline">
+            Hedge simulated SOL perpetual exposure in deterministic 15-minute rounds on Solana
+            devnet — fixed all-in pm-AMM quotes upfront, browser burner ready, and verifiable Pyth
+            settlement proof on every round.
+          </p>
+          <div className="hero-ctas">
+            <a className="cta-primary" href="#live-desk">
+              Open Trading Terminal ↓
+            </a>
+            <Link className="cta-secondary" href="/docs#how-it-works">
+              How It Works →
+            </Link>
+            <Link className="cta-secondary" href="/docs#demo">
+              Demo &amp; Walkthroughs →
+            </Link>
+            <Link className="cta-secondary" href="/docs">
+              Docs &amp; FAQ →
+            </Link>
+          </div>
+          <div className="hero-facts">
+            <span>Rounds open :00 / :15 / :30 / :45 UTC</span>
+            <span className="dot-sep" aria-hidden="true">
+              ·
+            </span>
+            <span>Zero wallet install ($0 devnet mUSDC)</span>
+            <span className="dot-sep" aria-hidden="true">
+              ·
+            </span>
+            <span>2% fee shown upfront · 0% claim fee</span>
+          </div>
+        </section>
+
+        <PartnerTicker />
+
+        <div className="workstation-frame" id="live-desk">
+          <div className="ws-chrome">
+            <div className="ws-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </div>
+            <span className="ws-tab">
+              <span className={`live-dot ${activeRound ? "" : "warn"}`} aria-hidden="true" />
+              oddsay.devnet — PREDICT pm-AMM
+            </span>
+            <div className="ws-chrome-nav">
+              <a href="#live-round">Current Round</a>
+              <a href="#perp-shield">Perp Shield</a>
+              <a href="#claim-panel">Claim</a>
+              <a href="#replay-panel">Decision Proof</a>
+            </div>
+            <div className="ws-epoch" aria-label="Current 15-minute UTC epoch telemetry">
+              <span className="ws-epoch-label">
+                {activeRound ? "ACTIVE ROUND" : "STANDBY · NEXT EPOCH"}
+              </span>
+              <span className="mono ws-epoch-win">
+                {roundWindowLabel(roundWindow.T, roundWindow.endTs)}
+              </span>
+              <span className="mono ws-epoch-time">{formatCountdown(nextRoundHint)}</span>
+              <div className="ws-epoch-bar" aria-hidden="true">
+                <div
+                  className="ws-epoch-fill"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.max(4, ((ROUND_SECS - nextRoundHint) / ROUND_SECS) * 100),
+                    ).toFixed(1)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+          <div className="ws-body">
+            {quickstartOpen && (
+              <div className="quickstart-strip" aria-label="3-step quickstart guide">
+                <div className="quickstart-steps">
+                  <span className="quickstart-step">
+                    <strong>1. Wallet &amp; Devnet Credits</strong> — Auto-burner ready with 1,000
+                    mUSDC (or connect Solflare / Phantom).
+                  </span>
+                  <span className="quickstart-step">
+                    <strong>2. Spot vs Strike</strong> — Compare live Pyth Spot against Strike,
+                    enter stake or Perp Shield, click <strong>Buy UP / DOWN</strong>.
+                  </span>
+                  <span className="quickstart-step">
+                    <strong>3. Collect 1.00 mUSDC / win</strong> — Claim winning tickets with 0% fee
+                    after the 15m close.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="ghost quickstart-close"
+                  onClick={() => {
+                    setQuickstartOpen(false);
+                    try {
+                      localStorage.setItem("oddsay-quickstart-dismissed", "1");
+                    } catch {
+                      // ignore storage errors
+                    }
+                  }}
+                >
+                  Hide guide
+                </button>
+              </div>
+            )}
+
+            {overridePda &&
+              activeRound &&
+              activeRound.pda === overridePda &&
+              !activeRound.oddsayRound && (
+                <div className="banner error-text">
+                  Direct market view (?market= link): this is not a verified ODDSAY 15-minute round.
+                  The authority, window, and outcome rule are not the production ODDSAY rule;
+                  minimum-output protection does not verify the market itself. Market{" "}
+                  {activeRound.pda}; authority {activeRound.account.authority.toBase58()}.
+                  <label className="fine" style={{ display: "block", marginTop: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={isCustomMarketConsentValid(activeRound, acceptedCustomMarket)}
+                      onChange={(e) =>
+                        setAcceptedCustomMarket(
+                          e.target.checked
+                            ? {
+                                market: activeRound.pda,
+                                authority: activeRound.account.authority.toBase58(),
+                              }
+                            : null,
+                        )
+                      }
+                    />{" "}
+                    I understand this is an unverified custom devnet market.
+                  </label>
+                </div>
+              )}
+            {overridePda &&
+              activeRound &&
+              activeRound.pda === overridePda &&
+              activeRound.oddsayRound && (
+                <div className="banner">
+                  Direct market view (?market= link): this market passes the same ODDSAY builder and
+                  15-minute round checks as discovery.
+                </div>
+              )}
+
+            {uncertainTx && buyBusy === null && claimBusy === null && (
+              <div className="banner error-text">
+                A previous {uncertainTx.kind} submission
+                {publicKey && uncertainTx.wallet !== publicKey.toBase58()
+                  ? ` for wallet ${shortAddress(uncertainTx.wallet)}`
+                  : ""}{" "}
+                may have been broadcast before the app could confirm it. Further buys and claims are
+                locked until you verify the wallet history.
+                {uncertainTx.signature && (
+                  <>
+                    {" "}
+                    Check transaction{" "}
+                    <a
+                      href={`https://solscan.io/tx/${uncertainTx.signature}?cluster=devnet`}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                    >
+                      {uncertainTx.signature.slice(0, 8)}…
+                    </a>
+                    .
+                  </>
+                )}
+                {actionError && <div className="fine">{actionError}</div>}
+                <button type="button" className="ghost" onClick={() => void acknowledgeUncertain()}>
+                  I verified the outcome — unlock trading
+                </button>
+              </div>
+            )}
+
+            {!uncertainTx && recoveryNotice && (
+              <div className="banner">
+                {recoveryNotice.message}
+                {recoveryNotice.signature && (
+                  <>
+                    {" "}
+                    <a
+                      href={`https://solscan.io/tx/${recoveryNotice.signature}?cluster=devnet`}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                    >
+                      {recoveryNotice.signature.slice(0, 8)}…
+                    </a>
+                  </>
+                )}{" "}
+                <button type="button" className="ghost" onClick={() => setRecoveryNotice(null)}>
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            <WalletBar
+              mode={session.mode}
+              walletName={session.walletName}
+              status={status}
+              error={session.error}
+              address={publicKey ? publicKey.toBase58() : null}
+              sol={session.balances?.sol ?? null}
+              usdc={session.balances?.usdc ?? null}
+              onRefresh={session.mode === "external" ? session.refresh : session.retryOrDrip}
+              onAirdropSol={session.airdropSol}
+              onOpenConnect={() => {
+                session.refreshDiscovered();
+                session.setPickerOpen(true);
+              }}
+              onDripFaucet={session.dripExternalFaucet}
+              onSwitchToBurner={session.switchToBurner}
+              onDisconnect={session.disconnectExternal}
+              modeSwitchDisabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null
+              }
+              onReset={resetWallet}
+              onImportKey={importSecretWallet}
+              exportKey={burner.exportKey}
+              archivedKeys={burner.archivedKeys}
+              onRestoreArchived={restoreArchivedWallet}
+              resetError={resetError}
+              unclassifiedTokenCount={unclassifiedTokenCount}
+              resetDisabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null ||
+                claimable.length > 0 ||
+                hasHeldPositions
+              }
+              restoreDisabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null
+              }
+            />
+
+            {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
+
+            <MarketSelector />
+
+            <div className="cockpit">
+              <div className="cockpit-main">
+                <div id="live-round">
+                  <LiveRound
+                    round={activeRound}
+                    roundWindow={roundWindow}
+                    nowSecs={nowSecs}
+                    strike={strike}
+                    spot={spot}
+                    amountStr={amountStr}
+                    onAmountChange={onAmountChange}
+                    minTokensGuard={activeGuard}
+                    busy={buyBusy}
+                    onBuy={buy}
+                    disabled={
+                      status !== "ready" ||
+                      !walletClient ||
+                      claimBusy !== null ||
+                      resetBusy ||
+                      reconciliationPending ||
+                      uncertainTx !== null ||
+                      (activeRound !== null &&
+                        !isCustomMarketConsentValid(activeRound, acceptedCustomMarket))
+                    }
+                    error={uncertainTx ? null : actionError}
+                    updatedAt={updatedAt}
+                  />
+                </div>
+              </div>
+
+              <div className="cockpit-side">
+                <div id="perp-shield">
+                  <PerpShieldPanel
+                    round={activeRound}
+                    strike={strike}
+                    loading={updatedAt === null && pollError === null}
+                    onPrefill={onPrefill}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {receipts.length > 0 && (
+              <div className="receipts-full-row" aria-label="Transaction receipts">
+                <ReceiptCard receipt={receipts[0]} />
+                {receipts.length > 1 && (
+                  <details className="receipt-history">
+                    <summary>Earlier transaction receipts ({receipts.length - 1})</summary>
+                    <div className="receipt-history-list">
+                      {receipts.slice(1).map((r) => (
+                        <ReceiptCard key={r.signature} receipt={r} />
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+            )}
+
+            <div id="claim-panel" className="claim-full-row">
+              <ClaimPanel
+                positions={claimable}
+                heldPositions={heldPositions}
+                spotPrice={spot?.price ?? null}
+                strikeByMarket={Object.fromEntries(
+                  rounds
+                    .map((r) => {
+                      const s = trustedOpenEvidenceFor(records?.rounds ?? [], r.startTs, r.pda);
+                      const n = s ? Number(s) : NaN;
+                      return Number.isFinite(n) ? ([r.pda, n] as const) : null;
+                    })
+                    .filter((entry): entry is readonly [string, number] => entry !== null),
+                )}
+                scanState={claimScanState}
+                busyPda={claimBusy}
+                disabled={
+                  buyBusy !== null ||
+                  resetBusy ||
+                  status === "funding" ||
+                  reconciliationPending ||
+                  uncertainTx !== null
+                }
+                error={claimError}
+                receipts={receipts}
+                onClaim={claim}
+              />
+            </div>
+
+            <div id="replay-panel" className="cockpit cockpit-secondary">
+              <ReplayPanel records={records} onChainResolved={resolvedRounds} />
+            </div>
+          </div>
+        </div>
+
+        <SiteFooter showExplore nextRoundHint={nextRoundHint} />
+      </main>
+    </>
   );
 }

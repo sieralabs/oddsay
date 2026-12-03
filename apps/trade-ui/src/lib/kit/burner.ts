@@ -252,15 +252,124 @@ export async function fundBurner(connection: Connection, owner: PublicKey): Prom
   }
 }
 
+/**
+ * Ask the server-side starter-sol sponsor for micro gas first; fall back to
+ * the public devnet RPC airdrop only when the sponsor cannot serve (offline,
+ * rate-limited, or unreachable). The sponsor endpoint exists because the
+ * public airdrop is frequently closed/limited (410/429).
+ *
+ * The deadline covers both the fetch and the body read; the server confirms
+ * the transfer at "confirmed" commitment, which typically takes a few
+ * seconds. A 502 is deliberately NOT a fallback case: the transfer outcome is
+ * unresolved at that point (it may have landed), so doubling up with the
+ * public airdrop could fund the wallet twice. Retrying surfaces either
+ * "sufficient balance" or the wallet cooldown, which does fall back safely.
+ */
+const STARTER_SOL_TIMEOUT_MS = 20_000;
+
+async function requestStarterSol(owner: PublicKey): Promise<FundResult | "unavailable"> {
+  try {
+    const res = await fetch("/api/starter-sol", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ wallet: owner.toBase58() }),
+      signal: AbortSignal.timeout(STARTER_SOL_TIMEOUT_MS),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      funded?: boolean;
+      signature?: string;
+      amountSol?: number;
+      skipped?: string;
+      error?: string;
+    };
+    if (res.ok && body.funded && typeof body.signature === "string") {
+      return { funded: true, signature: body.signature, usdc: 0, sol: body.amountSol ?? 0 };
+    }
+    if (res.ok && body.skipped === "sufficient_balance") {
+      // Not an error worth surfacing: the wallet simply does not need gas.
+      return { funded: false, reason: "devnet SOL balance already sufficient" };
+    }
+    // Only outcomes where no transfer can have happened fall back to the
+    // public airdrop: sponsor offline/out of funds (503) or quota refusals
+    // (429), both of which the server decides before sending anything.
+    if (res.status === 503 || res.status === 429) {
+      return "unavailable";
+    }
+    const detail = typeof body.error === "string" ? body.error.slice(0, 120) : `HTTP ${res.status}`;
+    return {
+      funded: false,
+      reason: `starter SOL top-up failed (${detail}) — retry funding or drip devSOL at faucet.solana.com`,
+    };
+  } catch (e) {
+    // A timeout is NOT proof that no transfer happened: aborting the fetch
+    // does not stop the server, and the transfer may still confirm. Falling
+    // back to the public airdrop here could fund the wallet twice, so surface
+    // a retry instead — the retry either sees the confirmed balance or a
+    // quota refusal, both of which resolve safely.
+    if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) {
+      return {
+        funded: false,
+        reason:
+          "starter SOL request timed out — the transfer may still confirm; wait a few seconds, then click Retry funding",
+      };
+    }
+    // A connection failure means the server never saw the request, so the
+    // public airdrop is the only remaining path.
+    return "unavailable";
+  }
+}
+
+/** Ask Solana public devnet RPC directly for gas SOL when pm-AMM faucet reserve is dry. */
+export async function requestDevnetSol(
+  connection: Connection,
+  owner: PublicKey,
+  solAmount = 0.05,
+): Promise<FundResult> {
+  const starter = await requestStarterSol(owner);
+  if (starter !== "unavailable") return starter;
+  try {
+    const airdropConn = new Connection(DEVNET.rpc, "confirmed");
+    const sig = await airdropConn.requestAirdrop(owner, Math.round(solAmount * LAMPORTS_PER_SOL));
+    await connection.confirmTransaction(sig, "confirmed");
+    return { funded: true, signature: sig, usdc: 0, sol: solAmount };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    const unavailable = /429|410|closed|airdrop|limit|too many/i.test(msg);
+    return {
+      funded: false,
+      reason: unavailable
+        ? "Public devnet RPC airdrop is closed/rate-limited — drip devSOL at faucet.solana.com then click Retry funding."
+        : `devSOL airdrop failed (${msg.slice(0, 120)})`,
+    };
+  }
+}
+
 /** Below these, `ensureFunded` asks the faucet for a top-up. */
 export const LOW = { sol: 0.003, usdc: 10 };
 
-/** Fund the wallet if it is low on SOL or mUSDC. */
+/** Fund the wallet if it is low on mUSDC or devnet SOL (avoids spamming mUSDC faucet if mUSDC is already funded). */
 export async function ensureFunded(connection: Connection, owner: PublicKey) {
   const before = await getBalances(connection, owner);
   if (before.sol >= LOW.sol && before.usdc >= LOW.usdc) return { balances: before, fund: null };
-  const fund = await fundBurner(connection, owner);
-  return { balances: fund.funded ? await getBalances(connection, owner) : before, fund };
+
+  let fund: FundResult | null = null;
+  if (before.usdc < LOW.usdc) {
+    fund = await fundBurner(connection, owner);
+  }
+
+  let current = fund?.funded ? await getBalances(connection, owner) : before;
+  if (current.sol < LOW.sol) {
+    const solRes = await requestDevnetSol(connection, owner);
+    if (solRes.funded) {
+      current = await getBalances(connection, owner);
+      if (!fund) fund = solRes;
+    } else if (!fund || fund.funded) {
+      // Surface the SOL shortage reason clearly without claiming mUSDC failed.
+      fund = solRes;
+    }
+  }
+
+  return { balances: current, fund };
 }
 
 // ---- signing client -------------------------------------------------------

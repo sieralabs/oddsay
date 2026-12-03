@@ -39,6 +39,15 @@ const {
   receiptFromDeltas,
   findUnsupportedClaims,
 } = require("@oddsay/perp-shield");
+const { discoverSolanaWallets, walletAvatarGradient } = await import(
+  join(root, "src/lib/kit/solana-wallets.ts")
+);
+const {
+  parseCaip10Account,
+  walletConnectConfigured,
+  SOLANA_DEVNET_CAIP2,
+  SOLANA_DEVNET_CAIP2_SHORT,
+} = await import(join(root, "src/lib/kit/solana-walletconnect.ts"));
 
 const BUILDER = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
 
@@ -86,6 +95,16 @@ test("countdown formatting", () => {
 test("round classification: only builder-authority 900 s grid rounds", () => {
   const now = 1_800_000_000;
   assert.equal(isOddsayRound(marketFixture(), BUILDER, now), true);
+  assert.equal(
+    isOddsayRound(marketFixture({ startTs: new BN(now + 3) }), BUILDER, now),
+    true,
+    "pm-AMM clock confirmation lag of a few seconds is valid",
+  );
+  assert.equal(
+    isOddsayRound(marketFixture({ startTs: new BN(now + 33) }), BUILDER, now),
+    true,
+    "keeper open tolerance (+33s block confirmation lag) is valid",
+  );
   assert.equal(
     isOddsayRound(marketFixture({ endTs: new BN(now + 600) }), BUILDER, now),
     false,
@@ -288,6 +307,8 @@ test("open evidence is keyed by round and verified market", () => {
   };
   const pythRound = { ...round, open: pythOpen };
   assert.equal(trustedOpenEvidenceFor([pythRound], 1, "market-a"), pythOpen);
+  const leadRound = { ...pythRound, open: { ...pythOpen, publishTime: round.T - 1 } };
+  assert.equal(trustedOpenEvidenceFor([leadRound], 1, "market-a"), leadRound.open);
   const lateRound = { ...pythRound, open: { ...pythOpen, publishTime: round.T + 61 } };
   assert.equal(trustedOpenEvidenceFor([lateRound], 1, "market-a"), null);
 });
@@ -333,4 +354,79 @@ test("panel honesty copy contains no unsupported claims", () => {
     "A limited binary payout against simulated perp exposure — not liquidation protection, not a stop-loss, not a margin top-up.",
   ].join("\n");
   assert.deepEqual(findUnsupportedClaims(copy), []);
+});
+
+test("wallet discovery deduplicates mirrored providers cleanly", () => {
+  const shared = {
+    isSolflare: true,
+    connect: async () => ({}),
+    disconnect: async () => {},
+    signTransaction: async (t) => t,
+  };
+  const phantom = {
+    isPhantom: true,
+    connect: async () => ({}),
+    disconnect: async () => {},
+    signTransaction: async (t) => t,
+  };
+  const list = discoverSolanaWallets({
+    solflare: shared,
+    phantom: { solana: phantom },
+    solana: shared,
+  });
+  assert.deepEqual(
+    list.map((w) => w.id),
+    ["solflare", "phantom"],
+  );
+});
+
+test("walletAvatarGradient returns deterministic duotone gradient", () => {
+  const addr = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
+  assert.equal(walletAvatarGradient(addr), walletAvatarGradient(addr));
+  assert.match(
+    walletAvatarGradient(addr),
+    /^linear-gradient\(\d+deg, #[0-9a-f]{6}, #[0-9a-f]{6}\)$/i,
+  );
+});
+
+test("parseCaip10Account parses canonical solana devnet CAIP-10 accounts", () => {
+  const pubkey = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
+  const parsed = parseCaip10Account("solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:" + pubkey);
+  assert.equal(parsed?.toBase58(), pubkey);
+  // The full 44-char genesis hash is not a valid CAIP-2 reference and must be
+  // rejected, as must any other chain.
+  assert.equal(
+    parseCaip10Account("solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG:" + pubkey),
+    null,
+  );
+});
+
+test("parseCaip10Account rejects malformed or non-solana accounts", () => {
+  assert.equal(parseCaip10Account(""), null);
+  assert.equal(parseCaip10Account("solana"), null);
+  assert.equal(parseCaip10Account("eip155:1:0xabcdef"), null);
+  assert.equal(parseCaip10Account("solana:chainref:not-a-pubkey"), null);
+  assert.equal(parseCaip10Account("solana:chainref:" + "x".repeat(60)), null);
+});
+
+test("canonical short devnet CAIP-2 reference is exactly 32 chars", () => {
+  // CAIP-2 chain references are capped at 32 characters; the canonical devnet
+  // form is the first 32 of the genesis hash — no more, no fewer.
+  const short = SOLANA_DEVNET_CAIP2_SHORT.split(":")[1];
+  const full = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+  assert.equal(short.length, 32);
+  assert.equal(full.startsWith(short), true);
+  const pubkey = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
+  assert.equal(parseCaip10Account(SOLANA_DEVNET_CAIP2_SHORT + ":" + pubkey)?.toBase58(), pubkey);
+});
+
+test("solana devnet CAIP-2 chain id uses the devnet genesis hash", () => {
+  assert.equal(SOLANA_DEVNET_CAIP2, "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG");
+});
+
+test("walletConnectConfigured is false when the project id env is empty", () => {
+  // The test harness never sets NEXT_PUBLIC_REOWN_PROJECT_ID, so the feature
+  // must report unconfigured instead of throwing or half-enabling.
+  assert.equal(process.env.NEXT_PUBLIC_REOWN_PROJECT_ID ?? "", "");
+  assert.equal(walletConnectConfigured(), false);
 });

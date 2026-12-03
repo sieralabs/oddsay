@@ -27,6 +27,7 @@ import {
   ensureFunded,
   exportBurner,
   getBalances,
+  requestDevnetSol,
   importBurner,
   listArchivedBurners,
   loadOrCreateBurner,
@@ -44,7 +45,14 @@ export function useBurnerWallet(
   } = {},
 ) {
   const { storageKey = DEFAULT_BURNER_KEY, rpc = DEVNET.rpc, onSigned } = opts;
-  const connection = useMemo(() => new Connection(rpc, "confirmed"), [rpc]);
+  const connection = useMemo(
+    () =>
+      new Connection(rpc, {
+        commitment: "confirmed",
+        wsEndpoint: rpc.includes("/api/rpc") ? "wss://api.devnet.solana.com" : undefined,
+      }),
+    [rpc],
+  );
   const [keypair, setKeypair] = useState<Keypair | null>(null);
   const [archivedKeys, setArchivedKeys] = useState<ArchivedBurner[]>([]);
   const [balances, setBalances] = useState<Balances | null>(null);
@@ -53,6 +61,11 @@ export function useBurnerWallet(
   const keypairRef = useRef<Keypair | null>(null);
   const onSignedRef = useRef(onSigned);
   const refreshSeq = useRef(0);
+  const statusRef = useRef<BurnerStatus>("loading");
+  const setStatusSafe = useCallback((next: BurnerStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
 
   useEffect(() => {
     onSignedRef.current = onSigned;
@@ -76,9 +89,9 @@ export function useBurnerWallet(
       setError(
         `Browser storage unavailable — enable localStorage to use the devnet burner wallet (${e instanceof Error ? e.message : String(e)})`,
       );
-      setStatus("error");
+      setStatusSafe("error");
     }
-  }, [storageKey]);
+  }, [setStatusSafe, storageKey]);
 
   // localStorage only exists in the browser: create/load after mount (SSR-safe).
   useEffect(() => {
@@ -116,45 +129,136 @@ export function useBurnerWallet(
   useEffect(() => {
     if (!keypair) return;
     let cancelled = false;
-    setStatus("funding");
+    const wallet = keypair;
+    const seq = ++refreshSeq.current;
+    setStatusSafe("funding");
     setBalances(null);
-    ensureFunded(connection, keypair.publicKey)
+    ensureFunded(connection, wallet.publicKey)
       .then(({ balances, fund }) => {
-        if (cancelled) return;
+        if (cancelled || seq !== refreshSeq.current || keypairRef.current !== wallet) return;
         setBalances(balances);
         const empty = balances.sol === 0 || balances.usdc === 0;
         if (fund && !fund.funded && empty) {
           setError(fund.reason);
-          setStatus("error");
+          setStatusSafe("error");
         } else {
           setError(null);
-          setStatus("ready");
+          setStatusSafe("ready");
         }
       })
       .catch((e) => {
-        if (cancelled) return;
+        if (cancelled || seq !== refreshSeq.current || keypairRef.current !== wallet) return;
         setError(e instanceof Error ? e.message : String(e));
-        setStatus("error");
+        setStatusSafe("error");
       });
     return () => {
       cancelled = true;
     };
-  }, [connection, keypair]);
+  }, [connection, keypair, setStatusSafe]);
 
-  /** Re-read balances (call after a trade). */
+  /** Re-read balances (call after a trade or manual SOL top-up). */
   const refresh = useCallback(async () => {
     if (!keypair) return false;
     const wallet = keypair;
     const seq = ++refreshSeq.current;
-    const next = await getBalances(connection, wallet.publicKey);
-    if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
-    setBalances(next);
-    return true;
-  }, [connection, keypair]);
+    try {
+      const next = await getBalances(connection, wallet.publicKey);
+      if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
+      setBalances(next);
+      if (next.sol > 0 && next.usdc > 0) {
+        setError(null);
+        setStatusSafe("ready");
+      } else if (statusRef.current === "funding") {
+        setError(
+          next.sol === 0
+            ? "Burner wallet has 0 SOL for devnet transaction fees."
+            : "Burner wallet has 0 mUSDC.",
+        );
+        setStatusSafe("error");
+      }
+      return true;
+    } catch (e) {
+      if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
+      if (statusRef.current === "funding") {
+        setError(e instanceof Error ? e.message : String(e));
+        setStatusSafe("error");
+      }
+      return false;
+    }
+  }, [connection, keypair, setStatusSafe]);
+
+  /** Re-check balances and re-attempt faucet drip on demand. */
+  const retryFunding = useCallback(async () => {
+    if (!keypair) return false;
+    const wallet = keypair;
+    const seq = ++refreshSeq.current;
+    setStatusSafe("funding");
+    try {
+      const { balances: next, fund } = await ensureFunded(connection, wallet.publicKey);
+      if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
+      setBalances(next);
+      const empty = next.sol === 0 || next.usdc === 0;
+      if (fund && !fund.funded && empty) {
+        setError(fund.reason);
+        setStatusSafe("error");
+      } else if (empty) {
+        setError(
+          next.sol === 0
+            ? "Burner wallet has 0 SOL for devnet transaction fees."
+            : "Burner wallet has 0 mUSDC.",
+        );
+        setStatusSafe("error");
+      } else {
+        setError(null);
+        setStatusSafe("ready");
+      }
+      return true;
+    } catch (e) {
+      if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
+      setError(e instanceof Error ? e.message : String(e));
+      setStatusSafe("error");
+      return false;
+    }
+  }, [connection, keypair, setStatusSafe]);
 
   // Keypair.publicKey is a getter that returns a NEW PublicKey on every access:
   // returning it raw would re-run every effect that depends on it on every
   // render (an endless RPC loop). Memoize it on the keypair.
+  const airdropSol = useCallback(async () => {
+    if (!keypair) return { ok: false, message: "Wallet not initialized." };
+    const wallet = keypair;
+    const seq = ++refreshSeq.current;
+    setStatusSafe("funding");
+    try {
+      const res = await requestDevnetSol(connection, wallet.publicKey);
+      const next = await getBalances(connection, wallet.publicKey);
+      if (seq !== refreshSeq.current || keypairRef.current !== wallet) {
+        return { ok: false, message: "Wallet changed before airdrop completed." };
+      }
+      setBalances(next);
+      const ready = next.sol > 0 && next.usdc > 0;
+      if (res.funded) {
+        setError(null);
+        setStatusSafe(ready ? "ready" : "error");
+        return {
+          ok: true,
+          message: `+${res.sol.toFixed(2)} devSOL airdropped (${res.signature.slice(0, 8)}…)`,
+        };
+      }
+      setError(res.reason);
+      setStatusSafe(ready ? "ready" : "error");
+      return { ok: false, message: res.reason };
+    } catch (e) {
+      if (seq !== refreshSeq.current || keypairRef.current !== wallet) {
+        return { ok: false, message: "Wallet changed before airdrop completed." };
+      }
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      setStatusSafe("error");
+      return { ok: false, message: msg };
+    }
+  }, [connection, keypair, setStatusSafe]);
+
   const publicKey = useMemo(() => keypair?.publicKey ?? null, [keypair]);
 
   return {
@@ -165,6 +269,8 @@ export function useBurnerWallet(
     status,
     error,
     refresh,
+    retryFunding,
+    airdropSol,
     archivedKeys,
     /** Base58 secret, e.g. for a "copy my wallet" button. */
     exportKey: () => exportBurner(storageKey),
