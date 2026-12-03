@@ -41,6 +41,7 @@ import type {
 import { loadProofs, lookupProof, type ProofIndex } from "./proofStore";
 import {
   ASSET_PAIRS,
+  hasExplicitPairQuestion,
   hasUnsupportedPairQuestion,
   pairContractConflict,
   pairForMarket,
@@ -208,17 +209,23 @@ class StatsCollector {
     for (const { publicKey, account } of all) {
       const authority = account.authority.toBase58();
       const name = Buffer.from(account.name).toString("utf8").replace(/\0+$/u, "");
-      const isOddsay = creators.has(authority) || /^oddsay/iu.test(name);
-      // Explicit ODDSAY pair labels outside the five-pair contract are not
-      // legacy SOL rows: excluding them is safer than misattributing their flow.
-      if (!isOddsay || hasUnsupportedPairQuestion(name)) continue;
+      const creator = creators.has(authority);
+      const isOddsay = creator || /^oddsay/iu.test(name);
+      if (!isOddsay) continue;
       const pda = publicKey.toBase58();
       eligiblePdas.add(pda);
       const marketId = account.marketId.toString();
       const pair = pairForMarket(name, marketId);
+      // Unsupported pairs, and pair-branded markets outside the configured
+      // creator set, are retained in cache/cursors but hidden from the five-pair
+      // statistics. Retaining them makes a code rollback non-destructive while
+      // preventing a copycat question from gaining asset-specific authority.
+      const excludedPair =
+        hasUnsupportedPairQuestion(name) || (!creator && hasExplicitPairQuestion(name));
       const market: RoundMarket = {
         pair,
         pairConflict: pairContractConflict(name, marketId),
+        excludedPair,
         marketPda: pda,
         marketId,
         authority,
@@ -476,6 +483,10 @@ class StatsCollector {
       },
     };
 
+    const visibleMarkets = [...this.markets.values()].filter((market) => !market.excludedPair);
+    const visibleMarketPdas = new Set(visibleMarkets.map((market) => market.marketPda));
+    const marketVisible = (marketPda: string) => visibleMarketPdas.has(marketPda);
+
     const pairAgg = Object.fromEntries(
       ASSET_PAIRS.map((pair) => [pair, emptyPairAggregate()]),
     ) as Record<AssetPair, PairAggregate>;
@@ -486,6 +497,7 @@ class StatsCollector {
     let totalCreatorFees = 0n;
     const allWallets = new Set<string>();
     for (const swap of this.swaps) {
+      if (!marketVisible(swap.marketPda)) continue;
       totalVolume += BigInt(swap.volumeRaw);
       totalFees += BigInt(swap.feeRaw);
       totalProtocolFees += BigInt(swap.protocolFeeRaw);
@@ -507,6 +519,7 @@ class StatsCollector {
       agg._wallets.add(swap.wallet);
     }
     for (const deposit of this.liquidity) {
+      if (!marketVisible(deposit.marketPda)) continue;
       allWallets.add(deposit.wallet);
       cohortAgg[cohortOf(deposit.wallet)]._wallets.add(deposit.wallet);
       const pair = this.markets.get(deposit.marketPda)?.pair ?? deposit.pair ?? "SOL/USD";
@@ -517,13 +530,13 @@ class StatsCollector {
     // tracked markets share the same pair, round id and close window, no proof
     // can be honestly attributed to either one of them.
     const proofKeyCounts = new Map<string, number>();
-    for (const market of this.markets.values()) {
+    for (const market of visibleMarkets) {
       if (market.pairConflict) continue;
       const key = `${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`;
       proofKeyCounts.set(key, (proofKeyCounts.get(key) ?? 0) + 1);
     }
 
-    for (const market of this.markets.values()) {
+    for (const market of visibleMarkets) {
       const resolve = this.resolves.get(market.marketPda) ?? null;
       const claim = this.claims.get(market.marketPda) ?? null;
       let status: RoundView["status"];
@@ -572,6 +585,7 @@ class StatsCollector {
         wallets: roundWallets.size,
         pyth:
           market.pairConflict ||
+          (market.resolved && !resolve?.signature) ||
           (proofKeyCounts.get(`${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`) ??
             0) !== 1
             ? null
@@ -607,6 +621,7 @@ class StatsCollector {
     ) as Record<AssetPair, PairStats>;
 
     const recentSwaps = [...this.swaps]
+      .filter((swap) => marketVisible(swap.marketPda))
       .sort((a, b) => (b.blockTime ?? 0) - (a.blockTime ?? 0))
       .slice(0, 25)
       .map((swap) => {
@@ -621,7 +636,7 @@ class StatsCollector {
         lastSyncAt: this.lastSyncAt ? this.lastSyncAt.toISOString() : null,
         syncStatus: this.syncing ? "syncing" : this.syncedOnce ? "synced" : "idle",
         syncError: this.syncError,
-        marketsTracked: this.markets.size,
+        marketsTracked: visibleMarkets.length,
         transactionsIndexed: [...this.processed.values()].reduce((sum, set) => sum + set.size, 0),
         rpcCalls: rpcStats.calls,
         rpcRetries: rpcStats.retries,
@@ -661,6 +676,11 @@ class StatsCollector {
             ...market,
             pair: market.pair ?? pairForMarket(market.name, market.marketId),
             pairConflict: market.pairConflict ?? pairContractConflict(market.name, market.marketId),
+            excludedPair:
+              market.excludedPair ??
+              (hasUnsupportedPairQuestion(market.name) ||
+                (!getCohortConfig().creatorWallets.includes(market.authority) &&
+                  hasExplicitPairQuestion(market.name))),
           };
           return [migrated.marketPda, migrated];
         }),

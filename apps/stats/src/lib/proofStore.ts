@@ -117,11 +117,21 @@ function pairOfProof(record: ProofRecordLike): AssetPair | undefined {
     record.market?.pair,
     record.market?.assetPair,
   ]) {
-    const pair = normalizeAssetPair(value);
-    if (pair) declared.add(pair);
+    if (value !== undefined && value !== null) {
+      const pair = normalizeAssetPair(value);
+      if (!pair) return undefined;
+      declared.add(pair);
+    }
   }
   const qualified = splitPairRoundId(record.roundId).pair;
   if (qualified) declared.add(qualified);
+  if (
+    typeof record.roundId === "string" &&
+    /^[A-Z0-9]+\/[A-Z0-9]+:/iu.test(record.roundId) &&
+    !qualified
+  ) {
+    return undefined;
+  }
 
   const feedIds = [
     record.rule?.feedId,

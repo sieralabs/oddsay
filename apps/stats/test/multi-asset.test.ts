@@ -23,6 +23,7 @@ test("question parser recognizes every supported pair and rejects unsupported ma
   assert.equal(pairFromQuestion("oddsay btc/usd 15m lowercase"), "BTC/USD");
   assert.equal(pairFromQuestion("ODDSAY DOGE/USD 15m nope"), undefined);
   assert.equal(pairFromQuestion("unrelated market"), undefined);
+  assert.equal(pairFromQuestion("ODDSAY BTC/USD 10m not canonical"), undefined);
   assert.equal(hasUnsupportedPairQuestion("ODDSAY DOGE/USD 15m unsupported"), true);
   assert.equal(hasUnsupportedPairQuestion("ODDSAY BTC/EUR 15m unsupported"), true);
   assert.equal(hasUnsupportedPairQuestion("ODDSAY BTC/USD 15m supported"), false);
@@ -138,6 +139,8 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
           closeAtUs,
           price: "1",
         }),
+        // Unsupported explicit pair declarations are ignored rather than defaulted to SOL.
+        proofRecord({ roundId, pair: "DOGE/USD", closeAtUs, price: "3" }),
         // Unsupported feed ids are not evidence for a supported pair even if labels claim one.
         proofRecord({
           roundId: `BTC/USD:${roundId}`,

@@ -28,6 +28,11 @@ export function normalizeAssetPair(value: unknown): AssetPair | undefined {
   return PAIR_BY_BASE[compact.slice(0, -3)];
 }
 
+/** True when an ODDSAY question explicitly names any BASE/QUOTE pair. */
+export function hasExplicitPairQuestion(name: string): boolean {
+  return /^ODDSAY\s+[A-Z0-9]+\/[A-Z0-9]+\b/iu.test(name.trim());
+}
+
 /** True when an ODDSAY question explicitly names a pair outside the supported contract. */
 export function hasUnsupportedPairQuestion(name: string): boolean {
   const match = name.trim().match(/^ODDSAY\s+([A-Z0-9]+)\/([A-Z0-9]+)\b/iu);
@@ -36,7 +41,7 @@ export function hasUnsupportedPairQuestion(name: string): boolean {
 
 /** Pair from the canonical on-chain question prefix, e.g. "ODDSAY BTC/USD 15m ...". */
 export function pairFromQuestion(name: string): AssetPair | undefined {
-  const match = name.trim().match(/^ODDSAY\s+([A-Z0-9]+)\/USD\b/iu);
+  const match = name.trim().match(/^ODDSAY\s+([A-Z0-9]+)\/USD\s+15m\b/iu);
   return match ? normalizeAssetPair(`${match[1]}/USD`) : undefined;
 }
 

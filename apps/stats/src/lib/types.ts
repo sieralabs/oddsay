@@ -52,6 +52,8 @@ export interface RoundMarket {
   pair: AssetPair;
   /** True when the canonical question pair and production market-id slot disagree. */
   pairConflict?: boolean;
+  /** Indexed for rollback safety but omitted because the pair is unsupported/untrusted. */
+  excludedPair?: boolean;
   marketPda: string;
   marketId: string;
   authority: string;
