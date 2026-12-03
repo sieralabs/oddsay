@@ -197,7 +197,7 @@ function legacySealedError(ts: number, detail: string, previous?: { hash?: strin
   return { ...entry, hash: crypto.createHash("sha256").update(payload).digest("hex") };
 }
 
-test("compact dry-run is read-only and actual compaction halts expired proof loops", () => {
+test("compact dry-run is read-only and actual compaction preserves retry ownership", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oddsay-store-"));
   try {
     const store = new RoundStore(dir);
@@ -229,12 +229,12 @@ test("compact dry-run is read-only and actual compaction halts expired proof loo
 
     const dry = store.compact({ dryRun: true, nowTs });
     assert.equal(dry.changed, true);
-    assert.deepEqual(dry.haltedRounds, [43]);
+    assert.deepEqual(dry.haltedRounds, []);
     assert.equal(fs.statSync(file).size, beforeBytes, "dry-run must not rewrite the file");
 
     const actual = new RoundStore(dir).compact({ nowTs });
     assert.equal(actual.changed, true);
-    assert.deepEqual(actual.haltedRounds, [43]);
+    assert.deepEqual(actual.haltedRounds, []);
     assert.ok(actual.backupPath?.endsWith(".bak"));
     assert.ok(fs.existsSync(actual.backupPath!));
     assert.ok(fs.statSync(file).size < beforeBytes);
@@ -243,13 +243,16 @@ test("compact dry-run is read-only and actual compaction halts expired proof loo
     assert.equal(compacted.roundId, 43);
     assert.equal(compacted.market, r.market);
     assert.equal(compacted.status, "closed");
-    assert.equal(compacted.oracleProofHaltedTs, nowTs);
-    assert.equal(compacted.oracleProofAttempts, 130);
+    assert.equal(compacted.oracleProofHaltedTs, undefined);
+    assert.equal(compacted.oracleProofAttempts, undefined);
     assert.ok(compacted.history.length <= HISTORY_LIMIT);
     const errors = compacted.history.filter((h) => h.event === "error");
     assert.equal(errors.length, 1);
     assert.equal(errors[0].count, 130);
-    assert.ok(compacted.history.some((h) => h.event === "oracle-proof-halted"));
+    assert.equal(
+      compacted.history.some((h) => h.event === "oracle-proof-halted"),
+      false,
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

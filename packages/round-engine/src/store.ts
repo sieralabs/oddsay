@@ -399,39 +399,6 @@ export class RoundStore {
         const proofFailures = oracleProofFailureCount(round.history);
         round.history = compactHistoryEntries(round.history, maxHistoryEntries);
 
-        const proofsCurrentlyVerified =
-          round.open?.writeVerification === "push-post-update-v1" &&
-          round.close?.writeVerification === "push-post-update-v1";
-        const hasProofFailure =
-          !proofsCurrentlyVerified &&
-          (isOracleProofFailure(round.reason ?? "") || proofFailures > 0);
-        const retryBudgetExhausted =
-          proofFailures >= ORACLE_PROOF_MAX_ATTEMPTS ||
-          nowTs - round.endTs >= ORACLE_PROOF_TTL_SECS;
-        if (
-          round.status === "closed" &&
-          !round.resolveSignature &&
-          hasProofFailure &&
-          retryBudgetExhausted &&
-          round.oracleProofHaltedTs === undefined
-        ) {
-          round.oracleProofAttempts = Math.max(round.oracleProofAttempts ?? 0, proofFailures, 1);
-          round.oracleProofRetryAfterTs = undefined;
-          round.oracleProofHaltedTs = nowTs;
-          round.oracleProofHaltReason =
-            `automatic oracle proof retries halted after ${round.oracleProofAttempts} ` +
-            `attempts or expiry of the ${ORACLE_PROOF_TTL_SECS}s retry TTL; manual advance may retry`;
-          round.reason = round.oracleProofHaltReason;
-          appendCompactedHistory(
-            round,
-            "oracle-proof-halted",
-            round.oracleProofHaltReason,
-            undefined,
-            maxHistoryEntries,
-          );
-          haltedRounds.push(round.roundId);
-        }
-
         historyAfter += round.history.length;
         if (JSON.stringify(round) !== beforeRound) {
           // Compaction deliberately bumps every row it rewrites. A running keeper

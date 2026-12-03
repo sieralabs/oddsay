@@ -311,8 +311,8 @@ export class PythDevnetSource {
           if (signature) return { signature, slot: evidence.postedSlot };
         }
       }
-    } catch {
-      return undefined;
+    } catch (err) {
+      throw err;
     }
     return undefined;
   }
