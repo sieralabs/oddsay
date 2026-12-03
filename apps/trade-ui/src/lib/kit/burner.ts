@@ -257,13 +257,23 @@ export async function fundBurner(connection: Connection, owner: PublicKey): Prom
  * the public devnet RPC airdrop only when the sponsor cannot serve (offline,
  * rate-limited, or unreachable). The sponsor endpoint exists because the
  * public airdrop is frequently closed/limited (410/429).
+ *
+ * The deadline covers both the fetch and the body read; the server confirms
+ * the transfer at "confirmed" commitment, which typically takes a few
+ * seconds. A 502 is deliberately NOT a fallback case: the transfer outcome is
+ * unresolved at that point (it may have landed), so doubling up with the
+ * public airdrop could fund the wallet twice. Retrying surfaces either
+ * "sufficient balance" or the wallet cooldown, which does fall back safely.
  */
+const STARTER_SOL_TIMEOUT_MS = 20_000;
+
 async function requestStarterSol(owner: PublicKey): Promise<FundResult | "unavailable"> {
   try {
     const res = await fetch("/api/starter-sol", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ wallet: owner.toBase58() }),
+      signal: AbortSignal.timeout(STARTER_SOL_TIMEOUT_MS),
     });
     const body = (await res.json().catch(() => ({}))) as {
       funded?: boolean;
@@ -279,8 +289,20 @@ async function requestStarterSol(owner: PublicKey): Promise<FundResult | "unavai
       // Not an error worth surfacing: the wallet simply does not need gas.
       return { funded: false, reason: "devnet SOL balance already sufficient" };
     }
-    return "unavailable";
+    // Only outcomes where no transfer can have happened fall back to the
+    // public airdrop: sponsor offline/out of funds (503) or quota refusals
+    // (429), both of which the server decides before sending anything.
+    if (res.status === 503 || res.status === 429) {
+      return "unavailable";
+    }
+    const detail = typeof body.error === "string" ? body.error.slice(0, 120) : `HTTP ${res.status}`;
+    return {
+      funded: false,
+      reason: `starter SOL top-up failed (${detail}) — retry funding or drip devSOL at faucet.solana.com`,
+    };
   } catch {
+    // Network failure or the deadline above: the server is unreachable from
+    // this browser, so the public airdrop is the only remaining path.
     return "unavailable";
   }
 }

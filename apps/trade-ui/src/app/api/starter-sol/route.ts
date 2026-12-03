@@ -28,6 +28,8 @@ export const runtime = "nodejs";
 
 const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
 const HELIUS_DEVNET_RPC = "https://devnet.helius-rpc.com";
+/** Solana devnet genesis hash — the only cluster this endpoint may sign on. */
+const DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const MAX_BODY_BYTES = 4 * 1024;
 
 /** Micro gas: enough for a handful of devnet transactions, nothing more. */
@@ -83,7 +85,9 @@ function loadSponsorKeypair(): Keypair | null {
   try {
     const inline = process.env.ODDSAY_STARTER_SOL_KEYPAIR?.trim();
     const path = process.env.ODDSAY_STARTER_SOL_KEYPAIR_PATH?.trim();
-    const material = inline ?? (path ? readFileSync(path, "utf8").trim() : "");
+    // Empty or whitespace-only inline material counts as absent, so a
+    // configured keypair file still loads.
+    const material = inline || (path ? readFileSync(path, "utf8").trim() : "");
     if (!material) return null;
     if (material.startsWith("[")) {
       return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(material) as number[]));
@@ -132,7 +136,16 @@ function clientIp(req: Request): string {
   return forwarded || req.headers.get("x-real-ip")?.trim() || "unknown";
 }
 
-function rateLimited(
+/**
+ * Atomically check every quota and reserve the grant in the same synchronous
+ * block. Because nothing yields between the checks and the recording,
+ * overlapping requests cannot pass the same checks concurrently: the first
+ * caller's reservation is already visible to the next. Once reserved, the
+ * grant is never released — after this point the transfer outcome is at best
+ * unresolved (a confirmation failure can still mean the transfer landed), so
+ * the conservative accounting is to count it as spent.
+ */
+function tryReserveGrant(
   wallet: string,
   ip: string,
   now: number,
@@ -146,8 +159,8 @@ function rateLimited(
   }
   const windowStart = now - IP_WINDOW_MS;
   const recent = (ipGrants.get(ip) ?? []).filter((ts) => ts > windowStart);
-  ipGrants.set(ip, recent);
   if (recent.length >= IP_MAX_WALLETS_PER_WINDOW) {
+    ipGrants.set(ip, recent);
     return {
       retryAfterMs: recent[0] + IP_WINDOW_MS - now,
       reason: "too many new wallets from this network; try again later",
@@ -160,13 +173,8 @@ function rateLimited(
       reason: "starter SOL daily budget exhausted; try again tomorrow",
     };
   }
-  return null;
-}
-
-function recordGrant(wallet: string, ip: string, now: number): void {
   walletGrants.set(wallet, now);
-  ipGrants.set(ip, [...(ipGrants.get(ip) ?? []), now]);
-  const day = utcDay(now);
+  ipGrants.set(ip, [...recent, now]);
   dailySpent.set(day, (dailySpent.get(day) ?? 0) + STARTER_LAMPORTS);
   // Bound memory: entries older than their cooldown can never match again.
   for (const [key, ts] of walletGrants) {
@@ -175,6 +183,22 @@ function recordGrant(wallet: string, ip: string, now: number): void {
   for (const dayKey of dailySpent.keys()) {
     if (dayKey !== day) dailySpent.delete(dayKey);
   }
+  return null;
+}
+
+/**
+ * Verify once per server instance that the configured RPC really is devnet.
+ * A misconfigured override pointing at another cluster would otherwise let a
+ * funded sponsor sign real transfers through the public grant path. RPC errors
+ * propagate (the balance checks would fail anyway); only a definitive answer
+ * is cached.
+ */
+let devnetVerified: boolean | null = null;
+async function isDevnetCluster(connection: Connection): Promise<boolean> {
+  if (devnetVerified !== null) return devnetVerified;
+  const hash = await connection.getGenesisHash();
+  devnetVerified = hash === DEVNET_GENESIS_HASH;
+  return devnetVerified;
 }
 
 export async function POST(req: Request) {
@@ -211,13 +235,31 @@ export async function POST(req: Request) {
     }
 
     const connection = new Connection(url, "confirmed");
-    const now = Date.now();
+
+    if (!(await isDevnetCluster(connection))) {
+      return NextResponse.json(
+        { error: "starter sol rpc is not a devnet endpoint" },
+        { status: 503 },
+      );
+    }
+
+    // Every check that can fail before any transfer is sent runs before the
+    // quota reservation, so a failed pre-check never consumes a grant.
+    const sponsorBalance = await connection.getBalance(sponsor.publicKey);
+    if (sponsorBalance < STARTER_LAMPORTS + 10_000) {
+      return NextResponse.json(
+        { error: "starter sol sponsor is out of funds" },
+        { status: 503, headers: { "Retry-After": "3600" } },
+      );
+    }
+
     const balance = await connection.getBalance(target);
     if (balance / LAMPORTS_PER_SOL >= SUFFICIENT_SOL) {
       return NextResponse.json({ funded: false, skipped: "sufficient_balance" });
     }
 
-    const limited = rateLimited(target.toBase58(), clientIp(req), now);
+    const now = Date.now();
+    const limited = tryReserveGrant(target.toBase58(), clientIp(req), now);
     if (limited) {
       return NextResponse.json(
         { error: limited.reason },
@@ -228,14 +270,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const sponsorBalance = await connection.getBalance(sponsor.publicKey);
-    if (sponsorBalance < STARTER_LAMPORTS + 10_000) {
-      return NextResponse.json(
-        { error: "starter sol sponsor is out of funds" },
-        { status: 503, headers: { "Retry-After": "3600" } },
-      );
-    }
-
+    // From here on the quota stays reserved even if the transfer outcome is
+    // unresolved: a confirmation failure can still mean the transfer landed.
     const tx = new Transaction().add(
       SystemProgram.transfer({
         fromPubkey: sponsor.publicKey,
@@ -246,7 +282,6 @@ export async function POST(req: Request) {
     const signature = await sendAndConfirmTransaction(connection, tx, [sponsor], {
       commitment: "confirmed",
     });
-    recordGrant(target.toBase58(), clientIp(req), Date.now());
     return NextResponse.json({ funded: true, signature, amountSol: STARTER_SOL });
   } catch (e) {
     const msg = redact(e instanceof Error ? e.message : String(e), [secret, secretKeyB58]);
