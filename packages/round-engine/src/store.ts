@@ -467,8 +467,12 @@ export class RoundStore {
       archivedAt: Date.now(),
       entries,
     };
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n");
-    fs.renameSync(tmp, file);
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n");
+      fs.renameSync(tmp, file);
+    } finally {
+      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+    }
   }
 
   private readValidFile(): RoundsFile {

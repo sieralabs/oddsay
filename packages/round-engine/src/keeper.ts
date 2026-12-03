@@ -1161,6 +1161,10 @@ export class Keeper {
     if (oracleProofBackoffActive(rec, now)) return false;
     this.validateSettlementEvidence(rec);
     await this.assertOracleWriteProofs(rec);
+    // Once proof verification succeeds, the halt is over even if broadcasting
+    // the resolution fails. Restore the ordinary retryable settlement status
+    // before the pre-broadcast callback can persist pendingResolveSignature.
+    if (rec.status === "unresolvable") rec.status = "closed";
     const winner = winnerFrom(rec.open, rec.close);
     const signature = await this.ops.resolve(market, winner, (signed, lastValidBlockHeight) => {
       rec.pendingResolveSignature = signed;

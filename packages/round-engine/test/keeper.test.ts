@@ -124,6 +124,7 @@ class FakeOps {
   slots: Record<string, number | undefined> = {};
   createRoundError?: string;
   tradeError?: string;
+  resolveError?: string;
   residualReturnsNone = false;
   recoverVoidError?: string;
   recoverVoidCalls: {
@@ -193,6 +194,7 @@ class FakeOps {
     onSignature?: (signature: string, lastValidBlockHeight: number) => void,
   ): Promise<string> {
     onSignature?.("sig-resolve", 100);
+    if (this.resolveError) throw new Error(this.resolveError);
     this.resolved.push(winner);
     if (this.onchain) {
       this.onchain.resolved = true;
@@ -2510,6 +2512,38 @@ test("an unresolvable round resolves on a sparse rescue after oracle proof recov
     assert.equal(current.status, "resolved");
     assert.equal(current.winner, "yes");
     assert.deepEqual(ops.resolved, ["yes"]);
+    assert.equal(current.oracleProofHaltedTs, undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed rescue broadcast restores the retryable closed status", async () => {
+  const { dir, store, pyth, ops, keeper } = fixture();
+  try {
+    const queued = keeper.queueLab(1_800_000_000)!;
+    const r = store.get(queued.roundId) as RoundRecord;
+    r.status = "closed";
+    r.market = PublicKey.default.toBase58();
+    r.open = ev("15000000000", r.T);
+    r.close = ev("15100000000", r.endTs + 1);
+    attestEvidenceForTest(r, "open", ops.payer);
+    attestEvidenceForTest(r, "close", ops.payer);
+    store.save(r);
+    ops.setOnchain(r.marketId, r.endTs, false, 0);
+    pyth.proofAvailable = false;
+
+    const haltNow = r.endTs + ORACLE_PROOF_TTL_SECS;
+    await keeper.pass(haltNow, r.roundId);
+    assert.equal(store.get(r.roundId)!.status, "unresolvable");
+
+    pyth.proofAvailable = true;
+    ops.resolveError = "broadcast unavailable";
+    const pass = await keeper.pass(haltNow + ORACLE_PROOF_TTL_SECS + 1, r.roundId);
+    assert.match(pass.failures[r.roundId] ?? "", /broadcast unavailable/);
+    const current = store.get(r.roundId)!;
+    assert.equal(current.status, "closed");
+    assert.equal(current.pendingResolveSignature, "sig-resolve");
     assert.equal(current.oracleProofHaltedTs, undefined);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
