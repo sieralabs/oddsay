@@ -54,6 +54,7 @@ export const MARKET_CATALOG: readonly MarketCatalogItem[] = [
 ] as const;
 
 export default function MarketSelector() {
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [filter, setFilter] = useState<FilterTab>("featured");
   const [selectedPair, setSelectedPair] = useState<string>("SOL/USD");
 
@@ -70,90 +71,107 @@ export default function MarketSelector() {
       : null;
 
   return (
-    <section className="market-strip" aria-label="Prediction markets directory">
+    <section
+      className="market-strip market-strip-compact"
+      aria-label="Prediction markets directory"
+    >
       <div className="market-strip-head">
         <div className="market-strip-title">
-          <span className="market-strip-label">Markets</span>
-          <span className="badge live">1 LIVE · SOL/USD</span>
-          <span className="badge sim">30 UNDER LISTING</span>
+          <span className="market-strip-label">Active Market</span>
+          <button
+            type="button"
+            className={`market-chip live ${selectedPair === "SOL/USD" ? "selected" : ""}`}
+            onClick={() => setSelectedPair("SOL/USD")}
+            title="SOL/USD — Live 15-minute rounds on Solana devnet"
+          >
+            <span className="market-chip-left">
+              <span className="live-dot" aria-hidden="true" />
+              <span className="market-chip-pair">SOL/USD</span>
+            </span>
+            <span className="market-chip-pill live">15m LIVE</span>
+          </button>
           <span className="market-strip-sub">
-            SOL/USD settles live on devnet today — 30 additional crypto, FX, and Gold feeds are
-            under listing.
+            Pyth Receiver oracle on Solana devnet · 900s rounds
           </span>
         </div>
 
-        <div className="market-tabs" role="group" aria-label="Filter market feeds">
-          <button
-            type="button"
-            aria-pressed={filter === "featured"}
-            className={`market-tab ${filter === "featured" ? "active" : ""}`}
-            onClick={() => setFilter("featured")}
-          >
-            Top (5)
-          </button>
-          <button
-            type="button"
-            aria-pressed={filter === "all"}
-            className={`market-tab ${filter === "all" ? "active" : ""}`}
-            onClick={() => setFilter("all")}
-          >
-            All (31)
-          </button>
-          <button
-            type="button"
-            aria-pressed={filter === "live"}
-            className={`market-tab ${filter === "live" ? "active" : ""}`}
-            onClick={() => setFilter("live")}
-          >
-            Live (1)
-          </button>
-          <button
-            type="button"
-            aria-pressed={filter === "crypto"}
-            className={`market-tab ${filter === "crypto" ? "active" : ""}`}
-            onClick={() => setFilter("crypto")}
-          >
-            Crypto (29)
-          </button>
-          <button
-            type="button"
-            aria-pressed={filter === "fx-gold"}
-            className={`market-tab ${filter === "fx-gold" ? "active" : ""}`}
-            onClick={() => setFilter("fx-gold")}
-          >
-            FX &amp; Gold (2)
-          </button>
-        </div>
+        <button
+          type="button"
+          className={`market-tab ${drawerOpen ? "active" : ""}`}
+          aria-expanded={drawerOpen}
+          onClick={() => setDrawerOpen((v) => !v)}
+        >
+          {drawerOpen ? "Hide upcoming feeds (30) ▴" : "Upcoming feeds (30) ▾"}
+        </button>
       </div>
 
-      <div className="market-grid">
-        {visible.map((m) => {
-          const isSelected = selectedPair === m.pair;
-          const isLive = m.status === "live";
-          return (
+      {drawerOpen && (
+        <>
+          <div className="market-tabs" role="group" aria-label="Filter market feeds">
             <button
-              key={m.pair}
               type="button"
-              className={`market-chip ${isLive ? "live" : "soon"} ${isSelected ? "selected" : ""}`}
-              onClick={() => setSelectedPair(m.pair)}
-              title={
-                isLive
-                  ? "SOL/USD — Live 15-minute rounds on Solana devnet"
-                  : `${m.pair}${m.tag ? ` (${m.tag})` : ""} — Under listing`
-              }
+              aria-pressed={filter === "featured"}
+              className={`market-tab ${filter === "featured" ? "active" : ""}`}
+              onClick={() => setFilter("featured")}
             >
-              <span className="market-chip-left">
-                {isLive && <span className="live-dot" aria-hidden="true" />}
-                <span className="market-chip-pair">{m.pair}</span>
-                {m.tag ? <span className="market-chip-tag">{m.tag}</span> : null}
-              </span>
-              <span className={`market-chip-pill ${isLive ? "live" : ""}`}>
-                {isLive ? "LIVE" : "LISTING"}
-              </span>
+              Top (5)
             </button>
-          );
-        })}
-      </div>
+            <button
+              type="button"
+              aria-pressed={filter === "all"}
+              className={`market-tab ${filter === "all" ? "active" : ""}`}
+              onClick={() => setFilter("all")}
+            >
+              All (31)
+            </button>
+            <button
+              type="button"
+              aria-pressed={filter === "crypto"}
+              className={`market-tab ${filter === "crypto" ? "active" : ""}`}
+              onClick={() => setFilter("crypto")}
+            >
+              Crypto (29)
+            </button>
+            <button
+              type="button"
+              aria-pressed={filter === "fx-gold"}
+              className={`market-tab ${filter === "fx-gold" ? "active" : ""}`}
+              onClick={() => setFilter("fx-gold")}
+            >
+              FX &amp; Gold (2)
+            </button>
+          </div>
+
+          <div className="market-grid">
+            {visible.map((m) => {
+              const isSelected = selectedPair === m.pair;
+              const isLive = m.status === "live";
+              return (
+                <button
+                  key={m.pair}
+                  type="button"
+                  className={`market-chip ${isLive ? "live" : "soon"} ${isSelected ? "selected" : ""}`}
+                  onClick={() => setSelectedPair(m.pair)}
+                  title={
+                    isLive
+                      ? "SOL/USD — Live 15-minute rounds on Solana devnet"
+                      : `${m.pair}${m.tag ? ` (${m.tag})` : ""} — Under listing`
+                  }
+                >
+                  <span className="market-chip-left">
+                    {isLive && <span className="live-dot" aria-hidden="true" />}
+                    <span className="market-chip-pair">{m.pair}</span>
+                    {m.tag ? <span className="market-chip-tag">{m.tag}</span> : null}
+                  </span>
+                  <span className={`market-chip-pill ${isLive ? "live" : ""}`}>
+                    {isLive ? "LIVE" : "LISTING"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {previewItem && (
         <div className="market-preview-note">

@@ -3122,3 +3122,184 @@ button.ghost.accent-pill:hover:not(:disabled) {
   background: rgba(94, 234, 212, 0.16);
   border-color: rgba(94, 234, 212, 0.5);
 }
+
+/* ---------- Tier-A Bettor & Judge UX Enhancements ---------- */
+.quickstart-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--r-md);
+  background: rgba(94, 234, 212, 0.06);
+  border: 1px solid rgba(94, 234, 212, 0.24);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.quickstart-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  flex: 1;
+}
+
+.quickstart-step {
+  color: var(--muted);
+}
+
+.quickstart-step strong {
+  color: var(--heading);
+}
+
+.quickstart-close {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.live-metrics-quad {
+  gap: 8px;
+}
+
+.spot-delta {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.7rem;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.spot-delta.up {
+  color: var(--teal);
+}
+
+.spot-delta.down {
+  color: var(--pink);
+}
+
+.bet-payoff-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.bet-payoff-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: var(--r-md);
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  font-size: 0.75rem;
+  min-height: 36px;
+}
+
+.bet-payoff-chip.up {
+  border-color: rgba(94, 234, 212, 0.3);
+}
+
+.bet-payoff-chip.down {
+  border-color: rgba(244, 114, 182, 0.3);
+}
+
+.bet-payoff-mult {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.86rem;
+}
+
+.bet-payoff-chip.up .bet-payoff-mult {
+  color: var(--teal);
+}
+
+.bet-payoff-chip.down .bet-payoff-mult {
+  color: var(--pink);
+}
+
+.bet-payoff-detail {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.bet-payoff-standby,
+.shield-payoff-summary {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: var(--r-md);
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.shield-payoff-summary strong {
+  color: var(--heading);
+  font-family: var(--font-mono);
+}
+
+.positions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.held-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.held-row {
+  border-color: rgba(94, 234, 212, 0.25);
+}
+
+.itm-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.itm-badge.itm {
+  background: rgba(52, 211, 153, 0.16);
+  color: var(--teal);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.itm-badge.otm {
+  background: rgba(244, 114, 182, 0.12);
+  color: var(--pink);
+  border: 1px solid rgba(244, 114, 182, 0.3);
+}
+
+@media (max-width: 980px) {
+  .quickstart-strip {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .quickstart-steps {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .bet-payoff-grid {
+    grid-template-columns: 1fr;
+  }
+}
