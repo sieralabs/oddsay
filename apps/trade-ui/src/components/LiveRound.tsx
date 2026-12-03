@@ -94,13 +94,24 @@ export default function LiveRound({
               : roundWindowLabel(roundWindow.T, roundWindow.endTs)}
           </div>
         </div>
-        <div className="stat-tile">
+        <div className="stat-tile" title={strike ? `Exact Pyth open: $${strike}` : undefined}>
           <div className="label">Strike (Pyth open)</div>
           <div className="value">
-            {strike ? `$${strike}` : <span className="pending">awaiting open</span>}
+            {strikeNum !== null && Number.isFinite(strikeNum) ? (
+              `$${strikeNum.toFixed(4)}`
+            ) : strike ? (
+              `$${strike}`
+            ) : (
+              <span className="pending">awaiting open</span>
+            )}
           </div>
         </div>
-        <div className="stat-tile">
+        <div
+          className="stat-tile"
+          title={
+            spot ? `On-chain Pyth spot: $${spot.priceStr} (±$${spot.conf.toFixed(4)})` : undefined
+          }
+        >
           <div className="label">Pyth spot (live)</div>
           <div className="value">
             {spot ? (
@@ -109,12 +120,12 @@ export default function LiveRound({
                 {spotDelta !== null && (
                   <span className={`spot-delta ${spotDelta >= 0 ? "up" : "down"}`}>
                     {spotDelta >= 0 ? "+" : ""}
-                    {spotDelta.toFixed(3)} · {spotDelta >= 0 ? "UP leading" : "DOWN leading"}
+                    {spotDelta.toFixed(3)} ({spotDelta >= 0 ? "UP" : "DOWN"})
                   </span>
                 )}
               </>
             ) : (
-              <span className="pending">Syncing spot…</span>
+              <span className="pending">Syncing…</span>
             )}
           </div>
         </div>
@@ -291,14 +302,14 @@ export default function LiveRound({
               <span className="bet-payoff-mult">{upMult.toFixed(2)}x</span>
               <span className="bet-payoff-detail">
                 Win ${upPayout.toFixed(2)} ({upPayout - stakeMusdc >= 0 ? "+" : ""}$
-                {(upPayout - stakeMusdc).toFixed(2)} net)
+                {(upPayout - stakeMusdc).toFixed(2)})
               </span>
             </div>
             <div className="bet-payoff-chip down">
               <span className="bet-payoff-mult">{downMult.toFixed(2)}x</span>
               <span className="bet-payoff-detail">
                 Win ${downPayout.toFixed(2)} ({downPayout - stakeMusdc >= 0 ? "+" : ""}$
-                {(downPayout - stakeMusdc).toFixed(2)} net)
+                {(downPayout - stakeMusdc).toFixed(2)})
               </span>
             </div>
           </div>
