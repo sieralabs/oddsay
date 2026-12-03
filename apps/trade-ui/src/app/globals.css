@@ -61,6 +61,7 @@
 
 html,
 body {
+  overflow-x: clip;
   margin: 0;
   padding: 0;
   min-height: 100%;
@@ -2434,12 +2435,30 @@ button.danger.ghost {
 .ticker-wrap {
   position: relative;
   overflow: hidden;
-  margin: 0 0 26px;
+  width: 100vw;
+  max-width: 100vw;
+  margin: 0 0 26px calc(50% - 50vw);
   padding: 10px 0;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.45) 5%,
+    #000 12%,
+    #000 88%,
+    rgba(0, 0, 0, 0.45) 95%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.45) 5%,
+    #000 12%,
+    #000 88%,
+    rgba(0, 0, 0, 0.45) 95%,
+    transparent 100%
+  );
 }
 
 .ticker-track {
@@ -2620,8 +2639,28 @@ button.danger.ghost {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ticker-wrap {
+    width: 100%;
+    max-width: 100%;
+    margin: 0 0 26px;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
   .ticker-track {
+    width: 100%;
+    justify-content: center;
     animation: none;
+  }
+
+  .ticker-group[aria-hidden="true"] {
+    display: none;
+  }
+
+  .ticker-group {
+    flex-wrap: wrap;
+    justify-content: center;
+    padding-right: 0;
   }
 }
 
