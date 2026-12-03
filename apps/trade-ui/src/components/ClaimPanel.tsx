@@ -6,10 +6,12 @@
 import { roundWindowLabel } from "@/lib/rounds";
 import { solscanTx } from "@/lib/receipt";
 import type { ClaimablePosition, HeldPosition, TxReceipt } from "@/lib/views";
+import type { SupportedPair } from "@/lib/pairs";
 
 export interface ClaimPanelProps {
   positions: ClaimablePosition[];
   heldPositions?: HeldPosition[];
+  selectedPair: SupportedPair;
   spotPrice?: number | null;
   strikeByMarket?: Record<string, number>;
   /** idle = wallet/devnet read pending, scanning = read in flight, ok = done */
@@ -24,6 +26,7 @@ export interface ClaimPanelProps {
 export default function ClaimPanel({
   positions,
   heldPositions = [],
+  selectedPair,
   spotPrice = null,
   strikeByMarket = {},
   scanState,
@@ -38,14 +41,15 @@ export default function ClaimPanel({
   return (
     <section className="card" aria-label="Claim winnings">
       <div className="card-title">
-        Positions &amp; Claim winnings <span className="badge live">LIVE</span>
+        Positions &amp; Claim winnings <span className="badge live">LIVE</span>{" "}
+        <span className="badge net">{selectedPair}</span>
       </div>
       {!hasAnything ? (
         <div className="claim-standby">
           <div className="claim-empty">
             {scanState !== "ok"
               ? "Checking devnet for your positions…"
-              : "No open or claimable tickets yet — buy UP or DOWN in the live round above."}
+              : `No open or claimable ${selectedPair} tickets yet — buy UP or DOWN in the live round above.`}
           </div>
           <div className="grid trio claim-rules">
             <div className="stat-tile">
@@ -70,7 +74,7 @@ export default function ClaimPanel({
                 <li key={p.pda} className="claim-row">
                   <div>
                     <div className="value">
-                      {p.tickets.toFixed(6)} {p.side} won
+                      {p.tickets.toFixed(6)} {p.side} {p.pair ?? selectedPair} won
                       {p.oddsayRound ? "" : " (direct-link market)"}
                     </div>
                     <div className="muted">
@@ -105,7 +109,7 @@ export default function ClaimPanel({
                   <li key={`${h.pda}-${h.side}`} className="claim-row held-row">
                     <div>
                       <div className="value">
-                        {h.tickets.toFixed(6)} {h.side} held (live)
+                        {h.tickets.toFixed(6)} {h.side} {h.pair ?? selectedPair} held (live)
                         {itm !== null && (
                           <span className={`itm-badge ${itm ? "itm" : "otm"}`}>
                             {itm ? "IN THE MONEY" : "OUT OF THE MONEY"}

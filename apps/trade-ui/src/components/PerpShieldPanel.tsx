@@ -1,6 +1,6 @@
 "use client";
 /**
- * Perp Shield panel — sizes a simulated SOL perp hedge with DOWN/UP tickets,
+ * Perp Shield panel — sizes a simulated base-asset perp hedge with DOWN/UP tickets,
  * using @oddsay/perp-shield for all the math (the UI renders, it does not
  * reimplement the model).
  *
@@ -22,6 +22,14 @@ import type { MarketAccount } from "@pm-amm/sdk";
 import { amountInForTokens } from "@/lib/quote";
 import { MICROS } from "@/lib/config";
 import type { RoundView } from "@/lib/views";
+import { pairConfig, type SupportedPair } from "@/lib/pairs";
+
+function scenarioLevels(openPrice: number): number[] {
+  // Percentage scenarios keep the payoff table meaningful for BTC-scale,
+  // SOL-scale, gold, and FX prices instead of using fixed dollar offsets that
+  // can go negative on FX pairs.
+  return [-0.02, -0.005, 0, 0.005, 0.01].map((pct) => Number((openPrice * (1 + pct)).toFixed(6)));
+}
 
 export interface ShieldPrefill {
   side: "UP" | "DOWN";
@@ -32,6 +40,7 @@ export interface ShieldPrefill {
 
 export interface PerpShieldPanelProps {
   round: RoundView | null;
+  pair: SupportedPair;
   strike: string | null;
   loading?: boolean;
   onPrefill: (p: ShieldPrefill) => void;
@@ -39,10 +48,12 @@ export interface PerpShieldPanelProps {
 
 export default function PerpShieldPanel({
   round,
+  pair,
   strike,
   loading = false,
   onPrefill,
 }: PerpShieldPanelProps) {
+  const cfg = pairConfig(pair);
   const [sizeSol, setSizeSol] = useState("1");
   const [entry, setEntry] = useState("100");
   const [side, setSide] = useState<ShieldSide>("DOWN");
@@ -123,21 +134,14 @@ export default function PerpShieldPanel({
   }, [round, sizeSol, entry, side, openPrice]);
 
   const table = useMemo(
-    () =>
-      shield
-        ? shield.table(
-            [openPrice - 5, openPrice - 2, openPrice, openPrice + 1, openPrice + 2].map((p) =>
-              Number(p.toFixed(2)),
-            ),
-          )
-        : null,
+    () => (shield ? shield.table(scenarioLevels(openPrice)) : null),
     [shield, openPrice],
   );
 
   const quoteStatusMessage = !round
     ? loading
-      ? "Syncing live 15m SOL/USD pool reserves from Solana devnet."
-      : "Awaiting the next 15m SOL/USD round on Solana devnet."
+      ? `Syncing live 15m ${pair} pool reserves from Solana devnet.`
+      : `Awaiting the next 15m ${pair} round on Solana devnet.`
     : !shield
       ? "Enter a size and entry price to size the Perp Shield quote."
       : `Quote ready: ${shield.tickets} ${side} tickets for ${(shield.exactGrossMicro / 1e6).toFixed(6)} mUSDC.`;
@@ -153,11 +157,11 @@ export default function PerpShieldPanel({
       <div className="grid trio">
         <div>
           <label className="label perp-label" htmlFor="shield-size">
-            Perp size (SOL)
+            Perp size ({cfg.base})
           </label>
           <input
             id="shield-size"
-            aria-label="Perp size (SOL, simulated)"
+            aria-label={`Perp size (${cfg.base}, simulated)`}
             inputMode="decimal"
             value={sizeSol}
             onChange={(e) => setSizeSol(e.target.value.replace(/[^0-9.]/g, ""))}
@@ -165,11 +169,11 @@ export default function PerpShieldPanel({
         </div>
         <div>
           <label className="label perp-label" htmlFor="shield-entry">
-            Entry ($/SOL)
+            Entry ($/{cfg.base})
           </label>
           <input
             id="shield-entry"
-            aria-label="Entry ($/SOL, simulated)"
+            aria-label={`Entry ($/${cfg.base}, simulated)`}
             inputMode="decimal"
             value={entry}
             onChange={(e) => {
@@ -212,7 +216,7 @@ export default function PerpShieldPanel({
           const standbyTable = [
             "close   skip   payout  shield  shield - skip  loss removed",
             "-----  -----  -------  ------  -------------  ------------",
-            ...[refBase - 5, refBase - 2, refBase, refBase + 1, refBase + 2].map(
+            ...scenarioLevels(refBase).map(
               (lvl) => `${lvl.toFixed(2).padStart(6)}    —       —       —          —            —`,
             ),
           ].join("\n");
@@ -259,7 +263,7 @@ export default function PerpShieldPanel({
               </div>
               <div className="notice">
                 {loading
-                  ? "Syncing live 15m SOL/USD pool reserves from Solana devnet…"
+                  ? `Syncing live 15m ${pair} pool reserves from Solana devnet…`
                   : side === "DOWN"
                     ? `DOWN selected: tickets win if the next 15m round closes below its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`
                     : `UP selected: tickets win if the next 15m round closes ≥ its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`}
@@ -346,7 +350,7 @@ export default function PerpShieldPanel({
                 : "0%"}{" "}
               max){" "}
               {strikeNum !== null
-                ? `if SOL ${side === "DOWN" ? "<" : "≥"} $${strikeNum.toFixed(2)}`
+                ? `if ${cfg.base} ${side === "DOWN" ? "<" : "≥"} $${strikeNum.toFixed(2)}`
                 : "while opening strike is pending"}
             </div>
             <button

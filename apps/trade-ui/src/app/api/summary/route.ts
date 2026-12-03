@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import { getMarketSummary, redactSummarySecrets } from "@/lib/summary";
+import { normalizePairParam } from "@/lib/pairs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET(req: Request) {
   try {
-    const origin = new URL(req.url).origin;
-    const body = await getMarketSummary({ origin });
+    const url = new URL(req.url);
+    const body = await getMarketSummary({
+      origin: url.origin,
+      pair: url.searchParams.get("pair") ?? undefined,
+    });
     return NextResponse.json(body, { headers: { "cache-control": "no-store" } });
   } catch (err) {
     // The brief is additive UI context. Even an unexpected internal failure must
@@ -29,6 +33,10 @@ export async function GET(req: Request) {
         caution:
           "Read-only informational digest from operator/devnet data. It does not execute trades, determine settlement, provide financial advice, or invent missing oracle data.",
         facts: {
+          pair: (() => {
+            const pair = normalizePairParam(new URL(req.url).searchParams.get("pair"));
+            return { pair, base: pair.split("/")[0], quote: pair.split("/")[1] };
+          })(),
           activeRound: null,
           spot: null,
           strikeVsSpot: null,

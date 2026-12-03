@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { lastResolved, type ReplayRound, type RoundsResponse } from "./replay";
+import { normalizePairParam, pairConfig, type SupportedPair } from "./pairs";
 
 export const SUMMARY_CACHE_TTL_MS = 75_000;
 const META_TIMEOUT_MS = 10_000;
@@ -18,6 +19,11 @@ type Env = NodeJS.ProcessEnv;
 type FetchLike = typeof fetch;
 
 export interface SummaryFactView {
+  pair: {
+    pair: SupportedPair;
+    base: string;
+    quote: string;
+  };
   activeRound: {
     roundId: number;
     opensAt: string;
@@ -26,7 +32,13 @@ export interface SummaryFactView {
     strike: string | null;
     market: string;
   } | null;
-  spot: { price: number; priceStr: string; publishTime: number } | null;
+  spot: {
+    price: number;
+    priceStr: string;
+    publishTime: number;
+    status?: string;
+    ageSecs?: number;
+  } | null;
   strikeVsSpot: { absolute: number; pct: number; direction: "above" | "below" | "at" } | null;
   latestSettled: {
     roundId: number;
@@ -82,6 +94,7 @@ interface BriefText {
 
 interface GenerateOptions {
   origin: string;
+  pair?: string;
   env?: Env;
   fetchImpl?: FetchLike;
   now?: number;
@@ -197,7 +210,7 @@ function statsTotals(v: unknown): SummaryFactView["onChainStats"] {
 async function fetchLocalApiJson(
   fetchImpl: FetchLike,
   origin: string,
-  path: "/api/rounds" | "/api/spot",
+  path: string,
   timeoutMs: number,
 ): Promise<unknown> {
   try {
@@ -239,10 +252,12 @@ async function collectFacts(
   fetchImpl: FetchLike,
 ): Promise<{ facts: SummaryFactView; sources: SummaryResponse["sources"] }> {
   const now = options.now ?? Date.now();
+  const pair = normalizePairParam(options.pair);
+  const pairQuery = encodeURIComponent(pair);
   const origin = options.origin.replace(/\/$/, "");
   const [roundsResult, spotResult, statsResult] = await Promise.allSettled([
-    fetchLocalApiJson(fetchImpl, origin, "/api/rounds", LOCAL_TIMEOUT_MS),
-    fetchLocalApiJson(fetchImpl, origin, "/api/spot", SPOT_TIMEOUT_MS),
+    fetchLocalApiJson(fetchImpl, origin, `/api/rounds?pair=${pairQuery}`, LOCAL_TIMEOUT_MS),
+    fetchLocalApiJson(fetchImpl, origin, `/api/spot?pair=${pairQuery}`, SPOT_TIMEOUT_MS),
     loadStats(fetchImpl, env),
   ]);
 
@@ -254,20 +269,26 @@ async function collectFacts(
     rounds.find((r) => r.status === "open" && r.endTs > nowSecs) ??
     rounds.find((r) => r.endTs > nowSecs) ??
     null;
-  const settled = lastResolved(rounds);
+  const settled = lastResolved(rounds, pair);
 
   let spot: SummaryFactView["spot"] = null;
   if (spotResult.status === "fulfilled" && isObj(spotResult.value)) {
     const price = num(spotResult.value.price);
     const publishTime = num(spotResult.value.publishTime);
     if (price !== null && publishTime !== null) {
-      spot = { price, priceStr: text(spotResult.value.priceStr) ?? price.toFixed(4), publishTime };
+      spot = {
+        price,
+        priceStr: text(spotResult.value.priceStr) ?? price.toFixed(4),
+        publishTime,
+        status: text(spotResult.value.status) ?? "live",
+        ageSecs: num(spotResult.value.ageSecs) ?? undefined,
+      };
     }
   }
 
   const strike = active?.open ? Number(active.open.price) : null;
   let strikeVsSpot: SummaryFactView["strikeVsSpot"] = null;
-  if (spot && strike !== null && Number.isFinite(strike) && strike > 0) {
+  if (spot && spot.status !== "stale" && strike !== null && Number.isFinite(strike) && strike > 0) {
     const absolute = spot.price - strike;
     strikeVsSpot = {
       absolute: Number(absolute.toFixed(6)),
@@ -279,7 +300,9 @@ async function collectFacts(
   const missingClose = rounds.filter(
     (r) => ["pending", "closed", "resolved", "claimed"].includes(r.status) && !r.close,
   ).length;
+  const cfg = pairConfig(pair);
   const facts: SummaryFactView = {
+    pair: { pair, base: cfg.base, quote: cfg.quote },
     activeRound: active
       ? {
           roundId: active.roundId,
@@ -324,7 +347,7 @@ async function collectFacts(
     facts,
     sources: {
       rounds: roundsPayload ? "live" : "unavailable",
-      spot: spot ? "live" : "unavailable",
+      spot: spot && spot.status !== "stale" ? "live" : "unavailable",
       stats: facts.onChainStats ? "live" : "unavailable",
     },
   };
@@ -338,16 +361,20 @@ function money(v: string | number | null): string {
 
 function deterministicBrief(facts: SummaryFactView): BriefText {
   const active = facts.activeRound;
+  const pairLabel = facts.pair.pair;
   const strikeLine = active
-    ? `Active round ${active.roundId} (${active.opensAt.slice(11, 16)}–${active.closesAt.slice(11, 16)} UTC) is ${active.status}; strike is ${money(active.strike)}.`
-    : "No active operator round is currently visible in the newest operator records.";
-  const spotLine = facts.spot
-    ? `Latest Pyth spot is ${money(facts.spot.priceStr)} published at ${iso(facts.spot.publishTime)}${
-        facts.strikeVsSpot
-          ? `, ${money(Math.abs(facts.strikeVsSpot.absolute))} (${Math.abs(facts.strikeVsSpot.pct).toFixed(2)}%) ${facts.strikeVsSpot.direction} strike`
-          : ""
-      }.`
-    : "Latest Pyth spot is unavailable; this brief does not substitute another price.";
+    ? `Active ${pairLabel} round ${active.roundId} (${active.opensAt.slice(11, 16)}–${active.closesAt.slice(11, 16)} UTC) is ${active.status}; strike is ${money(active.strike)}.`
+    : `No active ${pairLabel} operator round is currently visible in the newest operator records.`;
+  const spotLine =
+    facts.spot?.status === "stale"
+      ? `${pairLabel} Pyth spot is stale/off-hours (published at ${iso(facts.spot.publishTime)}); this brief does not treat it as a live price.`
+      : facts.spot
+        ? `Latest ${pairLabel} Pyth spot is ${money(facts.spot.priceStr)} published at ${iso(facts.spot.publishTime)}${
+            facts.strikeVsSpot
+              ? `, ${money(Math.abs(facts.strikeVsSpot.absolute))} (${Math.abs(facts.strikeVsSpot.pct).toFixed(2)}%) ${facts.strikeVsSpot.direction} strike`
+              : ""
+          }.`
+        : `Latest ${pairLabel} Pyth spot is unavailable; this brief does not substitute another price.`;
   const settled = facts.latestSettled;
   const settlementLine = settled
     ? `Latest evidence-complete round ${settled.roundId} closed at ${money(settled.close)} versus ${money(settled.open)} and settled ${settled.winner ?? "without a winner recorded"} (${settled.status}).`
@@ -358,8 +385,8 @@ function deterministicBrief(facts: SummaryFactView): BriefText {
     : "On-chain stats are temporarily unavailable; this digest uses operator round records only.";
   return {
     headline: active
-      ? `Round ${active.roundId} brief: ${active.status}, ${facts.operatorWindow.pendingOrMissingClose} pending/missing-close records in the operator window.`
-      : "ODDSAY brief: no active operator round visible.",
+      ? `${pairLabel} round ${active.roundId} brief: ${active.status}, ${facts.operatorWindow.pendingOrMissingClose} pending/missing-close records in the operator window.`
+      : `ODDSAY ${pairLabel} brief: no active operator round visible.`,
     points: [
       strikeLine,
       spotLine,
@@ -399,9 +426,11 @@ function cacheKey(facts: SummaryFactView): string {
   // is the quota-control contract: viewers may receive a brief that is up to
   // 75 s stale, while round/status transitions still bust the cache immediately.
   const material = {
+    pair: facts.pair.pair,
     active: facts.activeRound,
     settled: facts.latestSettled,
     counts: facts.operatorWindow.statusCounts,
+    spotStatus: facts.spot?.status ?? null,
     sourcesFixture: facts.operatorWindow.fixture,
   };
   return createHash("sha256").update(JSON.stringify(material)).digest("hex");
@@ -451,6 +480,7 @@ async function generateBrief(
             role: "user",
             content: JSON.stringify({
               facts,
+              pair: facts.pair.pair,
               spotSummary:
                 facts.spot && facts.activeRound?.strike && facts.strikeVsSpot
                   ? `Latest spot (${money(facts.spot.priceStr)}) is ${money(Math.abs(facts.strikeVsSpot.absolute))} (${Math.abs(facts.strikeVsSpot.pct).toFixed(2)}%) ${facts.strikeVsSpot.direction} strike (${money(facts.activeRound.strike)}).`

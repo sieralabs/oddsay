@@ -63,7 +63,7 @@ function winnerBadgeClass(winner: ReplayRound["winner"]): string {
 
 export default function ReplayPanel({ records, onChainResolved }: ReplayPanelProps) {
   const rounds = records?.rounds ?? [];
-  const resolved = lastResolved(rounds);
+  const resolved = lastResolved(rounds, records?.pair ?? "SOL/USD");
   const latestMissingExample = missingDataExample(rounds);
   const missing = latestMissingExample ?? records?.missingExample ?? null;
   const missingIsFixture =

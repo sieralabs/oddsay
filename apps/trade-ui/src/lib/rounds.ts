@@ -1,10 +1,10 @@
 /**
  * ODDSAY round identity + on-chain discovery, shared with the round engine's
- * contract: one round per 900 s UTC boundary,
+ * contract: one round per pair per 900 s UTC boundary,
  *
  *   roundId = T / 900  (T = round open, unix seconds, a multiple of 900)
  *   endTs   = T + 900
- *   marketId == roundId, so the market PDA derives from the round ID alone.
+ *   SOL/USD uses marketId == roundId; slots 1-4 use slot * 100_000_000 + roundId.
  *
  * A production ODDSAY round is a pm-AMM market that (a) is created by the
  * ODDSAY builder wallet, (b) has a 900 s window, and (c) ends on the 900 s
@@ -13,8 +13,10 @@
  */
 import type { MarketAccount } from "@pm-amm/sdk";
 import { ROUND_SECS } from "./config";
+import { marketIdForRound, type SupportedPair } from "./pairs";
 
 export { ROUND_SECS };
+export { marketIdForRound, pairForMarketId, roundIdForMarketId } from "./pairs";
 
 /** Round ID of a unix timestamp: floor(T / 900). */
 export function roundIdAt(tsSecs: number): number {
@@ -35,14 +37,16 @@ export function isOddsayRound(
   m: MarketAccount,
   builderAuthority: string,
   nowSecs: number = Math.floor(Date.now() / 1000),
+  pair: SupportedPair = "SOL/USD",
 ): boolean {
   const start = Number(m.startTs);
   const end = Number(m.endTs);
   const expectedStart = end - ROUND_SECS;
+  const roundId = expectedStart / ROUND_SECS;
   return (
     m.authority.toBase58() === builderAuthority &&
     end % ROUND_SECS === 0 &&
-    Number(m.marketId) === expectedStart / ROUND_SECS &&
+    Number(m.marketId) === marketIdForRound(pair, roundId) &&
     Math.abs(start - expectedStart) <= OPEN_CLOCK_SKEW_SECS &&
     expectedStart <= nowSecs + ROUND_SECS // allow the next round's early creation
   );

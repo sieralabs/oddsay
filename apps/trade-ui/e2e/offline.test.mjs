@@ -19,6 +19,8 @@ const { BN } = anchor;
 
 const { currentRoundWindow, formatCountdown, isOddsayRound, roundIdAt, roundWindowLabel } =
   await import(join(root, "src/lib/rounds.ts"));
+const { marketIdForRound, pairForMarketId, roundIdForMarketId, pairConfig, TRADE_PAIRS } =
+  await import(join(root, "src/lib/pairs.ts"));
 const { quoteSwap, minOutput, marketState } = await import(
   join(root, "src/lib/kit/pm-amm-helpers.ts")
 );
@@ -126,6 +128,47 @@ test("round classification: only builder-authority 900 s grid rounds", () => {
     false,
     "not the ODDSAY authority",
   );
+});
+
+test("multi-asset market id contract is pair-namespaced and reversible", () => {
+  const roundId = 2_000_000;
+  assert.equal(marketIdForRound("SOL/USD", roundId), roundId);
+  assert.equal(marketIdForRound("BTC/USD", roundId), 100_000_000 + roundId);
+  assert.equal(marketIdForRound("ETH/USD", roundId), 200_000_000 + roundId);
+  assert.equal(marketIdForRound("XAU/USD", roundId), 300_000_000 + roundId);
+  assert.equal(marketIdForRound("EUR/USD", roundId), 400_000_000 + roundId);
+  for (const cfg of TRADE_PAIRS) {
+    const marketId = marketIdForRound(cfg.pair, roundId);
+    assert.equal(roundIdForMarketId(cfg.pair, marketId), roundId);
+    assert.equal(pairForMarketId(marketId), cfg.pair);
+  }
+  assert.equal(roundIdForMarketId("SOL/USD", 102_000_000), null);
+  assert.equal(pairForMarketId(500_000_000 + roundId), null);
+  assert.equal(TRADE_PAIRS.length, 5);
+});
+
+test("round classification matches the selected pair namespace strictly", () => {
+  const now = 1_800_000_000;
+  const roundId = now / 900;
+  const btc = marketFixture({ marketId: new BN(100_000_000 + roundId) });
+  assert.equal(isOddsayRound(btc, BUILDER, now, "BTC/USD"), true);
+  assert.equal(isOddsayRound(btc, BUILDER, now, "SOL/USD"), false, "no SOL namespace leakage");
+  const sol = marketFixture({ marketId: new BN(roundId) });
+  assert.equal(isOddsayRound(sol, BUILDER, now, "SOL/USD"), true);
+  assert.equal(isOddsayRound(sol, BUILDER, now, "BTC/USD"), false, "no BTC namespace leakage");
+});
+
+test("canonical Pyth Receiver accounts and feed ids mirror the round-engine registry", () => {
+  assert.equal(pairConfig("SOL/USD").pythAccount, "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
+  assert.equal(pairConfig("BTC/USD").pythAccount, "3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N");
+  assert.equal(pairConfig("ETH/USD").pythAccount, "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC");
+  assert.equal(pairConfig("XAU/USD").pythAccount, "5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6");
+  assert.equal(pairConfig("EUR/USD").pythAccount, "11111111111111111111111111111111");
+  for (const cfg of TRADE_PAIRS) assert.match(cfg.feedId, /^[0-9a-f]{64}$/);
+  assert.equal(pairConfig("EUR/USD").available, false, "EUR has no devnet Receiver account");
+  assert.equal(pairConfig("SOL/USD").staleAfterSecs, 300);
+  assert.equal(pairConfig("BTC/USD").staleAfterSecs, 300);
+  assert.equal(pairConfig("XAU/USD").staleAfterSecs, 2700);
 });
 
 test("quoteSwap charges the 2% fee on the USDC leg and minOutput bounds it", () => {
@@ -313,6 +356,66 @@ test("open evidence is keyed by round and verified market", () => {
   assert.equal(trustedOpenEvidenceFor([lateRound], 1, "market-a"), null);
 });
 
+test("trusted open evidence validates the selected pair feed id strictly", () => {
+  const T = 1_800_000_000;
+  const btcOpen = {
+    price: "53412.72913767",
+    publishTime: T,
+    conf: "0",
+    expo: -8,
+    feedId: pairConfig("BTC/USD").feedId,
+    account: pairConfig("BTC/USD").pythAccount,
+  };
+  const round = {
+    roundId: T / 900,
+    T,
+    endTs: T + 900,
+    market: "btc-market",
+    name: "ODDSAY BTC/USD 15m test",
+    status: "open",
+    pair: "BTC/USD",
+    open: btcOpen,
+  };
+  assert.equal(trustedOpenEvidenceFor([round], T / 900, "btc-market", "BTC/USD"), btcOpen);
+  assert.equal(trustedOpenEvidenceFor([round], T / 900, "btc-market", "SOL/USD"), null);
+  const solFed = { ...round, open: { ...btcOpen, feedId: pairConfig("SOL/USD").feedId } };
+  assert.equal(trustedOpenEvidenceFor([solFed], T / 900, "btc-market", "BTC/USD"), null);
+  const inferred = normalizeRound({ ...round, pair: undefined, marketId: 102_000_000 });
+  assert.equal(inferred.pair, "BTC/USD");
+});
+
+test("strict replay settlement rejects close evidence from another pair feed", () => {
+  const T = 1_800_000_000;
+  const close = {
+    price: "101",
+    publishTime: T + 900,
+    conf: "0",
+    expo: -8,
+    feedId: pairConfig("SOL/USD").feedId,
+    account: "account",
+  };
+  const round = {
+    roundId: T / 900,
+    T,
+    endTs: T + 900,
+    market: "btc-market",
+    name: "ODDSAY BTC/USD 15m test",
+    status: "resolved",
+    pair: "BTC/USD",
+    winner: "yes",
+    close,
+    resolveSignature: "resolve",
+  };
+  assert.equal(lastResolved([round], "BTC/USD"), null, "SOL close cannot settle BTC replay");
+  assert.equal(
+    lastResolved(
+      [{ ...round, close: { ...close, feedId: pairConfig("BTC/USD").feedId } }],
+      "BTC/USD",
+    )?.roundId,
+    T / 900,
+  );
+});
+
 test("replay preserves missing oracle metadata and accepts closed winner records", () => {
   const base = { roundId: 2_000_000, T: 1_800_000_000, endTs: 1_800_000_900, market: "market-a" };
   const missingMeta = normalizeRound({
@@ -449,7 +552,7 @@ function summaryRoundFixture() {
     publishTime: T,
     conf: "1000000",
     expo: -8,
-    feedId: "feed",
+    feedId: pairConfig("SOL/USD").feedId,
     account: "account",
   };
   return {
@@ -502,8 +605,8 @@ function summaryFetchFixture({ metaImpl }) {
   const fetchImpl = async (url, init) => {
     const u = String(url);
     calls.push({ url: u, init });
-    if (u.endsWith("/api/rounds")) return Response.json(summaryRoundFixture());
-    if (u.endsWith("/api/spot"))
+    if (u.includes("/api/rounds?")) return Response.json(summaryRoundFixture());
+    if (u.includes("/api/spot?"))
       return Response.json({
         price: 102.5,
         priceStr: "102.5000",
@@ -557,7 +660,7 @@ test("summary deterministic fallback is honest when Meta key is absent", async (
   assert.equal(body.model, null);
   assert.equal(metaCalls, 0);
   assert.match(body.fallbackReason, /META_MODEL_API_KEY/);
-  assert.match(body.points.join("\n"), /Active round/);
+  assert.match(body.points.join("\n"), /Active SOL\/USD round/);
   assert.match(body.caution, /does not execute trades/);
 });
 
@@ -595,6 +698,7 @@ test("summary parses mocked Muse Spark response and coalesces/caches repeat view
   assert.equal(a.model, "ai-brief");
   assert.equal(JSON.stringify(a).toLowerCase().includes("muse-spark"), false);
   assert.equal(a.facts.latestSettled?.winner, "UP");
+  assert.equal(a.facts.pair.pair, "SOL/USD");
   assert.equal(metaCalls, 1);
   assert.deepEqual(authHeaders, ["Bearer test-meta-key"]);
   const c = await getMarketSummary(opts);
@@ -629,7 +733,7 @@ test("summary self-fetch falls back to the IPv4 loopback listener when request o
   });
   const fetchImpl = async (url, init) => {
     const u = String(url);
-    if (u.startsWith("http://odd-self-origin.test/") && /\/api\/(rounds|spot)$/.test(u)) {
+    if (u.startsWith("http://odd-self-origin.test/") && /\/api\/(rounds|spot)\?/.test(u)) {
       throw new Error("simulated IPv6 localhost refusal");
     }
     return inner(url, init);

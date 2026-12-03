@@ -50,6 +50,14 @@ import {
   sideOfWinner,
 } from "@/lib/rounds";
 import { trustedOpenEvidenceFor, type RoundsResponse } from "@/lib/replay";
+import {
+  marketIdForRound,
+  normalizePairParam,
+  pairConfig,
+  pairForMarketId,
+  TRADE_PAIRS,
+  type SupportedPair,
+} from "@/lib/pairs";
 import { receiptFromWalletDeltas, transactionTokenDeltas } from "@/lib/receipt";
 import type { ClaimablePosition, HeldPosition, PythSpot, RoundView, TxReceipt } from "@/lib/views";
 import type { ShieldPrefill } from "@/components/PerpShieldPanel";
@@ -353,6 +361,7 @@ async function fetchWalletPositions(
           // integer-ticket reference case.
           payoutMusdc: round6(tickets * TICKET_PAYOUT_MUSDC),
           oddsayRound: v.oddsayRound,
+          pair: v.pair,
         });
       }
     } else {
@@ -372,6 +381,7 @@ async function fetchWalletPositions(
           tickets: upTickets,
           maxPayoutMusdc: round6(upTickets * TICKET_PAYOUT_MUSDC),
           oddsayRound: v.oddsayRound,
+          pair: v.pair,
         });
       }
       if (downTickets > 0) {
@@ -384,6 +394,7 @@ async function fetchWalletPositions(
           tickets: downTickets,
           maxPayoutMusdc: round6(downTickets * TICKET_PAYOUT_MUSDC),
           oddsayRound: v.oddsayRound,
+          pair: v.pair,
         });
       }
     }
@@ -692,6 +703,33 @@ export default function TradeApp() {
     }
   }, [params]);
   const overridePda = override?.toBase58() ?? null;
+  const [selectedPair, setSelectedPair] = useState<SupportedPair>(() =>
+    normalizePairParam(params.get("pair")),
+  );
+  const [spotsByPair, setSpotsByPair] = useState<Partial<Record<SupportedPair, PythSpot>>>({});
+  const [spotStatusByPair, setSpotStatusByPair] = useState<
+    Partial<Record<SupportedPair, "live" | "stale" | "unavailable" | "unknown">>
+  >({});
+
+  useEffect(() => {
+    const next = normalizePairParam(params.get("pair"));
+    setSelectedPair((current) => (current === next ? current : next));
+  }, [params]);
+
+  const selectPair = useCallback((pair: SupportedPair) => {
+    setSelectedPair(pair);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("pair", pair);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${url.pathname}${url.search}${url.hash}`,
+      );
+    } catch {
+      // URL sync is progressive enhancement; pair state still switches locally.
+    }
+  }, []);
 
   const [rounds, setRounds] = useState<RoundView[]>([]);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
@@ -708,7 +746,6 @@ export default function TradeApp() {
   const [receipts, setReceipts] = useState<TxReceipt[]>([]);
   const [claimable, setClaimable] = useState<ClaimablePosition[]>([]);
   const [heldPositions, setHeldPositions] = useState<HeldPosition[]>([]);
-  const [spot, setSpot] = useState<PythSpot | null>(null);
   const [quickstartOpen, setQuickstartOpen] = useState(false);
   const [hasHeldPositions, setHasHeldPositions] = useState(false);
   const [unclassifiedTokenCount, setUnclassifiedTokenCount] = useState(0);
@@ -735,6 +772,7 @@ export default function TradeApp() {
   const publicKeyRef = useRef(publicKey);
   const roundsRef = useRef(rounds);
   const receiptsRef = useRef(receipts);
+  const spot = spotsByPair[selectedPair] ?? null;
 
   useEffect(() => {
     receiptsRef.current = receipts;
@@ -850,7 +888,9 @@ export default function TradeApp() {
       const { roundId } = currentRoundWindow(now);
       const ids: number[] = [];
       for (let i = ROUND_LOOKBACK; i >= 0; i--) ids.push(roundId - i);
-      const gridPdas = ids.map((id) => readClient.marketPda(id));
+      const gridPdas = ids.flatMap((id) =>
+        TRADE_PAIRS.map((cfg) => readClient.marketPda(marketIdForRound(cfg.pair, id))),
+      );
       const extra = [...loadTraded(), ...(override ? [override.toBase58()] : [])].filter(
         (p, i, a) => a.indexOf(p) === i,
       );
@@ -868,15 +908,18 @@ export default function TradeApp() {
       targets.forEach((pda, i) => {
         const m = accounts[i];
         if (!m) return;
+        const marketId = Number(m.marketId);
+        const pair = pairForMarketId(marketId);
         views.push({
           pda: pda.toBase58(),
-          marketId: Number(m.marketId),
+          marketId,
           startTs: Number(m.startTs),
           endTs: Number(m.endTs),
           account: m,
           state: marketState(m),
-          oddsayRound: isOddsayRound(m, BUILDER_WALLET.toBase58(), now),
+          oddsayRound: pair !== null && isOddsayRound(m, BUILDER_WALLET.toBase58(), now, pair),
           directLink: override ? pda.equals(override) : false,
+          pair,
         });
       });
       setRounds(views);
@@ -930,12 +973,19 @@ export default function TradeApp() {
     let active = true;
     const loadSpot = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      void fetch("/api/spot", { cache: "no-store" })
-        .then((r) => (r.ok ? (r.json() as Promise<PythSpot>) : null))
-        .then((data) => {
-          if (!active) return;
-          if (data && typeof data.price === "number") setSpot(data);
-          else setSpot((cur) => (cur && Date.now() / 1000 - cur.publishTime > 120 ? null : cur));
+      void fetch(`/api/spot?pair=${encodeURIComponent(selectedPair)}`, { cache: "no-store" })
+        .then(async (r) => {
+          const data = (await r.json().catch(() => null)) as
+            | (PythSpot & { status?: "live" | "stale" | "unavailable" })
+            | { error?: string; pair?: SupportedPair }
+            | null;
+          if (!active || !data || data.pair !== selectedPair) return;
+          if ("price" in data && typeof data.price === "number") {
+            setSpotsByPair((cur) => ({ ...cur, [selectedPair]: data as PythSpot }));
+            setSpotStatusByPair((cur) => ({ ...cur, [selectedPair]: data.status ?? "live" }));
+          } else if (!r.ok) {
+            setSpotStatusByPair((cur) => ({ ...cur, [selectedPair]: "unavailable" }));
+          }
         })
         .catch(() => {});
     };
@@ -944,6 +994,47 @@ export default function TradeApp() {
     return () => {
       active = false;
       clearInterval(spotTimer);
+    };
+  }, [selectedPair]);
+
+  // A lower-frequency all-pair oracle read drives truthful market-selector
+  // PENDING/OFF-HOURS labels without fabricating prices for inactive pairs.
+  useEffect(() => {
+    let active = true;
+    const loadAllSpots = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void fetch("/api/spot?pair=all", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!active || !data || typeof data !== "object" || !data.spots) return;
+          setSpotsByPair((cur) => {
+            const next = { ...cur };
+            const statuses: Partial<
+              Record<SupportedPair, "live" | "stale" | "unavailable" | "unknown">
+            > = {};
+            for (const cfg of TRADE_PAIRS) {
+              const spot = data.spots[cfg.pair];
+              if (spot && typeof spot.price === "number" && spot.pair === cfg.pair) {
+                next[cfg.pair] = spot as PythSpot;
+              }
+              statuses[cfg.pair] =
+                spot?.status === "live" ||
+                spot?.status === "stale" ||
+                spot?.status === "unavailable"
+                  ? spot.status
+                  : "unavailable";
+            }
+            setSpotStatusByPair((cur) => ({ ...cur, ...statuses }));
+            return next;
+          });
+        })
+        .catch(() => {});
+    };
+    loadAllSpots();
+    const timer = setInterval(loadAllSpots, 30_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
     };
   }, []);
 
@@ -967,8 +1058,8 @@ export default function TradeApp() {
       (v) => !v.state.resolved && v.state.secondsLeft > 0 && v.startTs <= nowSecs,
     );
     if (overridePda) return live.find((v) => v.pda === overridePda) ?? null;
-    return live.find((v) => v.oddsayRound) ?? null;
-  }, [rounds, overridePda, nowSecs]);
+    return live.find((v) => v.oddsayRound && v.pair === selectedPair) ?? null;
+  }, [rounds, overridePda, nowSecs, selectedPair]);
 
   const activeRoundPda = activeRound?.pda ?? null;
 
@@ -977,7 +1068,9 @@ export default function TradeApp() {
     let stop = false;
     const load = async () => {
       try {
-        const res = await fetch("/api/rounds", { cache: "no-store" });
+        const res = await fetch(`/api/rounds?pair=${encodeURIComponent(selectedPair)}`, {
+          cache: "no-store",
+        });
         if (res.ok && !stop) setRecords((await res.json()) as RoundsResponse);
       } catch {
         // keep the previous records; the panel labels the source
@@ -989,7 +1082,7 @@ export default function TradeApp() {
       stop = true;
       clearInterval(id);
     };
-  }, [activeRoundPda]);
+  }, [activeRoundPda, selectedPair]);
   const activeRoundAuthority = activeRound?.account.authority.toBase58() ?? null;
   const previousRoundPdaRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1013,8 +1106,10 @@ export default function TradeApp() {
 
   const resolvedRounds = useMemo(
     () =>
-      rounds.filter((v) => v.state.resolved && v.state.winner).sort((a, b) => b.endTs - a.endTs),
-    [rounds],
+      rounds
+        .filter((v) => v.state.resolved && v.state.winner && v.pair === selectedPair)
+        .sort((a, b) => b.endTs - a.endTs),
+    [rounds, selectedPair],
   );
 
   const roundWindow = useMemo(() => currentRoundWindow(nowSecs), [nowSecs]);
@@ -1024,9 +1119,15 @@ export default function TradeApp() {
       records.rounds,
       roundIdAt(activeRound.endTs - ROUND_SECS),
       activeRound.pda,
+      selectedPair,
     );
     return open ? open.price : null;
-  }, [activeRound, records]);
+  }, [activeRound, records, selectedPair]);
+
+  useEffect(() => {
+    setGuard(null);
+    setActionError(null);
+  }, [selectedPair]);
 
   const activeGuard = useMemo(() => {
     if (!guard || !activeRound || !publicKey) return null;
@@ -1041,6 +1142,39 @@ export default function TradeApp() {
     const [, walletResult] = await Promise.allSettled([poll(), refreshWallet()]);
     return walletResult.status === "fulfilled" && walletResult.value === true;
   }, [poll, refreshWallet]);
+
+  const pairClaimable = useMemo(
+    () => claimable.filter((p) => p.pair === selectedPair || p.pair === null),
+    [claimable, selectedPair],
+  );
+  const pairHeldPositions = useMemo(
+    () => heldPositions.filter((p) => p.pair === selectedPair || p.pair === null),
+    [heldPositions, selectedPair],
+  );
+  const pairAvailability = useMemo(() => {
+    const out: Record<
+      string,
+      { activeRoundId: number | null; spotStatus?: "live" | "stale" | "unavailable" | "unknown" }
+    > = {};
+    for (const cfg of TRADE_PAIRS) {
+      // On-chain round discovery is authoritative for the LIVE pill; operator
+      // records are only a fallback while the first scan is still in flight.
+      const discovered = rounds.find(
+        (v) =>
+          v.pair === cfg.pair &&
+          v.oddsayRound &&
+          !v.state.resolved &&
+          v.state.secondsLeft > 0 &&
+          v.startTs <= nowSecs,
+      );
+      const status = records?.pairs?.find((p) => p.pair === cfg.pair);
+      out[cfg.pair] = {
+        activeRoundId: discovered?.marketId ?? status?.activeRoundId ?? null,
+        spotStatus: spotStatusByPair[cfg.pair] ?? spotsByPair[cfg.pair]?.status ?? "unknown",
+      };
+    }
+    return out;
+  }, [rounds, nowSecs, records, spotsByPair, spotStatusByPair]);
 
   const buy = useCallback(
     async (side: "UP" | "DOWN") => {
@@ -1841,7 +1975,7 @@ export default function TradeApp() {
         <section className="hero-stage" id="top">
           <span className="hero-eyebrow">
             <span className="live-dot" aria-hidden="true" />
-            SOL/USD · 15-Minute UTC Prediction Markets · Pyth Oracle
+            {selectedPair} · 15-Minute UTC Prediction Markets · Pyth Oracle
           </span>
           <h1>
             ODDSAY{" "}
@@ -1854,9 +1988,9 @@ export default function TradeApp() {
             <span className="serif-it grad-text">protection markets</span>
           </h1>
           <p className="tagline">
-            Hedge simulated SOL perpetual exposure in deterministic 15-minute rounds on Solana
-            devnet — fixed all-in pm-AMM quotes upfront, browser burner ready, and verifiable Pyth
-            settlement proof on every round.
+            Hedge simulated {pairConfig(selectedPair).base} perpetual exposure in deterministic
+            15-minute rounds on Solana devnet — fixed all-in pm-AMM quotes upfront, browser burner
+            ready, and verifiable Pyth settlement proof on every round.
           </p>
           <div className="hero-ctas">
             <a className="cta-primary" href="#live-desk">
@@ -2098,7 +2232,11 @@ export default function TradeApp() {
 
             {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
 
-            <MarketSelector />
+            <MarketSelector
+              selectedPair={selectedPair}
+              onSelectPair={selectPair}
+              availability={pairAvailability}
+            />
 
             <div className="cockpit">
               <div className="cockpit-main">
@@ -2106,9 +2244,11 @@ export default function TradeApp() {
                   <LiveRound
                     round={activeRound}
                     roundWindow={roundWindow}
+                    pair={selectedPair}
                     nowSecs={nowSecs}
                     strike={strike}
                     spot={spot}
+                    spotUnavailable={spotStatusByPair[selectedPair] === "unavailable" && !spot}
                     amountStr={amountStr}
                     onAmountChange={onAmountChange}
                     minTokensGuard={activeGuard}
@@ -2134,6 +2274,7 @@ export default function TradeApp() {
                 <div id="perp-shield">
                   <PerpShieldPanel
                     round={activeRound}
+                    pair={selectedPair}
                     strike={strike}
                     loading={updatedAt === null && pollError === null}
                     onPrefill={onPrefill}
@@ -2160,14 +2301,20 @@ export default function TradeApp() {
 
             <div id="claim-panel" className="claim-full-row">
               <ClaimPanel
-                positions={claimable}
-                heldPositions={heldPositions}
+                positions={pairClaimable}
+                heldPositions={pairHeldPositions}
+                selectedPair={selectedPair}
                 spotPrice={spot?.price ?? null}
                 strikeByMarket={Object.fromEntries(
                   rounds
                     .map((r) => {
-                      const s = trustedOpenEvidenceFor(records?.rounds ?? [], r.startTs, r.pda);
-                      const n = s ? Number(s) : NaN;
+                      const s = trustedOpenEvidenceFor(
+                        records?.rounds ?? [],
+                        roundIdAt(r.endTs - ROUND_SECS),
+                        r.pda,
+                        r.pair ?? selectedPair,
+                      );
+                      const n = s ? Number(s.price) : NaN;
                       return Number.isFinite(n) ? ([r.pda, n] as const) : null;
                     })
                     .filter((entry): entry is readonly [string, number] => entry !== null),
@@ -2188,7 +2335,7 @@ export default function TradeApp() {
             </div>
 
             <div className="brief-full-row">
-              <AiMarketBrief />
+              <AiMarketBrief pair={selectedPair} />
             </div>
 
             <div id="replay-panel" className="cockpit cockpit-secondary">

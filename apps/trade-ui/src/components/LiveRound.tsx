@@ -11,16 +11,20 @@ import { quoteBothSides } from "@/lib/quote";
 import { formatCountdown, formatMusdc, roundWindowLabel } from "@/lib/rounds";
 import { DEFAULT_SLIPPAGE_BPS, MICROS, ROUND_SECS } from "@/lib/config";
 import type { PythSpot, RoundView } from "@/lib/views";
+import type { SupportedPair } from "@/lib/pairs";
 
 export interface LiveRoundProps {
   round: RoundView | null;
   /** Deterministic window of the current round, shown even before the market exists. */
   roundWindow: { T: number; endTs: number };
+  pair: SupportedPair;
   nowSecs: number;
   /** Pyth open price (strike) for the round, from the operator records, if published. */
   strike: string | null;
-  /** Latest on-chain Pyth SOL/USD spot price from /api/spot. */
+  /** Latest on-chain Pyth spot price from /api/spot for this pair. */
   spot?: PythSpot | null;
+  /** True when the canonical pair oracle is unavailable rather than merely syncing. */
+  spotUnavailable?: boolean;
   amountStr: string;
   onAmountChange: (v: string) => void;
   /** Exact token guard set by Perp Shield; null = default 1% slippage bound. */
@@ -35,9 +39,11 @@ export interface LiveRoundProps {
 export default function LiveRound({
   round,
   roundWindow,
+  pair,
   nowSecs,
   strike,
   spot = null,
+  spotUnavailable = false,
   amountStr,
   onAmountChange,
   minTokensGuard,
@@ -66,8 +72,12 @@ export default function LiveRound({
   const upPct = round ? Math.min(100, Math.max(0, round.state.price * 100)) : 50;
   const downPct = 100 - upPct;
   const strikeNum = strike ? Number(strike) : null;
+  const formatPrice = (v: number) =>
+    `$${v.toLocaleString("en-US", { minimumFractionDigits: v >= 1000 ? 2 : 4, maximumFractionDigits: v >= 1000 ? 2 : 4 })}`;
   const spotDelta =
-    spot && strikeNum !== null && Number.isFinite(strikeNum) ? spot.price - strikeNum : null;
+    spot && spot.status !== "stale" && strikeNum !== null && Number.isFinite(strikeNum)
+      ? spot.price - strikeNum
+      : null;
   const stakeMusdc = Number.isFinite(amountMicro) && amountMicro > 0 ? amountMicro / 1e6 : 0;
   const upPayout = quotes ? quotes.up.out / 1e6 : 0;
   const downPayout = quotes ? quotes.down.out / 1e6 : 0;
@@ -79,7 +89,8 @@ export default function LiveRound({
       <div className="card-title market-title-row">
         <span className="market-title-left">
           <span className="live-dot" aria-hidden="true" />
-          SOL/USD · Will close &ge; open? <span className="badge live">LIVE</span>
+          {pair} · Will close &ge; open?{" "}
+          <span className={`badge ${round ? "live" : "net"}`}>{round ? "LIVE" : "PENDING"}</span>
         </span>
         <span className="market-rule-chip">
           {round ? (round.oddsayRound ? "UP ≥ Strike" : "Custom Market") : "900s Epoch"}
@@ -98,7 +109,7 @@ export default function LiveRound({
           <div className="label">Strike (Pyth open)</div>
           <div className="value">
             {strikeNum !== null && Number.isFinite(strikeNum) ? (
-              `$${strikeNum.toFixed(4)}`
+              formatPrice(strikeNum)
             ) : strike ? (
               `$${strike}`
             ) : (
@@ -112,11 +123,19 @@ export default function LiveRound({
             spot ? `On-chain Pyth spot: $${spot.priceStr} (±$${spot.conf.toFixed(4)})` : undefined
           }
         >
-          <div className="label">Pyth spot (live)</div>
+          <div className="label">
+            Pyth spot{" "}
+            {spot?.status === "stale"
+              ? "(off-hours)"
+              : spotUnavailable
+                ? "(unavailable)"
+                : "(live)"}
+          </div>
           <div className="value">
             {spot ? (
               <>
-                <span>${spot.price.toFixed(4)}</span>
+                <span>{formatPrice(spot.price)}</span>
+                {spot.status === "stale" && <span className="spot-delta down">STALE</span>}
                 {spotDelta !== null && (
                   <span className={`spot-delta ${spotDelta >= 0 ? "up" : "down"}`}>
                     {spotDelta >= 0 ? "+" : ""}
@@ -125,7 +144,7 @@ export default function LiveRound({
                 )}
               </>
             ) : (
-              <span className="pending">Syncing…</span>
+              <span className="pending">{spotUnavailable ? "unavailable" : "Syncing…"}</span>
             )}
           </div>
         </div>
@@ -244,9 +263,13 @@ export default function LiveRound({
           const statusNote = !round
             ? updatedAt === null
               ? "Syncing active 15m market from Solana devnet…"
-              : expired
-                ? "Window closed — waiting for the next 15m round at the UTC quarter-hour boundary."
-                : "Keeper opening this 15m market on devnet — quotes unlock automatically once initialized."
+              : spotUnavailable
+                ? `${pair} has no usable devnet Pyth Receiver oracle yet — quotes stay disabled rather than substituting another price.`
+                : spot?.status === "stale"
+                  ? `${pair} Pyth oracle is stale/off-hours — quotes stay disabled rather than substituting another price.`
+                  : expired
+                    ? "Window closed — waiting for the next 15m round at the UTC quarter-hour boundary."
+                    : `Keeper opening this 15m ${pair} market on devnet — quotes unlock automatically once initialized.`
             : "Enter an amount above 0 mUSDC to calculate exact token quotes.";
           return (
             <div
