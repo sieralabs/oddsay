@@ -458,8 +458,6 @@ export class RoundStore {
     fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const suffix = crypto.randomBytes(4).toString("hex");
-    const file = path.join(dir, `round-${roundId}-${stamp}-${process.pid}-${suffix}.json`);
-    const tmp = `${file}.tmp`;
     const payload = {
       schema: "oddsay-history-archive-v1",
       roundId,
@@ -467,11 +465,20 @@ export class RoundStore {
       archivedAt: Date.now(),
       entries,
     };
-    try {
-      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n");
-      fs.renameSync(tmp, file);
-    } finally {
-      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+    const serialized = JSON.stringify(payload, null, 2) + "\n";
+    // Content-addressed archive names make an interrupted write idempotent: a
+    // retry of the same eviction replaces the same object rather than adding
+    // redundant copies. The timestamped prefix remains useful for operators.
+    const digest = crypto.createHash("sha256").update(serialized).digest("hex").slice(0, 16);
+    const file = path.join(dir, `round-${roundId}-${stamp}-${digest}.json`);
+    if (!fs.existsSync(file)) {
+      const tmp = `${file}.tmp-${process.pid}-${suffix}`;
+      try {
+        fs.writeFileSync(tmp, serialized);
+        fs.renameSync(tmp, file);
+      } finally {
+        if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+      }
     }
   }
 

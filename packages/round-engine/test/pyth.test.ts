@@ -298,7 +298,7 @@ test("verifyEvidenceWriteDetailed separates unavailable history from a complete 
         return undefined;
       },
       async getParsedBlock() {
-        return null;
+        return { blockhash: "incomplete-shape" };
       },
     } as never,
     new PublicKey(ORACLE_ACCOUNT),

@@ -298,8 +298,8 @@ export class PythDevnetSource {
       commitment: "confirmed",
       maxSupportedTransactionVersion: 1,
     });
-    if (!block) return { state: "inconclusive" };
-    for (const entry of block.transactions ?? []) {
+    if (!block || !Array.isArray(block.transactions)) return { state: "inconclusive" };
+    for (const entry of block.transactions) {
       const shaped = entry as unknown as ParsedTxLike & {
         transaction: ParsedTxLike["transaction"] & { signatures?: string[] };
       };
