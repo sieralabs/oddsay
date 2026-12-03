@@ -39,7 +39,13 @@ import type {
   SwapRecord,
 } from "./types";
 import { loadProofs, lookupProof, type ProofIndex } from "./proofStore";
-import { ASSET_PAIRS, pairContractConflict, pairForMarket, type AssetPair } from "./pairs";
+import {
+  ASSET_PAIRS,
+  hasUnsupportedPairQuestion,
+  pairContractConflict,
+  pairForMarket,
+  type AssetPair,
+} from "./pairs";
 
 const CACHE_FILENAME = "oddsay-stats-cache.json";
 const SIGNATURES_PER_PAGE = 1000;
@@ -203,7 +209,9 @@ class StatsCollector {
       const authority = account.authority.toBase58();
       const name = Buffer.from(account.name).toString("utf8").replace(/\0+$/u, "");
       const isOddsay = creators.has(authority) || /^oddsay/iu.test(name);
-      if (!isOddsay) continue;
+      // Explicit ODDSAY pair labels outside the five-pair contract are not
+      // legacy SOL rows: excluding them is safer than misattributing their flow.
+      if (!isOddsay || hasUnsupportedPairQuestion(name)) continue;
       const pda = publicKey.toBase58();
       eligiblePdas.add(pda);
       const marketId = account.marketId.toString();
@@ -575,7 +583,10 @@ class StatsCollector {
               ),
       });
     }
-    rounds.sort((a, b) => b.endTs - a.endTs);
+    rounds.sort(
+      (a, b) =>
+        b.endTs - a.endTs || a.pair.localeCompare(b.pair) || a.marketPda.localeCompare(b.marketPda),
+    );
 
     totals.swaps = this.swaps.length;
     totals.wallets = allWallets.size;

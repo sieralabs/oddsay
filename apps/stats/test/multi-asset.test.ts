@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
   ASSET_PAIRS,
+  hasUnsupportedPairQuestion,
   normalizeAssetPair,
   pairContractConflict,
   pairForMarket,
@@ -22,6 +23,10 @@ test("question parser recognizes every supported pair and rejects unsupported ma
   assert.equal(pairFromQuestion("oddsay btc/usd 15m lowercase"), "BTC/USD");
   assert.equal(pairFromQuestion("ODDSAY DOGE/USD 15m nope"), undefined);
   assert.equal(pairFromQuestion("unrelated market"), undefined);
+  assert.equal(hasUnsupportedPairQuestion("ODDSAY DOGE/USD 15m unsupported"), true);
+  assert.equal(hasUnsupportedPairQuestion("ODDSAY BTC/EUR 15m unsupported"), true);
+  assert.equal(hasUnsupportedPairQuestion("ODDSAY BTC/USD 15m supported"), false);
+  assert.equal(hasUnsupportedPairQuestion("legacy ODDSAY round"), false);
 });
 
 test("market-id slots decode the shared production namespace", () => {

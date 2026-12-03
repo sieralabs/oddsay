@@ -28,6 +28,12 @@ export function normalizeAssetPair(value: unknown): AssetPair | undefined {
   return PAIR_BY_BASE[compact.slice(0, -3)];
 }
 
+/** True when an ODDSAY question explicitly names a pair outside the supported contract. */
+export function hasUnsupportedPairQuestion(name: string): boolean {
+  const match = name.trim().match(/^ODDSAY\s+([A-Z0-9]+)\/([A-Z0-9]+)\b/iu);
+  return match ? normalizeAssetPair(`${match[1]}/${match[2]}`) === undefined : false;
+}
+
 /** Pair from the canonical on-chain question prefix, e.g. "ODDSAY BTC/USD 15m ...". */
 export function pairFromQuestion(name: string): AssetPair | undefined {
   const match = name.trim().match(/^ODDSAY\s+([A-Z0-9]+)\/USD\b/iu);
