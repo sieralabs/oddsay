@@ -10,7 +10,7 @@
  * its files and proves the verifier catches a tampered commitment.
  */
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { canonicalJson, readCanonicalHash, sha256Hex, writeCanonical } from "../src/canonical";
@@ -20,8 +20,11 @@ import { evaluate, predict, train } from "../src/model/logistic";
 import { FundingRequiredError, runRound } from "../src/round/engine";
 import { SHIELD_EXAMPLE, SHIELD_EXPECTED, shieldTable } from "../src/score";
 import { verifyRound } from "../src/verify";
+import { decideA, decideB, participationKey, readRoundsFile } from "../src/daemon";
 
 const checksOnly = process.argv.includes("--checks-only");
+
+const dir0 = mkdtempSync(join(tmpdir(), "lane-checks-"));
 
 function mathSelfChecks() {
   // 1. Shield table must equal the research spec's numbers, line by line.
@@ -50,6 +53,28 @@ function mathSelfChecks() {
   const holdout = evaluate(m1, samples.x.slice(cut), samples.y.slice(cut));
   assert.ok(holdout.brier > 0.15 && holdout.brier < 0.35, `holdout brier ${holdout.brier}`);
   assert.ok(Number.isFinite(predict(m1, samples.x[samples.x.length - 1])));
+
+  // 4. Daemon pure decisions: edge math, price cap, idempotency key, rounds parsing.
+  assert.equal(decideA(0.6, 0.5, 0.03), "UP");
+  assert.equal(decideA(0.4, 0.5, 0.03), "DOWN");
+  assert.equal(decideA(0.51, 0.5, 0.03), null);
+  assert.equal(decideB(true, "UP", 0.45, 0.48), "UP");
+  assert.equal(decideB(true, "UP", 0.55, 0.48), null); // all-in price too expensive
+  assert.equal(decideB(true, "DOWN", 0.55, 0.48), "DOWN"); // down side price = 1-0.55
+  assert.equal(decideB(false, null, 0.45, 0.48), null);
+  assert.equal(participationKey("123", "A"), "123-A");
+  const roundsFixture = join(dir0, "rounds-fixture.json");
+  writeFileSync(
+    roundsFixture,
+    JSON.stringify({
+      rounds: [{ roundId: 5, market: "mkt", status: "open", endTs: 1, winner: "yes" }],
+    }),
+  );
+  const parsed = readRoundsFile(roundsFixture);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].roundId, "5");
+  assert.equal(parsed[0].winner, "yes");
+  assert.deepEqual(readRoundsFile(join(dir0, "missing.json")), []);
 
   console.log(
     `checks ok: shield=${JSON.stringify(shieldTable(SHIELD_EXAMPLE).map((r) => r.protectPnl))} ` +
