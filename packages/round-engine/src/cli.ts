@@ -9,7 +9,7 @@
  *   node dist/src/cli.js recover-void <roundId>
  *   node dist/src/cli.js keeper       # long-running keeper
  */
-import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey } from "@solana/web3.js";
 import { Keeper } from "./keeper";
 import {
   MarketOps,
@@ -23,6 +23,7 @@ import { ManualTradeIntent, RoundRecord, Side, recompute, roundLabel } from "./r
 import {
   COLLATERAL_MINT,
   KEYPAIR_PATH,
+  createConnection,
   RPC_URL,
   SEED_RAW,
   STATE_DIR,
@@ -34,7 +35,7 @@ import {
 function readOnlyOps(): MarketOps {
   // A random key is never used to sign; it only satisfies the MarketOps shape
   // while readOnlyClient performs public RPC reads.
-  return new MarketOps(Keypair.generate(), new Connection(RPC_URL, "confirmed"));
+  return new MarketOps(Keypair.generate(), createConnection());
 }
 
 const VALUE_FLAGS = new Set(["--state", "--keypair", "--request-id"]);
@@ -491,7 +492,7 @@ async function main(): Promise<void> {
     flagValue(invocation.flags, "--state") ?? process.env.ODDSAY_STATE_DIR ?? undefined;
 
   if (cmd === "price") {
-    const snap = await new PythDevnetSource(new Connection(RPC_URL, "confirmed")).read();
+    const snap = await new PythDevnetSource(createConnection()).read();
     console.log(
       JSON.stringify(
         {
@@ -635,7 +636,7 @@ async function main(): Promise<void> {
 
   const ops = new MarketOps(
     loadKeypair(flagValue(invocation.flags, "--keypair") ?? KEYPAIR_PATH),
-    new Connection(RPC_URL, "confirmed"),
+    createConnection(),
   );
   if (cmd === "balances") {
     await ops.assertSixDecimalCollateral();
@@ -833,12 +834,7 @@ async function main(): Promise<void> {
       rec.voidRecoveryPending = true;
       store.save(rec);
     }
-    const keeper = new Keeper(
-      ops,
-      new PythDevnetSource(new Connection(RPC_URL, "confirmed")),
-      store,
-      {},
-    );
+    const keeper = new Keeper(ops, new PythDevnetSource(createConnection()), store, {});
     let result = await keeper.pass(undefined, roundId);
     if (result.conflicts.includes(roundId)) {
       // Retry once against the reloaded store; confirmed transactions are not

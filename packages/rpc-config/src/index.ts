@@ -152,6 +152,45 @@ function createTimeoutFetch(timeoutMs: number): typeof fetch {
 }
 
 /**
+ * Fetch wrapper that falls back to a second RPC endpoint when the primary
+ * answers 429 (rate-limited) or 5xx, or the request fails at the network
+ * level. The fallback receives the identical JSON-RPC body; only the URL
+ * and the auth headers differ (Helius carries its key in the URL query
+ * string, OrbitFlare in the x-api-key header). Any other primary response
+ * (including every 4xx except 429) is returned as-is, so a fallback never
+ * masks a real client error.
+ */
+function createFallbackFetch(
+  fallbackUrl: string,
+  fallbackHeaders: Record<string, string>,
+  timeoutMs: number,
+): typeof fetch {
+  const timeoutFetch = createTimeoutFetch(timeoutMs);
+  return async (input, init) => {
+    let primaryResponse: Response | null = null;
+    try {
+      primaryResponse = await timeoutFetch(input, init);
+    } catch {
+      // Network-level failure: go straight to the fallback.
+    }
+    if (primaryResponse && primaryResponse.status !== 429 && primaryResponse.status < 500) {
+      return primaryResponse;
+    }
+    const headers: Record<string, string> = {};
+    const incoming = init?.headers;
+    if (incoming instanceof Headers) {
+      incoming.forEach((value, key) => {
+        headers[key] = value;
+      });
+    } else if (incoming) {
+      Object.assign(headers, incoming);
+    }
+    Object.assign(headers, fallbackHeaders, { "content-type": "application/json" });
+    return timeoutFetch(fallbackUrl, { ...init, headers, body: init?.body });
+  };
+}
+
+/**
  * Creates a Solana Connection for the best available devnet RPC.
  *
  * RPC redirects are not followed, so OrbitFlare credentials cannot be
@@ -175,4 +214,31 @@ export function createRpcConnection(options: RpcConnectionOptions = {}): Connect
   };
 
   return new Connection(getRpcUrl(), config);
+}
+
+/**
+ * Creates a Solana Connection for the keeper: Helius is the primary devnet
+ * RPC (it serves the full transaction history the keeper's evidence
+ * recovery needs), and OrbitFlare is the automatic fallback when Helius
+ * answers 429/5xx or is unreachable. OrbitFlare rejects history methods
+ * (getSignaturesForAddress, getTransaction) with -32011, but those call
+ * sites already treat a failure as "no evidence found", so falling back
+ * keeps the open/settle loop alive instead of stalling the keeper.
+ * When ORBITFLARE_API_KEY is unset there is no fallback and this behaves
+ * like a plain Helius connection.
+ */
+export function createKeeperConnection(options: RpcConnectionOptions = {}): Connection {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+  const primaryUrl = getHeliusRpcUrl();
+  const fallbackApiKey = getOrbitflareApiKey();
+  const config: ConnectionConfig = {
+    commitment: options.commitment ?? "confirmed",
+    confirmTransactionInitialTimeout: timeoutMs,
+    httpHeaders: {},
+    fetch: fallbackApiKey
+      ? createFallbackFetch(ORBITFLARE_DEVNET_RPC, getOrbitflareHeaders(), timeoutMs)
+      : createTimeoutFetch(timeoutMs),
+  };
+
+  return new Connection(primaryUrl, config);
 }
