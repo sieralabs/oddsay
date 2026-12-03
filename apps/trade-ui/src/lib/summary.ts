@@ -60,7 +60,6 @@ export interface SummaryFactView {
 export interface SummaryResponse {
   mode: "ai" | "deterministic-fallback";
   model: string | null;
-  requestedModel: string;
   generatedAt: string;
   cacheTtlSeconds: number;
   cached: boolean;
@@ -298,7 +297,12 @@ async function collectFacts(
           roundId: settled.roundId,
           closesAt: iso(settled.endTs),
           status: settled.status,
-          winner: settled.winner ?? null,
+          winner:
+            settled.winner === "yes"
+              ? "UP"
+              : settled.winner === "no"
+                ? "DOWN"
+                : (settled.winner ?? null),
           open: settled.open?.price ?? null,
           close: settled.close?.price ?? null,
         }
@@ -369,7 +373,6 @@ function deterministicBrief(facts: SummaryFactView): BriefText {
 function responseBody(
   mode: SummaryResponse["mode"],
   model: string | null,
-  requestedModel: string,
   brief: BriefText,
   facts: SummaryFactView,
   sources: SummaryResponse["sources"],
@@ -378,7 +381,6 @@ function responseBody(
   return {
     mode,
     model,
-    requestedModel,
     generatedAt: new Date().toISOString(),
     cacheTtlSeconds: Math.round(SUMMARY_CACHE_TTL_MS / 1000),
     cached: false,
@@ -417,7 +419,6 @@ async function generateBrief(
     return responseBody(
       "deterministic-fallback",
       null,
-      requestedModel,
       deterministicBrief(facts),
       facts,
       sources,
@@ -444,14 +445,18 @@ async function generateBrief(
           {
             role: "system",
             content:
-              'You write terse read-only market digests for ODDSAY devnet. Use only numbers and facts in the supplied JSON. Never invent prices, probabilities, Perp Shield usage, oracle evidence, or financial advice. Never recommend buying or selling. Return only JSON: {"headline": string, "points": string[]} with 3-5 concise factual points. Write for humans: convert ISO timestamps to HH:mm UTC, format prices as $ with 2-4 decimals, round percentages to 2 decimals, and never expose raw field names such as priceStr, publishTime, strikeVsSpot, volumeMusdc, roundsShown, or pendingOrMissingClose.',
+              'You write terse read-only market digests for ODDSAY devnet. Use only numbers and facts in the supplied JSON. Never invent prices, probabilities, Perp Shield usage, oracle evidence, or financial advice. Never recommend buying or selling. Return only JSON: {"headline": string, "points": string[]} with 3-5 concise factual points. Always phrase price comparison as "Latest spot ($X) is $D (P%) above/below strike ($Y)" matching facts.strikeVsSpot.direction (never reverse spot and strike). Refer to winning outcomes strictly as UP or DOWN (never Yes or No). Write for humans: convert ISO timestamps to HH:mm UTC, format prices as $ with 2-4 decimals, round percentages to 2 decimals, and never expose internal model names or raw field names such as priceStr, publishTime, strikeVsSpot, volumeMusdc, roundsShown, or pendingOrMissingClose.',
           },
           {
             role: "user",
             content: JSON.stringify({
               facts,
+              spotSummary:
+                facts.spot && facts.activeRound?.strike && facts.strikeVsSpot
+                  ? `Latest spot (${money(facts.spot.priceStr)}) is ${money(Math.abs(facts.strikeVsSpot.absolute))} (${Math.abs(facts.strikeVsSpot.pct).toFixed(2)}%) ${facts.strikeVsSpot.direction} strike (${money(facts.activeRound.strike)}).`
+                  : null,
               instruction:
-                "Summarize active round, strike versus latest spot, latest evidence-complete settlement, devnet activity, and explicitly state unavailable telemetry.",
+                "Summarize active round, spot versus strike matching spotSummary direction exactly, latest evidence-complete settlement (UP/DOWN), devnet activity, and explicitly state unavailable telemetry.",
             }),
           },
         ],
@@ -459,7 +464,7 @@ async function generateBrief(
       cache: "no-store",
       signal: AbortSignal.timeout(META_TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`Meta Model API returned HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`AI digest service returned HTTP ${res.status}`);
     const payload = (await res.json()) as unknown;
     const choice = isObj(payload) && Array.isArray(payload.choices) ? payload.choices[0] : null;
     const message = isObj(choice) && isObj(choice.message) ? choice.message : null;
@@ -472,10 +477,10 @@ async function generateBrief(
         ? raw
         : "";
     const parsed = parseModelBrief(content);
-    if (!parsed) throw new Error("Meta Model API returned an unparseable brief");
-    return responseBody("ai", requestedModel, requestedModel, parsed, facts, sources);
+    if (!parsed) throw new Error("AI digest service returned an unparseable brief");
+    return responseBody("ai", "ai-brief", parsed, facts, sources);
   } catch (err) {
-    return fallback("Muse Spark unavailable", err);
+    return fallback("AI digest unavailable", err);
   }
 }
 

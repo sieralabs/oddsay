@@ -2138,7 +2138,6 @@ export default function TradeApp() {
                     loading={updatedAt === null && pollError === null}
                     onPrefill={onPrefill}
                   />
-                  <AiMarketBrief />
                 </div>
               </div>
             </div>
@@ -2186,6 +2185,10 @@ export default function TradeApp() {
                 receipts={receipts}
                 onClaim={claim}
               />
+            </div>
+
+            <div className="brief-full-row">
+              <AiMarketBrief />
             </div>
 
             <div id="replay-panel" className="cockpit cockpit-secondary">

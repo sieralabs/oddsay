@@ -11,7 +11,7 @@ function timeLabel(iso: string): string {
   return Number.isNaN(d.getTime()) ? "unknown time" : d.toISOString().slice(11, 19) + " UTC";
 }
 
-/** Read-only Meta Muse Spark digest; additive context, never a trading control. */
+/** Read-only AI market digest; additive context, never a trading control. */
 export default function AiMarketBrief() {
   const [brief, setBrief] = useState<SummaryResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -55,9 +55,9 @@ export default function AiMarketBrief() {
         <div className="card-title" id="ai-market-brief-title">
           AI Market Brief
           <span className={`badge ${brief ? (ai ? "live" : "replay") : "net"}`}>
-            {brief ? (ai ? (brief.model ?? "Muse Spark") : "Deterministic fallback") : "Preparing"}
+            {brief ? (ai ? "Live brief" : "Fallback") : "Preparing"}
           </span>
-          <span className="badge net">Meta Muse Spark · Read-only</span>
+          <span className="badge net">Read-only</span>
         </div>
         <button
           type="button"
