@@ -15,12 +15,19 @@
  * that is guaranteed to fail.
  */
 import { PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
+import bs58 from "bs58";
 import type { InjectedSolanaProvider } from "./solana-wallets";
 
 const PROJECT_ID = process.env.NEXT_PUBLIC_REOWN_PROJECT_ID || "";
 
 /** Solana devnet genesis hash — the CAIP-2 chain id suffix for devnet. */
 export const SOLANA_DEVNET_CAIP2 = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+/**
+ * Canonical CAIP-2 devnet id: chain references are limited to 32 characters,
+ * so the strict form is the first 32 of the genesis hash. Wallets diverge on
+ * which form they accept, so both are offered as optional chains.
+ */
+export const SOLANA_DEVNET_CAIP2_SHORT = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xq";
 const SOLANA_METHODS = [
   "solana_signTransaction",
   "solana_signAllTransactions",
@@ -123,6 +130,38 @@ function sessionAccount(session: SolanaSession | undefined): PublicKey | null {
   return null;
 }
 
+function messageBytes(tx: Transaction | VersionedTransaction): Uint8Array {
+  return tx instanceof VersionedTransaction ? tx.message.serialize() : tx.serializeMessage();
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/**
+ * Apply a bare wallet signature to OUR original transaction. Transaction
+ * intent is preserved by construction: the bytes being signed never leave
+ * this function, the wallet only contributes the signature over them.
+ */
+function insertSignature<T extends Transaction | VersionedTransaction>(
+  tx: T,
+  signer: PublicKey,
+  signature: Uint8Array,
+): T {
+  if (tx instanceof VersionedTransaction) {
+    const idx = tx.message.staticAccountKeys.findIndex((k) => k.equals(signer));
+    if (idx < 0 || idx >= tx.signatures.length) {
+      throw new Error("signer is not a required signer of this transaction");
+    }
+    tx.signatures[idx] = signature;
+    return tx;
+  }
+  tx.addSignature(signer, Buffer.from(signature));
+  return tx;
+}
+
 function serializeForWallet(tx: Transaction | VersionedTransaction): string {
   if (tx instanceof VersionedTransaction) {
     return base64Encode(tx.serialize());
@@ -171,16 +210,27 @@ function makeAdapter(p: any, pubkey: PublicKey, onDisconnect: () => void): Injec
       )) as { signature?: string; transaction?: string } | string;
       // Wallets diverge here: most return the signed transaction base64 in
       // `transaction`; some return only `{ signature }`; a few return a bare
-      // base64 string. Only a full signed transaction can be reconstructed —
-      // a lone signature cannot be reinserted into a versioned message
-      // faithfully, so that shape is rejected loudly rather than guessed at.
-      if (typeof result === "string") {
-        return rebuildSigned(tx, result);
+      // base64 string.
+      const signedB64 = typeof result === "string" ? result : result?.transaction;
+      if (typeof signedB64 === "string" && signedB64) {
+        const signed = rebuildSigned(tx, signedB64);
+        // A relay must not be able to substitute a different transaction for
+        // the one this app constructed: the signed message bytes have to
+        // match the request exactly, only signatures may differ.
+        if (!bytesEqual(messageBytes(tx), messageBytes(signed))) {
+          throw new Error("wallet returned a different transaction than requested");
+        }
+        return signed;
       }
-      if (result && typeof result.transaction === "string") {
-        return rebuildSigned(tx, result.transaction);
+      if (
+        typeof result === "object" &&
+        result &&
+        typeof result.signature === "string" &&
+        result.signature
+      ) {
+        return insertSignature(tx, pubkey, bs58.decode(result.signature));
       }
-      throw new Error("wallet returned a signature-only response, which is not supported");
+      throw new Error("wallet returned neither a signed transaction nor a signature");
     },
     async signAllTransactions<T extends Transaction | VersionedTransaction>(
       txs: T[],
@@ -208,7 +258,10 @@ function makeAdapter(p: any, pubkey: PublicKey, onDisconnect: () => void): Injec
   p.on("session_update", (args: unknown) => {
     const namespaces = (args as { params?: { namespaces?: SolanaSession["namespaces"] } })?.params
       ?.namespaces;
-    if (!sessionAccount({ namespaces })) handleSessionDelete();
+    const next = sessionAccount({ namespaces });
+    // The app must never keep displaying or transacting for an identity the
+    // session no longer authorizes: any account drift retires the session.
+    if (!next || !next.equals(pubkey)) handleSessionDelete();
   });
   return adapter;
 }
@@ -230,16 +283,35 @@ export async function connectWalletConnect(): Promise<WalletConnectSession> {
       // best effort; connect() below re-establishes either way
     }
   }
+  // p.connect() only settles on approval or wallet-side rejection — closing
+  // the QR modal manually leaves it pending forever (and every connect button
+  // disabled behind it). Racing it against the modal's own open->closed
+  // transition turns that gesture into a clean cancellation.
+  let unsubscribeModal: (() => void) | undefined;
+  let wasOpen = false;
+  const modalClosed = new Promise<never>((_, reject) => {
+    unsubscribeModal = modal?.subscribeModal?.((state: { open?: boolean }) => {
+      if (state.open) {
+        wasOpen = true;
+      } else if (wasOpen) {
+        reject(new Error("Connection cancelled"));
+      }
+    });
+  });
   try {
-    const session = (await p.connect({
-      optionalNamespaces: {
-        solana: {
-          chains: [SOLANA_DEVNET_CAIP2],
-          methods: [...SOLANA_METHODS],
-          events: [],
+    const session = (await Promise.race([
+      p.connect({
+        optionalNamespaces: {
+          solana: {
+            chains: [SOLANA_DEVNET_CAIP2, SOLANA_DEVNET_CAIP2_SHORT],
+            methods: [...SOLANA_METHODS],
+            events: [],
+          },
         },
-      },
-    })) as SolanaSession | undefined;
+      }),
+      modalClosed,
+    ])) as SolanaSession | undefined;
+    unsubscribeModal?.();
     modal?.closeModal();
     const pk = sessionAccount(session ?? p.session);
     if (!pk) throw new Error("No Solana account was approved.");
@@ -250,6 +322,7 @@ export async function connectWalletConnect(): Promise<WalletConnectSession> {
     }
     return { provider: makeAdapter(p, pk, () => {}), publicKey: pk };
   } catch (e) {
+    unsubscribeModal?.();
     modal?.closeModal();
     const msg = e instanceof Error ? e.message : String(e);
     if (/user rejected|user declined|cancelled|canceled|rejected/i.test(msg)) {
