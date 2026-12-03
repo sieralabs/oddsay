@@ -266,6 +266,9 @@ export default function PerpShieldPanel({
               </div>
               <pre className="table-pre">{standbyTable}</pre>
               <div className="cockpit-cta-dock">
+                <div className="shield-payoff-summary">
+                  Example hedge: fixed upfront mUSDC cost → 1.00 mUSDC payout per winning ticket
+                </div>
                 <button type="button" className="primary" disabled>
                   Size this trade in the live round
                 </button>
@@ -335,6 +338,15 @@ export default function PerpShieldPanel({
           {table && <pre className="table-pre">{table.text}</pre>}
 
           <div className="cockpit-cta-dock">
+            <div className="shield-payoff-summary">
+              Pay <strong>{(shield.exactGrossMicro / 1e6).toFixed(2)} mUSDC</strong> → Collect{" "}
+              <strong>{shield.maxPayout.toFixed(2)} mUSDC</strong> (
+              {shield.exactGrossMicro > 0
+                ? `+${(((shield.maxPayout - shield.exactGrossMicro / 1e6) / (shield.exactGrossMicro / 1e6)) * 100).toFixed(0)}%`
+                : "0%"}{" "}
+              max) if SOL {side === "DOWN" ? "<" : "≥"} $
+              {(strikeNum ?? (Number(entry) || 0)).toFixed(2)}
+            </div>
             <button
               type="button"
               className="primary"

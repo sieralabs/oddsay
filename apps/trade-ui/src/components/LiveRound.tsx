@@ -10,7 +10,7 @@ import { minOutput } from "@/lib/kit/pm-amm-helpers";
 import { quoteBothSides } from "@/lib/quote";
 import { formatCountdown, formatMusdc, roundWindowLabel } from "@/lib/rounds";
 import { DEFAULT_SLIPPAGE_BPS, MICROS, ROUND_SECS } from "@/lib/config";
-import type { RoundView } from "@/lib/views";
+import type { PythSpot, RoundView } from "@/lib/views";
 
 export interface LiveRoundProps {
   round: RoundView | null;
@@ -19,6 +19,8 @@ export interface LiveRoundProps {
   nowSecs: number;
   /** Pyth open price (strike) for the round, from the operator records, if published. */
   strike: string | null;
+  /** Latest on-chain Pyth SOL/USD spot price from /api/spot. */
+  spot?: PythSpot | null;
   amountStr: string;
   onAmountChange: (v: string) => void;
   /** Exact token guard set by Perp Shield; null = default 1% slippage bound. */
@@ -35,6 +37,7 @@ export default function LiveRound({
   roundWindow,
   nowSecs,
   strike,
+  spot = null,
   amountStr,
   onAmountChange,
   minTokensGuard,
@@ -62,6 +65,14 @@ export default function LiveRound({
   );
   const upPct = round ? Math.min(100, Math.max(0, round.state.price * 100)) : 50;
   const downPct = 100 - upPct;
+  const strikeNum = strike ? Number(strike) : null;
+  const spotDelta =
+    spot && strikeNum !== null && Number.isFinite(strikeNum) ? spot.price - strikeNum : null;
+  const stakeMusdc = Number.isFinite(amountMicro) && amountMicro > 0 ? amountMicro / 1e6 : 0;
+  const upPayout = quotes ? quotes.up.out / 1e6 : 0;
+  const downPayout = quotes ? quotes.down.out / 1e6 : 0;
+  const upMult = stakeMusdc > 0 && upPayout > 0 ? upPayout / stakeMusdc : null;
+  const downMult = stakeMusdc > 0 && downPayout > 0 ? downPayout / stakeMusdc : null;
 
   return (
     <section className="card card-featured" aria-label="Live round">
@@ -74,7 +85,7 @@ export default function LiveRound({
           {round ? (round.oddsayRound ? "UP ≥ Strike" : "Custom Market") : "900s Epoch"}
         </span>
       </div>
-      <div className="grid trio">
+      <div className="grid quad live-metrics-quad">
         <div className="stat-tile">
           <div className="label">Window</div>
           <div className="value">
@@ -86,7 +97,25 @@ export default function LiveRound({
         <div className="stat-tile">
           <div className="label">Strike (Pyth open)</div>
           <div className="value">
-            {strike ? `$${strike}` : <span className="pending">awaiting open evidence</span>}
+            {strike ? `$${strike}` : <span className="pending">awaiting open</span>}
+          </div>
+        </div>
+        <div className="stat-tile">
+          <div className="label">Pyth spot (live)</div>
+          <div className="value">
+            {spot ? (
+              <>
+                <span>${spot.price.toFixed(4)}</span>
+                {spotDelta !== null && (
+                  <span className={`spot-delta ${spotDelta >= 0 ? "up" : "down"}`}>
+                    {spotDelta >= 0 ? "+" : ""}
+                    {spotDelta.toFixed(3)} · {spotDelta >= 0 ? "UP leading" : "DOWN leading"}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="pending">Syncing spot…</span>
+            )}
           </div>
         </div>
         <div className="stat-tile">
@@ -256,6 +285,28 @@ export default function LiveRound({
       )}
 
       <div className="cockpit-cta-dock">
+        {round && quotes && upMult !== null && downMult !== null ? (
+          <div className="bet-payoff-grid" aria-label="Expected payout summary">
+            <div className="bet-payoff-chip up">
+              <span className="bet-payoff-mult">{upMult.toFixed(2)}x</span>
+              <span className="bet-payoff-detail">
+                Win ${upPayout.toFixed(2)} ({upPayout - stakeMusdc >= 0 ? "+" : ""}$
+                {(upPayout - stakeMusdc).toFixed(2)} net)
+              </span>
+            </div>
+            <div className="bet-payoff-chip down">
+              <span className="bet-payoff-mult">{downMult.toFixed(2)}x</span>
+              <span className="bet-payoff-detail">
+                Win ${downPayout.toFixed(2)} ({downPayout - stakeMusdc >= 0 ? "+" : ""}$
+                {(downPayout - stakeMusdc).toFixed(2)} net)
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="bet-payoff-standby">
+            1.00 mUSDC payout per winning ticket · 2% fee included upfront · 0% claim fee
+          </div>
+        )}
         <div className="buy-row">
           <button
             type="button"

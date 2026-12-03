@@ -55,3 +55,24 @@ export interface ClaimablePosition {
   payoutMusdc: number;
   oddsayRound: boolean;
 }
+
+/** Live on-chain Pyth spot snapshot. */
+export interface PythSpot {
+  price: number;
+  priceStr: string;
+  conf: number;
+  publishTime: number;
+  account: string;
+}
+
+/** An active ticket holding in a live or awaiting-resolution round. */
+export interface HeldPosition {
+  pda: string;
+  marketId: number;
+  startTs: number;
+  endTs: number;
+  side: "UP" | "DOWN";
+  tickets: number;
+  maxPayoutMusdc: number;
+  oddsayRound: boolean;
+}

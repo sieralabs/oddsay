@@ -1,14 +1,17 @@
 "use client";
 /**
- * Claim panel: resolved rounds where this wallet holds winning tickets.
- * A winning token claims 1.000000 mUSDC; claims carry no protocol fee.
+ * Claim & active positions panel: shows claimable winning tickets from resolved
+ * rounds (1.000000 mUSDC, 0% fee) AND active open tickets held in live rounds.
  */
 import { roundWindowLabel } from "@/lib/rounds";
 import { solscanTx } from "@/lib/receipt";
-import type { ClaimablePosition, TxReceipt } from "@/lib/views";
+import type { ClaimablePosition, HeldPosition, TxReceipt } from "@/lib/views";
 
 export interface ClaimPanelProps {
   positions: ClaimablePosition[];
+  heldPositions?: HeldPosition[];
+  spotPrice?: number | null;
+  activeStrike?: number | null;
   /** idle = wallet/devnet read pending, scanning = read in flight, ok = done */
   scanState: "idle" | "scanning" | "ok";
   busyPda: string | null;
@@ -20,6 +23,9 @@ export interface ClaimPanelProps {
 
 export default function ClaimPanel({
   positions,
+  heldPositions = [],
+  spotPrice = null,
+  activeStrike = null,
   scanState,
   busyPda,
   disabled = false,
@@ -28,17 +34,18 @@ export default function ClaimPanel({
   onClaim,
 }: ClaimPanelProps) {
   const claimReceipts = receipts.filter((r) => r.kind === "claim");
+  const hasAnything = positions.length > 0 || heldPositions.length > 0;
   return (
     <section className="card" aria-label="Claim winnings">
       <div className="card-title">
-        Claim winnings <span className="badge live">LIVE</span>
+        Positions &amp; Claim winnings <span className="badge live">LIVE</span>
       </div>
-      {positions.length === 0 ? (
+      {!hasAnything ? (
         <div className="claim-standby">
           <div className="claim-empty">
             {scanState !== "ok"
-              ? "Checking devnet for your winning positions…"
-              : "No claimable tickets yet — buy UP or DOWN in a live round and claim here once resolved."}
+              ? "Checking devnet for your positions…"
+              : "No open or claimable tickets yet — buy UP or DOWN in the live round above."}
           </div>
           <div className="grid trio claim-rules">
             <div className="stat-tile">
@@ -51,35 +58,71 @@ export default function ClaimPanel({
             </div>
             <div className="stat-tile">
               <div className="label">Tie rule</div>
-              <div className="value">≥ Open → UP</div>
+              <div className="value">&ge; Open &rarr; UP</div>
             </div>
           </div>
         </div>
       ) : (
-        <ul className="claim-list">
-          {positions.map((p) => (
-            <li key={p.pda} className="claim-row">
-              <div>
-                <div className="value">
-                  {p.tickets.toFixed(6)} {p.side} won
-                  {p.oddsayRound ? "" : " (direct-link market)"}
-                </div>
-                <div className="muted">
-                  {roundWindowLabel(p.startTs, p.endTs)} · expected payout{" "}
-                  {p.payoutMusdc.toFixed(2)} mUSDC
-                </div>
-              </div>
-              <button
-                type="button"
-                className="primary"
-                disabled={busyPda !== null || disabled}
-                onClick={() => onClaim(p)}
-              >
-                {busyPda === p.pda ? "Claiming…" : "Claim"}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="positions-stack">
+          {positions.length > 0 && (
+            <ul className="claim-list">
+              {positions.map((p) => (
+                <li key={p.pda} className="claim-row">
+                  <div>
+                    <div className="value">
+                      {p.tickets.toFixed(6)} {p.side} won
+                      {p.oddsayRound ? "" : " (direct-link market)"}
+                    </div>
+                    <div className="muted">
+                      {roundWindowLabel(p.startTs, p.endTs)} · expected payout{" "}
+                      {p.payoutMusdc.toFixed(2)} mUSDC
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busyPda !== null || disabled}
+                    onClick={() => onClaim(p)}
+                  >
+                    {busyPda === p.pda ? "Claiming…" : "Claim"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {heldPositions.length > 0 && (
+            <ul className="held-list" aria-label="Active open tickets">
+              {heldPositions.map((h) => {
+                const itm =
+                  spotPrice !== null && activeStrike !== null && Number.isFinite(activeStrike)
+                    ? h.side === "UP"
+                      ? spotPrice >= activeStrike
+                      : spotPrice < activeStrike
+                    : null;
+                return (
+                  <li key={`${h.pda}-${h.side}`} className="claim-row held-row">
+                    <div>
+                      <div className="value">
+                        {h.tickets.toFixed(6)} {h.side} held (live)
+                        {itm !== null && (
+                          <span className={`itm-badge ${itm ? "itm" : "otm"}`}>
+                            {itm ? "IN THE MONEY" : "OUT OF THE MONEY"}
+                          </span>
+                        )}
+                      </div>
+                      <div className="muted">
+                        {roundWindowLabel(h.startTs, h.endTs)} · max payout{" "}
+                        {h.maxPayoutMusdc.toFixed(2)} mUSDC if {h.side} wins · awaiting round close
+                      </div>
+                    </div>
+                    <span className="badge sim">AWAITING CLOSE</span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       )}
       {error && <div className="error-text">{error}</div>}
       {claimReceipts.map((r) => (

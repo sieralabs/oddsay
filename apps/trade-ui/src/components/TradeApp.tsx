@@ -51,7 +51,7 @@ import {
 } from "@/lib/rounds";
 import { trustedOpenEvidenceFor, type RoundsResponse } from "@/lib/replay";
 import { receiptFromWalletDeltas, transactionTokenDeltas } from "@/lib/receipt";
-import type { ClaimablePosition, RoundView, TxReceipt } from "@/lib/views";
+import type { ClaimablePosition, HeldPosition, PythSpot, RoundView, TxReceipt } from "@/lib/views";
 import type { ShieldPrefill } from "@/components/PerpShieldPanel";
 import WalletBar from "@/components/WalletBar";
 import MarketSelector from "@/components/MarketSelector";
@@ -291,6 +291,7 @@ async function fetchWalletPositions(
   readClient: PmAmmClient,
 ): Promise<{
   positions: ClaimablePosition[];
+  heldPositions: HeldPosition[];
   hasHeldPositions: boolean;
   unclassifiedTokenCount: number;
   heldForDebug: Array<[string, number]>;
@@ -323,6 +324,7 @@ async function fetchWalletPositions(
   const verifiedPositionMints = new Set<string>();
   const knownLosingMints = new Set<string>();
   const positions: ClaimablePosition[] = [];
+  const heldPositions: HeldPosition[] = [];
   for (const v of rounds) {
     const pda = new PublicKey(v.pda);
     const yesMint58 = readClient.yesMint(pda).toBase58();
@@ -355,10 +357,38 @@ async function fetchWalletPositions(
     } else {
       verifiedPositionMints.add(yesMint58);
       verifiedPositionMints.add(noMint58);
+      const yesAta = getAssociatedTokenAddressSync(readClient.yesMint(pda), owner).toBase58();
+      const noAta = getAssociatedTokenAddressSync(readClient.noMint(pda), owner).toBase58();
+      const upTickets = byAccountUi.get(yesAta) ?? 0;
+      const downTickets = byAccountUi.get(noAta) ?? 0;
+      if (upTickets > 0) {
+        heldPositions.push({
+          pda: v.pda,
+          marketId: v.marketId,
+          startTs: v.startTs,
+          endTs: v.endTs,
+          side: "UP",
+          tickets: upTickets,
+          maxPayoutMusdc: round6(upTickets * TICKET_PAYOUT_MUSDC),
+          oddsayRound: v.oddsayRound,
+        });
+      }
+      if (downTickets > 0) {
+        heldPositions.push({
+          pda: v.pda,
+          marketId: v.marketId,
+          startTs: v.startTs,
+          endTs: v.endTs,
+          side: "DOWN",
+          tickets: downTickets,
+          maxPayoutMusdc: round6(downTickets * TICKET_PAYOUT_MUSDC),
+          oddsayRound: v.oddsayRound,
+        });
+      }
     }
   }
 
-  let hasHeldPositions = positions.length > 0;
+  let hasHeldPositions = positions.length > 0 || heldPositions.length > 0;
   if (!hasHeldPositions) {
     for (const mint of verifiedPositionMints) {
       if ((byMintRaw.get(mint) ?? 0n) > 0n) {
@@ -383,6 +413,7 @@ async function fetchWalletPositions(
 
   return {
     positions,
+    heldPositions,
     hasHeldPositions,
     unclassifiedTokenCount,
     heldForDebug: [...byMintUi.entries()].map(([m, n]) => [m.slice(0, 8), n]),
@@ -675,6 +706,9 @@ export default function TradeApp() {
   } | null>(null);
   const [receipts, setReceipts] = useState<TxReceipt[]>([]);
   const [claimable, setClaimable] = useState<ClaimablePosition[]>([]);
+  const [heldPositions, setHeldPositions] = useState<HeldPosition[]>([]);
+  const [spot, setSpot] = useState<PythSpot | null>(null);
+  const [quickstartOpen, setQuickstartOpen] = useState(false);
   const [hasHeldPositions, setHasHeldPositions] = useState(false);
   const [unclassifiedTokenCount, setUnclassifiedTokenCount] = useState(0);
   const [claimScanState, setClaimScanState] = useState<"idle" | "scanning" | "ok">("idle");
@@ -741,6 +775,7 @@ export default function TradeApp() {
     walletRefreshNeeded.current = false;
     setReconciliationPending(false);
     setClaimable([]);
+    setHeldPositions([]);
     setHasHeldPositions(false);
     setUnclassifiedTokenCount(0);
     setClaimScanState("idle");
@@ -772,12 +807,14 @@ export default function TradeApp() {
         setClaimScanState("scanning");
         const {
           positions,
+          heldPositions: activeHeld,
           hasHeldPositions: held,
           unclassifiedTokenCount: unclassified,
           heldForDebug,
         } = await fetchWalletPositions(connection, walletAtStart, allViews, readClient);
         if (!isCurrent()) return;
         setClaimable(positions);
+        setHeldPositions(activeHeld);
         setHasHeldPositions(held);
         setUnclassifiedTokenCount(unclassified);
         setClaimScanState("ok");
@@ -879,6 +916,33 @@ export default function TradeApp() {
       polling.current = false;
     }
   }, [readClient, override, scanClaimable, refreshWallet]);
+
+  useEffect(() => {
+    try {
+      setQuickstartOpen(localStorage.getItem("oddsay-quickstart-dismissed") !== "1");
+    } catch {
+      setQuickstartOpen(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadSpot = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void fetch("/api/spot", { cache: "no-store" })
+        .then((r) => (r.ok ? (r.json() as Promise<PythSpot>) : null))
+        .then((data) => {
+          if (active && data && typeof data.price === "number") setSpot(data);
+        })
+        .catch(() => {});
+    };
+    loadSpot();
+    const spotTimer = setInterval(loadSpot, 5_000);
+    return () => {
+      active = false;
+      clearInterval(spotTimer);
+    };
+  }, []);
 
   useEffect(() => {
     poll();
@@ -1858,6 +1922,39 @@ export default function TradeApp() {
             </div>
           </div>
           <div className="ws-body">
+            {quickstartOpen && (
+              <div className="quickstart-strip" aria-label="3-step quickstart guide">
+                <div className="quickstart-steps">
+                  <span className="quickstart-step">
+                    <strong>1. Wallet &amp; Devnet Credits</strong> — Auto-burner ready with 1,000
+                    mUSDC (or connect Solflare / Phantom).
+                  </span>
+                  <span className="quickstart-step">
+                    <strong>2. Spot vs Strike</strong> — Compare live Pyth Spot against Strike,
+                    enter stake or Perp Shield, click <strong>Buy UP / DOWN</strong>.
+                  </span>
+                  <span className="quickstart-step">
+                    <strong>3. Collect 1.00 mUSDC / win</strong> — Claim winning tickets with 0% fee
+                    after the 15m close.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="ghost quickstart-close"
+                  onClick={() => {
+                    setQuickstartOpen(false);
+                    try {
+                      localStorage.setItem("oddsay-quickstart-dismissed", "1");
+                    } catch {
+                      // ignore storage errors
+                    }
+                  }}
+                >
+                  Hide guide
+                </button>
+              </div>
+            )}
+
             {overridePda &&
               activeRound &&
               activeRound.pda === overridePda &&
@@ -2007,6 +2104,7 @@ export default function TradeApp() {
                     roundWindow={roundWindow}
                     nowSecs={nowSecs}
                     strike={strike}
+                    spot={spot}
                     amountStr={amountStr}
                     onAmountChange={onAmountChange}
                     minTokensGuard={activeGuard}
@@ -2059,6 +2157,9 @@ export default function TradeApp() {
             <div id="claim-panel" className="claim-full-row">
               <ClaimPanel
                 positions={claimable}
+                heldPositions={heldPositions}
+                spotPrice={spot?.price ?? null}
+                activeStrike={strike ? Number(strike) : null}
                 scanState={claimScanState}
                 busyPda={claimBusy}
                 disabled={
