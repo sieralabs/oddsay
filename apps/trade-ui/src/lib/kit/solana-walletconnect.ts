@@ -21,11 +21,17 @@ import type { InjectedSolanaProvider } from "./solana-wallets";
 const PROJECT_ID = process.env.NEXT_PUBLIC_REOWN_PROJECT_ID || "";
 
 /** Solana devnet genesis hash — the CAIP-2 chain id suffix for devnet. */
+/**
+ * Full genesis-hash form. NOT a valid CAIP-2 identifier (references cap at 32
+ * chars) — never offered to wallets; retained only because devnet tooling and
+ * documentation habitually display the full hash.
+ */
 export const SOLANA_DEVNET_CAIP2 = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 /**
  * Canonical CAIP-2 devnet id: chain references are limited to 32 characters,
- * so the strict form is the first 32 of the genesis hash. Wallets diverge on
- * which form they accept, so both are offered as optional chains.
+ * so the only spec-valid form is the first 32 of the genesis hash. The full
+ * 44-char hash is not a valid CAIP-2 reference; offering it could make a
+ * strictly validating wallet reject the whole session proposal.
  */
 export const SOLANA_DEVNET_CAIP2_SHORT = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
 const SOLANA_METHODS = [
@@ -69,7 +75,7 @@ const DEVNET_GENESIS_REF_SHORT = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
 export function parseCaip10Account(account: string): PublicKey | null {
   const parts = account.split(":");
   if (parts.length !== 3 || parts[0] !== "solana") return null;
-  if (parts[1] !== DEVNET_GENESIS_REF && parts[1] !== DEVNET_GENESIS_REF_SHORT) return null;
+  if (parts[1] !== DEVNET_GENESIS_REF_SHORT) return null;
   try {
     return new PublicKey(parts[2]);
   } catch {
@@ -109,6 +115,11 @@ async function init(): Promise<any> {
       });
       return provider;
     })();
+    // A rejected init (failed dynamic import, relay unreachable) must not be
+    // cached forever: clear it so the next attempt retries from scratch.
+    initPromise.catch(() => {
+      if (!provider) initPromise = null;
+    });
   }
   return initPromise;
 }
@@ -312,7 +323,7 @@ export async function connectWalletConnect(): Promise<WalletConnectSession> {
       p.connect({
         optionalNamespaces: {
           solana: {
-            chains: [SOLANA_DEVNET_CAIP2, SOLANA_DEVNET_CAIP2_SHORT],
+            chains: [SOLANA_DEVNET_CAIP2_SHORT],
             methods: [...SOLANA_METHODS],
             events: [],
           },

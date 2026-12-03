@@ -389,12 +389,16 @@ test("walletAvatarGradient returns deterministic duotone gradient", () => {
   );
 });
 
-test("parseCaip10Account parses solana devnet CAIP-10 accounts", () => {
+test("parseCaip10Account parses canonical solana devnet CAIP-10 accounts", () => {
   const pubkey = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
-  const parsed = parseCaip10Account(
-    "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG:" + pubkey,
-  );
+  const parsed = parseCaip10Account("solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1:" + pubkey);
   assert.equal(parsed?.toBase58(), pubkey);
+  // The full 44-char genesis hash is not a valid CAIP-2 reference and must be
+  // rejected, as must any other chain.
+  assert.equal(
+    parseCaip10Account("solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG:" + pubkey),
+    null,
+  );
 });
 
 test("parseCaip10Account rejects malformed or non-solana accounts", () => {
