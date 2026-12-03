@@ -1564,7 +1564,7 @@ export default function TradeApp() {
       actionLabel: string,
       applySwitch: () => void,
       options?: { allowPositions?: boolean },
-    ) => {
+    ): Promise<boolean> => {
       const allowPositions = options?.allowPositions === true;
       if (
         !publicKey ||
@@ -1576,7 +1576,7 @@ export default function TradeApp() {
         uncertainTx !== null ||
         (!allowPositions && (claimable.length > 0 || hasHeldPositions))
       ) {
-        return;
+        return false;
       }
       const walletAtStart = publicKey;
       const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
@@ -1592,18 +1592,18 @@ export default function TradeApp() {
         setResetError(
           `Could not take the wallet lock: ${e instanceof Error ? e.message : String(e)}`,
         );
-        return;
+        return false;
       }
       try {
         if (!isCurrentWallet() || !isWalletStored(walletAtStart.toBase58(), "oddsay-burner")) {
           setResetError("Wallet changed in another tab; retry on the active wallet.");
-          return;
+          return false;
         }
         const existingUncertain = readUncertainTx(walletAtStart.toBase58());
         if (existingUncertain !== null) {
           setUncertainTx(existingUncertain);
           setResetError(`Verify pending transaction recovery before ${actionLabel}.`);
-          return;
+          return false;
         }
         const fresh = await fetchWalletPositions(
           connection,
@@ -1616,11 +1616,13 @@ export default function TradeApp() {
           setClaimable(fresh.positions);
           setHasHeldPositions(true);
           setResetError(`Cannot ${actionLabel} while active or claimable positions remain.`);
-          return;
+          return false;
         }
         applySwitch();
+        return true;
       } catch (e) {
         setResetError(`Could not ${actionLabel}: ${e instanceof Error ? e.message : String(e)}`);
+        return false;
       } finally {
         releaseLock();
         walletMutationBusy.current = false;
@@ -2024,10 +2026,6 @@ export default function TradeApp() {
                     updatedAt={updatedAt}
                   />
                 </div>
-
-                {receipts.map((r) => (
-                  <ReceiptCard key={r.signature} receipt={r} />
-                ))}
               </div>
 
               <div className="cockpit-side">
@@ -2041,6 +2039,22 @@ export default function TradeApp() {
                 </div>
               </div>
             </div>
+
+            {receipts.length > 0 && (
+              <div className="receipts-full-row" aria-label="Transaction receipts">
+                <ReceiptCard receipt={receipts[0]} />
+                {receipts.length > 1 && (
+                  <details className="receipt-history">
+                    <summary>Earlier transaction receipts ({receipts.length - 1})</summary>
+                    <div className="receipt-history-list">
+                      {receipts.slice(1).map((r) => (
+                        <ReceiptCard key={r.signature} receipt={r} />
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+            )}
 
             <div id="claim-panel" className="claim-full-row">
               <ClaimPanel
