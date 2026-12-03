@@ -55,6 +55,13 @@ class FakePyth {
   close?: PriceEvidence;
   openCalls = 0;
   closeCalls = 0;
+  /** Staleness-gate probe: fresh unless a test pins a stale publish time. */
+  latestPublishTime?: number;
+  async read(): Promise<{ publishTime: number }> {
+    return {
+      publishTime: this.latestPublishTime ?? this.open?.publishTime ?? Number.MAX_SAFE_INTEGER,
+    };
+  }
   async captureOpen(): Promise<PriceEvidence | undefined> {
     this.openCalls++;
     return this.open;

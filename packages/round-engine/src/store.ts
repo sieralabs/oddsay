@@ -9,7 +9,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { HistoryEntry, RoundRecord } from "./rounds";
+import { HistoryEntry, RoundRecord, pairOf } from "./rounds";
 
 function historyHash(entry: HistoryEntry): string {
   const payload: unknown[] = [
@@ -220,8 +220,16 @@ export class RoundStore {
     return parsed.rounds;
   }
 
+  /**
+   * Legacy single-pair lookup: matches the SOL/USD record for this round id.
+   * Multi-pair callers must use getByPair — round ids repeat across pairs.
+   */
   get(roundId: number): RoundRecord | undefined {
-    return this.all().find((r) => r.roundId === roundId);
+    return this.getByPair("SOL/USD", roundId);
+  }
+
+  getByPair(pair: string | undefined, roundId: number): RoundRecord | undefined {
+    return this.all().find((r) => r.roundId === roundId && pairOf(r) === (pair ?? "SOL/USD"));
   }
 
   all(): RoundRecord[] {
@@ -260,7 +268,9 @@ export class RoundStore {
         ? this.readValidFile()
         : ({ version: 2, updatedAt: 0, rounds: [] } as RoundsFile);
       disk.version = 2;
-      const idx = disk.rounds.findIndex((r) => r.roundId === round.roundId);
+      const idx = disk.rounds.findIndex(
+        (r) => r.roundId === round.roundId && pairOf(r) === pairOf(round),
+      );
       const onDisk = idx >= 0 ? disk.rounds[idx] : undefined;
       if (onDisk && (onDisk.revision ?? 0) !== baseRevision) {
         throw new Error(
@@ -283,7 +293,7 @@ export class RoundStore {
       };
       if (idx >= 0) disk.rounds[idx] = committed;
       else disk.rounds.push(committed);
-      disk.rounds.sort((a, b) => a.roundId - b.roundId);
+      disk.rounds.sort((a, b) => a.roundId - b.roundId || pairOf(a).localeCompare(pairOf(b)));
       disk.updatedAt = committed.updatedAt;
 
       const tmp = `${this.file}.tmp-${process.pid}`;
@@ -356,7 +366,7 @@ export class RoundStore {
         updatedAt: Date.now(),
       };
       disk.rounds[idx] = committed;
-      disk.rounds.sort((a, b) => a.roundId - b.roundId);
+      disk.rounds.sort((a, b) => a.roundId - b.roundId || pairOf(a).localeCompare(pairOf(b)));
       disk.updatedAt = committed.updatedAt;
       const tmp = `${this.file}.tmp-${process.pid}`;
       fs.writeFileSync(tmp, JSON.stringify(disk, null, 2) + "\n");

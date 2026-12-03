@@ -105,6 +105,8 @@ export interface HistoryEntry {
 
 export interface RoundRecord {
   roundId: number;
+  /** Oracle pair; absent in pre-multi-asset files means SOL/USD. */
+  pair?: string;
   kind: "round" | "lab";
   /** Round open boundary (unix seconds). */
   T: number;
@@ -357,7 +359,22 @@ export function roundLabel(T: number): string {
   return new Date(T * 1000).toISOString().replace(/\.000Z$/, "Z");
 }
 
-export function roundName(T: number, roundSecs: number, kind: "round" | "lab"): string {
+export function roundName(
+  T: number,
+  roundSecs: number,
+  kind: "round" | "lab",
+  pair = "SOL/USD",
+): string {
   const mins = roundSecs / 60;
-  return `ODDSAY SOL/USD ${mins}m ${kind === "lab" ? "lab " : ""}${roundLabel(T)}`;
+  return `ODDSAY ${pair} ${mins}m ${kind === "lab" ? "lab " : ""}${roundLabel(T)}`;
+}
+
+/** Canonical pair of a record; files written before multi-asset support are SOL/USD. */
+export function pairOf(rec: Pick<RoundRecord, "pair">): string {
+  return rec.pair ?? "SOL/USD";
+}
+
+/** Composite runtime key for pair-aware stores/indexes. */
+export function roundKey(pair: string | undefined, roundId: number): string {
+  return `${pair ?? "SOL/USD"}#${roundId}`;
 }
