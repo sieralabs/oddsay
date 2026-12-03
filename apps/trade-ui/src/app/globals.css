@@ -3383,3 +3383,105 @@ button.ghost.accent-pill:hover:not(:disabled) {
     font-size: 0.72rem;
   }
 }
+
+/* ---------- AI Market Brief (read-only digest) ---------- */
+.ai-brief-card {
+  border-color: rgba(214, 173, 242, 0.22);
+  background:
+    linear-gradient(180deg, rgba(214, 173, 242, 0.035), rgba(255, 255, 255, 0.012)), var(--glass);
+}
+
+.ai-brief-head {
+  align-items: flex-start;
+}
+
+.ai-refresh {
+  min-width: 116px;
+  padding: 7px 11px;
+  font-size: 0.74rem;
+}
+
+.ai-headline {
+  margin: 0 0 11px;
+  color: var(--heading);
+  font-family: var(--font-display);
+  font-size: 0.94rem;
+  line-height: 1.45;
+}
+
+.ai-points {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-points li {
+  position: relative;
+  padding: 9px 10px 9px 25px;
+  border: 1px solid rgba(255, 255, 255, 0.055);
+  border-radius: var(--r-sm);
+  background: rgba(11, 14, 19, 0.46);
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+.ai-points li::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 15px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--violet);
+  box-shadow: 0 0 10px rgba(214, 173, 242, 0.45);
+}
+
+.ai-caution {
+  margin: 11px 0 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.ai-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  font-size: 0.66rem;
+  line-height: 1.4;
+}
+
+.ai-fallback-note {
+  margin: 8px 0 0;
+  color: var(--warn);
+}
+
+.ai-empty {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 96px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+@media (max-width: 560px) {
+  .ai-brief-head {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ai-refresh {
+    width: 100%;
+  }
+}

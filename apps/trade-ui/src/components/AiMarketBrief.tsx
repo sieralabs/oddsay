@@ -1,0 +1,107 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type { SummaryResponse } from "@/lib/summary";
+
+const POLL_MS = 90_000;
+const REFRESH_COOLDOWN_MS = 45_000;
+
+function timeLabel(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "unknown time" : d.toISOString().slice(11, 19) + " UTC";
+}
+
+/** Read-only Meta Muse Spark digest; additive context, never a trading control. */
+export default function AiMarketBrief() {
+  const [brief, setBrief] = useState<SummaryResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [clock, setClock] = useState(() => Date.now());
+
+  const load = useCallback(async (manual = false) => {
+    if (manual) setCooldownUntil(Date.now() + REFRESH_COOLDOWN_MS);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/summary", { cache: "no-store" });
+      if (!res.ok) throw new Error(`summary HTTP ${res.status}`);
+      setBrief((await res.json()) as SummaryResponse);
+      setUnavailable(false);
+    } catch {
+      setUnavailable(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, POLL_MS);
+    const clockId = setInterval(() => setClock(Date.now()), 1000);
+    return () => {
+      clearInterval(id);
+      clearInterval(clockId);
+    };
+  }, [load]);
+
+  const cooldownLeft = Math.max(0, Math.ceil((cooldownUntil - clock) / 1000));
+  const ai = brief?.mode === "ai";
+
+  return (
+    <section className="card ai-brief-card" aria-labelledby="ai-market-brief-title">
+      <div className="card-title-row ai-brief-head">
+        <div className="card-title" id="ai-market-brief-title">
+          AI Market Brief
+          <span className={`badge ${ai ? "live" : "replay"}`}>
+            {ai ? (brief?.model ?? "Muse Spark") : "Deterministic fallback"}
+          </span>
+          <span className="badge net">Meta Muse Spark · Read-only</span>
+        </div>
+        <button
+          type="button"
+          className="ghost ai-refresh"
+          disabled={loading || cooldownLeft > 0}
+          onClick={() => void load(true)}
+        >
+          {loading
+            ? "Refreshing…"
+            : cooldownLeft > 0
+              ? `Refresh in ${cooldownLeft}s`
+              : "Refresh brief"}
+        </button>
+      </div>
+
+      {brief ? (
+        <>
+          <p className="ai-headline">{brief.headline}</p>
+          <ul className="ai-points">
+            {brief.points.map((point) => (
+              <li key={point}>{point}</li>
+            ))}
+          </ul>
+          <p className="fine ai-caution">{brief.caution}</p>
+          <div className="ai-meta mono">
+            <span>updated {timeLabel(brief.generatedAt)}</span>
+            <span>{brief.cached ? `cached ≤${brief.cacheTtlSeconds}s` : "fresh model call"}</span>
+            <span>
+              sources: rounds {brief.sources.rounds} · spot {brief.sources.spot} · stats{" "}
+              {brief.sources.stats}
+            </span>
+          </div>
+          {brief.mode === "deterministic-fallback" && brief.fallbackReason && (
+            <p className="fine ai-fallback-note">AI fallback: {brief.fallbackReason}</p>
+          )}
+        </>
+      ) : (
+        <div className="ai-empty">
+          <span className="live-dot" aria-hidden="true" />
+          {unavailable
+            ? "Brief temporarily unavailable — trading terminal data is unaffected."
+            : "Reading round facts and preparing the first brief…"}
+        </div>
+      )}
+    </section>
+  );
+}
