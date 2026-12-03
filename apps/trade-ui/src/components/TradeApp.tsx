@@ -751,14 +751,12 @@ export default function TradeApp() {
     setOverrideCleared(false);
   }, [rawOverride]);
 
-  const spotRequestSeq = useRef<Partial<Record<SupportedPair, number>>>({});
-  const beginSpotRequest = useCallback((pair: SupportedPair) => {
-    const next = (spotRequestSeq.current[pair] ?? 0) + 1;
-    spotRequestSeq.current[pair] = next;
-    return next;
-  }, []);
-  const isCurrentSpotRequest = useCallback((pair: SupportedPair, seq: number) => {
-    return spotRequestSeq.current[pair] === seq;
+  const spotObservedAtRef = useRef<Partial<Record<SupportedPair, number>>>({});
+  const acceptSpotObservation = useCallback((pair: SupportedPair, observedAt: number) => {
+    const previous = spotObservedAtRef.current[pair] ?? 0;
+    if (observedAt < previous) return false;
+    spotObservedAtRef.current[pair] = observedAt;
+    return true;
   }, []);
 
   const [rounds, setRounds] = useState<RoundView[]>([]);
@@ -1026,14 +1024,13 @@ export default function TradeApp() {
     let active = true;
     const loadSpot = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      const seq = beginSpotRequest(selectedPair);
       void fetch(`/api/spot?pair=${encodeURIComponent(selectedPair)}`, { cache: "no-store" })
         .then(async (r) => {
           const data = (await r.json().catch(() => null)) as
             | (PythSpot & { status?: "live" | "stale" | "unavailable" })
-            | { error?: string; pair?: SupportedPair; status?: "unavailable" }
+            | { error?: string; pair?: SupportedPair; status?: "unavailable"; generatedAt?: number }
             | null;
-          if (!active || !isCurrentSpotRequest(selectedPair, seq)) return;
+          if (!active) return;
           const invalidateSpot = () => {
             // A current unavailable/error response invalidates the pair snapshot
             // immediately in both render state and the running-transaction ref.
@@ -1047,12 +1044,22 @@ export default function TradeApp() {
             setSpotsByPair(nextSpots);
             setSpotStatusByPair(spotStatusByPairRef.current);
           };
+          const legacySolResponse = selectedPair === "SOL/USD" && data?.pair === undefined;
+          if (data && !legacySolResponse && data.pair !== selectedPair) return;
+          if (data && typeof data.generatedAt === "number" && Number.isFinite(data.generatedAt)) {
+            if (!acceptSpotObservation(selectedPair, data.generatedAt)) return;
+          }
           if (!r.ok) {
             invalidateSpot();
             return;
           }
-          const legacySolResponse = selectedPair === "SOL/USD" && data?.pair === undefined;
-          if (!data || (!legacySolResponse && data.pair !== selectedPair)) return;
+          if (!data) return;
+          if (data.status === "unavailable" || "error" in data) {
+            invalidateSpot();
+            return;
+          }
+          // Positive and negative snapshots are ordered by server observation
+          // time across both pollers.
           if ("price" in data && typeof data.price === "number") {
             spotsByPairRef.current = {
               ...spotsByPairRef.current,
@@ -1064,8 +1071,6 @@ export default function TradeApp() {
             };
             setSpotsByPair(spotsByPairRef.current);
             setSpotStatusByPair(spotStatusByPairRef.current);
-          } else if (data.status === "unavailable" || "error" in data) {
-            invalidateSpot();
           }
         })
         .catch(() => {});
@@ -1076,7 +1081,7 @@ export default function TradeApp() {
       active = false;
       clearInterval(spotTimer);
     };
-  }, [selectedPair, beginSpotRequest, isCurrentSpotRequest]);
+  }, [selectedPair, acceptSpotObservation]);
 
   // A lower-frequency all-pair oracle read drives truthful market-selector
   // PENDING/OFF-HOURS labels without fabricating prices for inactive pairs.
@@ -1084,7 +1089,6 @@ export default function TradeApp() {
     let active = true;
     const loadAllSpots = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      const seqs = new Map(TRADE_PAIRS.map((cfg) => [cfg.pair, beginSpotRequest(cfg.pair)]));
       void fetch("/api/spot?pair=all", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
@@ -1095,18 +1099,18 @@ export default function TradeApp() {
             Record<SupportedPair, "live" | "stale" | "unavailable" | "unknown">
           > = {};
           for (const cfg of TRADE_PAIRS) {
-            const seq = seqs.get(cfg.pair);
-            if (seq === undefined || !isCurrentSpotRequest(cfg.pair, seq)) continue;
             const spot = data.spots[cfg.pair];
-            if (spot && typeof spot.price === "number" && spot.pair === cfg.pair) {
+            if (spot && typeof spot.generatedAt === "number" && Number.isFinite(spot.generatedAt)) {
+              if (!acceptSpotObservation(cfg.pair, spot.generatedAt)) continue;
+            }
+            const validSnapshot = spot && typeof spot.price === "number" && spot.pair === cfg.pair;
+            if (validSnapshot) {
               updates[cfg.pair] = spot as PythSpot;
+              statuses[cfg.pair] = spot.status === "stale" ? "stale" : "live";
             } else {
               removals.push(cfg.pair);
+              statuses[cfg.pair] = "unavailable";
             }
-            statuses[cfg.pair] =
-              spot?.status === "live" || spot?.status === "stale" || spot?.status === "unavailable"
-                ? spot.status
-                : "unavailable";
           }
           const nextSpots = { ...spotsByPairRef.current, ...updates };
           for (const pair of removals) delete nextSpots[pair];
@@ -1123,7 +1127,7 @@ export default function TradeApp() {
       active = false;
       clearInterval(timer);
     };
-  }, [beginSpotRequest, isCurrentSpotRequest]);
+  }, [acceptSpotObservation]);
 
   useEffect(() => {
     poll();
@@ -1183,7 +1187,12 @@ export default function TradeApp() {
           cache: "no-store",
         });
         const body = res.ok ? ((await res.json()) as RoundsResponse) : null;
-        if (body && !stop && body.pair === selectedPair) setRecords(body);
+        if (body && !stop) {
+          const legacySolRecords = selectedPair === "SOL/USD" && body.pair === undefined;
+          if (body.pair === selectedPair || legacySolRecords) {
+            setRecords({ ...body, pair: selectedPair });
+          }
+        }
       } catch {
         // keep the previous records; the panel labels the source
       }
@@ -2459,6 +2468,7 @@ export default function TradeApp() {
                 heldPositions={pairHeldPositions}
                 selectedPair={selectedPair}
                 spotPrice={spot?.price ?? null}
+                spotIsLive={spot?.status === "live"}
                 strikeByMarket={Object.fromEntries(
                   rounds
                     .map((r) => {

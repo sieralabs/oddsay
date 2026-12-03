@@ -33,10 +33,16 @@ export interface SpotResponse {
   staleAfterSecs: number;
   feedId: string;
   account: string;
+  /** Server observation time (ms epoch) used by clients to order overlapping polls. */
+  generatedAt: number;
 }
 
 const cachedSpot = new Map<SupportedPair, { expiresAt: number; data: SpotResponse }>();
 const inflightSpot = new Map<SupportedPair, Promise<SpotResponse>>();
+type SpotEntry =
+  SpotResponse | { pair: string; status: "unavailable"; error: string; generatedAt: number };
+let cachedAllSpot: { expiresAt: number; data: Record<SupportedPair, SpotEntry> } | null = null;
+let inflightAllSpot: Promise<Record<SupportedPair, SpotEntry>> | null = null;
 
 function formatScaled(raw: bigint, expo: number): string {
   const neg = raw < 0n;
@@ -83,7 +89,32 @@ function decodePythAccount(base64Data: string, cfg: TradePairConfig): SpotRespon
     staleAfterSecs: cfg.staleAfterSecs,
     feedId,
     account: cfg.pythAccount,
+    generatedAt: Date.now(),
   };
+}
+
+async function rpcJson(payload: string): Promise<unknown> {
+  const { url, headers, isPublicFallback } = serverRpcTarget();
+  const request = (target: string, extraHeaders: Record<string, string>) =>
+    fetch(target, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...extraHeaders },
+      body: payload,
+      cache: "no-store",
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+    });
+  let res: Response;
+  try {
+    res = await request(url, headers);
+  } catch (e) {
+    if (isPublicFallback) throw e;
+    res = await request(PUBLIC_DEVNET_RPC, {});
+  }
+  if (!res.ok && !isPublicFallback) {
+    res = await request(PUBLIC_DEVNET_RPC, {});
+  }
+  if (!res.ok) throw new Error(`RPC ${res.status}`);
+  return res.json();
 }
 
 async function rpcAccountInfo(account: string): Promise<string> {
@@ -93,28 +124,35 @@ async function rpcAccountInfo(account: string): Promise<string> {
     method: "getAccountInfo",
     params: [account, { encoding: "base64", commitment: "processed" }],
   });
-  const { url, headers, isPublicFallback } = serverRpcTarget();
-  let res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", ...headers },
-    body: payload,
-    cache: "no-store",
-    signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
-  });
-  if (!res.ok && !isPublicFallback) {
-    res = await fetch(PUBLIC_DEVNET_RPC, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: payload,
-      cache: "no-store",
-      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
-    });
-  }
-  if (!res.ok) throw new Error(`RPC ${res.status}`);
-  const body = (await res.json()) as { result?: { value?: { data?: [string, string] } } };
+  const body = (await rpcJson(payload)) as {
+    result?: { value?: { data?: [string, string] } };
+  };
   const encoded = body.result?.value?.data?.[0];
   if (!encoded) throw new Error("Pyth account empty");
   return encoded;
+}
+
+async function rpcMultipleAccountInfo(accounts: string[]): Promise<(string | null)[]> {
+  const payload = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "getMultipleAccounts",
+    params: [accounts, { encoding: "base64", commitment: "processed" }],
+  });
+  const body = (await rpcJson(payload)) as {
+    result?: { value?: Array<{ data?: [string, string] } | null> };
+  };
+  if (!Array.isArray(body.result?.value)) throw new Error("Pyth batch account response empty");
+  return body.result.value.map((account) => account?.data?.[0] ?? null);
+}
+
+function withCurrentAge(spot: SpotResponse): SpotResponse {
+  const ageSecs = Math.max(0, Math.floor(Date.now() / 1000) - spot.publishTime);
+  return {
+    ...spot,
+    ageSecs,
+    status: ageSecs <= spot.staleAfterSecs ? "live" : "stale",
+  };
 }
 
 function runtimePairConfig(cfg: TradePairConfig): TradePairConfig {
@@ -142,30 +180,62 @@ async function fetchSpot(cfg: TradePairConfig): Promise<SpotResponse> {
   return promise;
 }
 
+async function fetchAllSpots(): Promise<Record<SupportedPair, SpotEntry>> {
+  if (cachedAllSpot && cachedAllSpot.expiresAt > Date.now()) return cachedAllSpot.data;
+  if (!inflightAllSpot) {
+    inflightAllSpot = (async () => {
+      const available = TRADE_PAIRS.filter((cfg) => cfg.available).map((cfg) => ({
+        cfg: runtimePairConfig(cfg),
+      }));
+      let encodedByPair = new Map<SupportedPair, string | null>();
+      let batchTransportFailed = false;
+      try {
+        const encoded = await rpcMultipleAccountInfo(available.map(({ cfg }) => cfg.pythAccount));
+        encodedByPair = new Map(encoded.map((value, i) => [available[i].cfg.pair, value]));
+      } catch {
+        batchTransportFailed = true;
+      }
+      const entries = TRADE_PAIRS.map((baseCfg) => {
+        const cfg = runtimePairConfig(baseCfg);
+        if (!cfg.available || batchTransportFailed) return [cfg.pair, spotError(cfg.pair)] as const;
+        try {
+          const encoded = encodedByPair.get(cfg.pair);
+          if (!encoded) throw new Error("Pyth account empty");
+          return [cfg.pair, decodePythAccount(encoded, cfg)] as const;
+        } catch {
+          return [cfg.pair, spotError(cfg.pair)] as const;
+        }
+      });
+      const data = Object.fromEntries(entries) as Record<SupportedPair, SpotEntry>;
+      cachedAllSpot = { expiresAt: Date.now() + CACHE_MS, data };
+      return data;
+    })().finally(() => {
+      inflightAllSpot = null;
+    });
+  }
+  return inflightAllSpot;
+}
+
 function spotError(pair: string) {
   return {
     pair,
     status: "unavailable",
     error: "spot unavailable",
+    generatedAt: Date.now(),
   };
 }
 
 export async function GET(req: Request) {
   const pairParam = new URL(req.url).searchParams.get("pair");
   if (pairParam === "all") {
-    const entries = await Promise.all(
-      TRADE_PAIRS.map(async (cfg) => {
-        try {
-          return [cfg.pair, await fetchSpot(cfg)] as const;
-        } catch {
-          return [cfg.pair, spotError(cfg.pair)] as const;
-        }
-      }),
-    );
-    return NextResponse.json(
-      { spots: Object.fromEntries(entries) },
-      { headers: { "cache-control": "no-store" } },
-    );
+    const cached = await fetchAllSpots();
+    const spots = Object.fromEntries(
+      Object.entries(cached).map(([pair, entry]) => [
+        pair,
+        "price" in entry ? withCurrentAge(entry) : entry,
+      ]),
+    ) as Record<SupportedPair, SpotEntry>;
+    return NextResponse.json({ spots }, { headers: { "cache-control": "no-store" } });
   }
   const pair = pairParam ?? DEFAULT_PAIR;
   if (!isSupportedPair(pair)) {
@@ -175,12 +245,12 @@ export async function GET(req: Request) {
     );
   }
   try {
-    const spot = await fetchSpot(pairConfig(pair));
+    const spot = withCurrentAge(await fetchSpot(pairConfig(pair)));
     // Legacy clients call /api/spot without a pair/version parameter and treat
     // any numeric price in a successful response as live. Preserve live SOL
     // compatibility for them, but never encode a stale snapshot as a successful
     // legacy price; pair-aware clients receive the full structured stale state.
-    if (pairParam === null && spot.status !== "live") {
+    if (pairParam === null && (spot.status !== "live" || spot.ageSecs > 120)) {
       return NextResponse.json(
         { error: "spot stale", status: "stale" },
         { status: 503, headers: { "cache-control": "no-store" } },

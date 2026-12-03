@@ -397,6 +397,8 @@ test("multi-asset UI invalidates stale pair state and custom-market deep links",
   assert.match(replayPanel, /records\?\.pair === pair \? records : null/);
   assert.match(aiBrief, /body\.facts\.pair\.pair !== requestPair/);
   assert.match(claimPanel, /pairPositionLabel\(p\.pair\)/);
+  assert.match(claimPanel, /ORACLE STALE/);
+  assert.match(claimPanel, /spotIsLive/);
 });
 
 test("oracle pause, direct-link pair binding, and shared rounds loading are enforced", async () => {
@@ -405,8 +407,8 @@ test("oracle pause, direct-link pair binding, and shared rounds loading are enfo
   const liveRound = await readFile(join(root, "src/components/LiveRound.tsx"), "utf8");
   const roundsRoute = await readFile(join(root, "src/app/api/rounds/route.ts"), "utf8");
   const spotRoute = await readFile(join(root, "src/app/api/spot/route.ts"), "utf8");
-  assert.match(tradeApp, /beginSpotRequest/);
-  assert.match(tradeApp, /isCurrentSpotRequest\(cfg\.pair, seq\)/);
+  assert.match(tradeApp, /acceptSpotObservation/);
+  assert.match(tradeApp, /generatedAt/);
   assert.match(tradeApp, /activeRound\.pair !== selectedPair/);
   assert.match(tradeApp, /oracle is not live; trading is paused/);
   assert.match(liveRound, /!round \|\| !quotesEnabled/);
@@ -418,7 +420,14 @@ test("oracle pause, direct-link pair binding, and shared rounds loading are enfo
   assert.match(tradeApp, /legacySolResponse/);
   assert.match(liveRound, /customMarket \|\| oracleLive/);
   assert.match(liveRound, /no canonical pair/);
-  assert.match(spotRoute, /pairParam === null && spot\.status !== "live"/);
+  assert.match(
+    spotRoute,
+    /pairParam === null && \(spot\.status !== "live" \|\| spot\.ageSecs > 120\)/,
+  );
+  assert.match(spotRoute, /getMultipleAccounts/);
+  assert.match(spotRoute, /fetchAllSpots/);
+  assert.match(spotRoute, /generatedAt: Date\.now\(\)/);
+  assert.match(tradeApp, /legacySolRecords/);
 });
 
 test("strict replay settlement rejects close evidence from another pair feed", () => {

@@ -13,6 +13,8 @@ export interface ClaimPanelProps {
   heldPositions?: HeldPosition[];
   selectedPair: SupportedPair;
   spotPrice?: number | null;
+  /** False for stale/off-hours snapshots; suppresses directional ITM labels. */
+  spotIsLive?: boolean;
   strikeByMarket?: Record<string, number>;
   /** idle = wallet/devnet read pending, scanning = read in flight, ok = done */
   scanState: "idle" | "scanning" | "ok";
@@ -32,6 +34,7 @@ export default function ClaimPanel({
   heldPositions = [],
   selectedPair,
   spotPrice = null,
+  spotIsLive = true,
   strikeByMarket = {},
   scanState,
   busyPda,
@@ -104,7 +107,10 @@ export default function ClaimPanel({
               {heldPositions.map((h) => {
                 const roundStrike = strikeByMarket[h.pda];
                 const itm =
-                  spotPrice !== null && roundStrike !== undefined && Number.isFinite(roundStrike)
+                  spotIsLive &&
+                  spotPrice !== null &&
+                  roundStrike !== undefined &&
+                  Number.isFinite(roundStrike)
                     ? h.side === "UP"
                       ? spotPrice >= roundStrike
                       : spotPrice < roundStrike
@@ -119,6 +125,12 @@ export default function ClaimPanel({
                             {itm ? "IN THE MONEY" : "OUT OF THE MONEY"}
                           </span>
                         )}
+                        {itm === null &&
+                          spotPrice !== null &&
+                          !spotIsLive &&
+                          roundStrike !== undefined && (
+                            <span className="badge sim">ORACLE STALE</span>
+                          )}
                       </div>
                       <div className="muted">
                         {roundWindowLabel(h.startTs, h.endTs)} · max payout{" "}
