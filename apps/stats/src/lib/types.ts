@@ -25,6 +25,8 @@ export interface SwapRecord {
 
 /** A liquidity deposit on an ODDSAY market (counts as participation, never as volume). */
 export interface LpRecord {
+  /** Pair indexed from the market; absent only in pre-multi-asset cache entries. */
+  pair?: AssetPair;
   signature: string;
   blockTime: number | null;
   wallet: string;

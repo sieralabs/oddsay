@@ -378,6 +378,7 @@ class StatsCollector {
           const amount = instruction.data.amount;
           if (wallet) {
             this.liquidity.push({
+              pair: this.markets.get(pda)?.pair ?? "SOL/USD",
               signature,
               blockTime: decoded.blockTime,
               wallet,
@@ -500,7 +501,7 @@ class StatsCollector {
     for (const deposit of this.liquidity) {
       allWallets.add(deposit.wallet);
       cohortAgg[cohortOf(deposit.wallet)]._wallets.add(deposit.wallet);
-      const pair = this.markets.get(deposit.marketPda)?.pair ?? "SOL/USD";
+      const pair = this.markets.get(deposit.marketPda)?.pair ?? deposit.pair ?? "SOL/USD";
       pairAgg[pair]._wallets.add(deposit.wallet);
     }
 
