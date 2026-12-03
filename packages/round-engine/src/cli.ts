@@ -31,6 +31,7 @@ import {
   TRADE_MUSDC,
   KEEPER_LAB,
   loadKeypair,
+  enabledPairs,
 } from "./config";
 
 function readOnlyOps(): MarketOps {
@@ -667,9 +668,20 @@ async function main(): Promise<void> {
   }
 
   const pyth = new PythDevnetSource(ops.connection);
+  const pairs = enabledPairs((msg) => console.warn(`[keeper] ${msg}`));
+  const pythByPair: Record<string, PythDevnetSource> = {};
+  for (const asset of pairs) {
+    if (asset.pair === "SOL/USD") continue;
+    pythByPair[asset.pair] = new PythDevnetSource(ops.connection, asset.pythAccount, asset.feedId);
+  }
+  if (pairs.length > 1) {
+    console.log(`[keeper] multi-asset pairs enabled: ${pairs.map((a) => a.pair).join(", ")}`);
+  }
   const keeper = new Keeper(ops, pyth, store, {
     tradeMusdc: TRADE_MUSDC,
     lab: KEEPER_LAB,
+    pairs,
+    pythByPair,
   });
 
   if (cmd === "keeper") {

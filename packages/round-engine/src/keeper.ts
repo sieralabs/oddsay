@@ -26,6 +26,8 @@ import {
   roundName,
   Side,
   winnerFrom,
+  pairOf,
+  roundKey,
 } from "./rounds";
 import { signEvidence, verifyEvidenceAttestation } from "./evidence-attestation";
 import {
@@ -38,17 +40,20 @@ import { PythDevnetSource, normalizeFeedId } from "./pyth";
 import { MarketOps, classifyTrackedTransactionStatus, decodeWinningSide } from "./market";
 import {
   CLOSE_WINDOW_SECS,
+  AssetFeed,
   COLLATERAL_MINT,
   LAB_ALIGN_SECS,
   LAB_ROUND_SECS,
   OPEN_SKEW_SECS,
   OPEN_TOLERANCE_SECS,
   PM_AMM_MIN_DURATION_SECS,
-  PYTH_SOL_USD_ACCOUNT,
-  PYTH_SOL_USD_FEED_ID,
   ROUND_SECS,
   SEED_RAW,
   TRADE_MUSDC,
+  assetForPair,
+  enabledPairs,
+  feedStaleSecs,
+  marketIdFor,
   nextBoundary,
   sleep,
 } from "./config";
@@ -114,6 +119,10 @@ export interface KeeperOptions {
   openSkewSecs?: number;
   /** Hard cap on passes (tests). */
   maxPasses?: number;
+  /** Enabled oracle pairs (default: validated ODDSAY_ENABLED_PAIRS). */
+  pairs?: AssetFeed[];
+  /** Per-pair pyth sources; SOL/USD falls back to the constructor source. */
+  pythByPair?: Record<string, PythDevnetSource>;
 }
 
 export interface PassResult {
@@ -144,9 +153,11 @@ export class Keeper {
   private store: RoundStore;
   private opts: KeeperOptions;
   /** Per-instance guard against overlapping work on the same round. */
-  private inFlightRounds = new Set<number>();
+  private inFlightRounds = new Set<string>();
   /** Close capture has its own narrow lane so a slow swap cannot hide the boundary print. */
-  private inFlightCloseRounds = new Set<number>();
+  private inFlightCloseRounds = new Set<string>();
+  /** Validated enabled pairs for this keeper instance. */
+  private assets: AssetFeed[];
   running = false;
 
   constructor(ops: MarketOps, pyth: PythDevnetSource, store: RoundStore, opts: KeeperOptions = {}) {
@@ -154,7 +165,22 @@ export class Keeper {
     this.pyth = pyth;
     this.store = store;
     this.opts = opts;
+    this.assets = opts.pairs ?? enabledPairs((msg) => console.warn(`[keeper] ${msg}`));
     this.store.assertSigningWallet(this.ops.payerPubkey.toBase58());
+  }
+
+  /** Oracle source for a record's pair; SOL/USD uses the constructor default. */
+  private pythFor(rec: RoundRecord): PythDevnetSource {
+    const pair = pairOf(rec);
+    if (pair === "SOL/USD") return this.pyth;
+    const src = this.opts.pythByPair?.[pair];
+    if (!src) throw new Error(`no pyth source configured for pair ${pair}`);
+    return src;
+  }
+
+  /** Composite identity for in-flight guards and logs. */
+  private keyOf(rec: RoundRecord): string {
+    return roundKey(rec.pair, rec.roundId);
   }
 
   /** One maintenance pass over all rounds. */
@@ -176,7 +202,7 @@ export class Keeper {
       // lane is the one narrow exception: it is read-mostly, persists through
       // an atomic latest-record update, and must not wait behind that round's
       // own slow swap or confirmation.
-      if (this.inFlightRounds.has(rec.roundId)) {
+      if (this.inFlightRounds.has(this.keyOf(rec))) {
         if (rec.status === "open" && !rec.close && decisionNow >= rec.endTs) {
           try {
             if (await this.runCloseLane(rec, decisionNow)) result.touched.push(rec.name);
@@ -191,7 +217,7 @@ export class Keeper {
         }
         return;
       }
-      this.inFlightRounds.add(rec.roundId);
+      this.inFlightRounds.add(this.keyOf(rec));
       try {
         let acted = false;
         if (rec.status === "void") {
@@ -223,7 +249,7 @@ export class Keeper {
           frozenNow ? decisionNow : Math.floor(Date.now() / 1000),
         );
       } finally {
-        this.inFlightRounds.delete(rec.roundId);
+        this.inFlightRounds.delete(this.keyOf(rec));
       }
     };
 
@@ -467,7 +493,10 @@ export class Keeper {
       return this.publishVoid(rec, `open window missed (now ${decisionNow} > boundary+120)`);
     }
     if (!rec.open) {
-      rec.open = await this.pyth.captureOpen(boundary, openToleranceSecs, openSkewSecs);
+      rec.open =
+        (await this.captureOpenForPair(rec, boundary, openToleranceSecs, openSkewSecs)) ??
+        undefined;
+      if (rec.status === "void") return true; // staleness gate voided before market creation
       decisionNow = readNow();
       if (!rec.open) {
         // Boundary just passed and the print has not landed yet — retry the
@@ -613,6 +642,46 @@ export class Keeper {
     return { market, m };
   }
 
+  /**
+   * Open capture with an honest off-hours gate: if the feed's latest publish is
+   * already older than the pair's staleness budget when the boundary arrives,
+   * the round is voided before any market exists — never opened on a fabricated
+   * or substituted price. TradFi/FX feeds pause outside market hours by design.
+   * Returns null when the gate already voided the round.
+   */
+  private async captureOpenForPair(
+    rec: RoundRecord,
+    boundary: number,
+    openToleranceSecs: number,
+    openSkewSecs: number,
+  ) {
+    const asset = assetForPair(pairOf(rec));
+    const source = this.pythFor(rec);
+    try {
+      const latest = await source.read();
+      // Staleness is measured against the round boundary, not the wall clock:
+      // the question is whether the feed published within its budget before the
+      // round opens. This keeps the gate consistent with the keeper's
+      // round-time semantics (and testable with synthetic clocks).
+      const age = boundary - latest.publishTime;
+      if (age > feedStaleSecs(asset)) {
+        rec.status = "void";
+        rec.reason =
+          `${asset.pair} feed stale/off-hours at open (last publish ${age}s ago, ` +
+          `budget ${feedStaleSecs(asset)}s); refusing to open on a substituted price`;
+        this.store.log(rec, "void", rec.reason);
+        return null;
+      }
+    } catch (err) {
+      // A missing/unavailable account fails loudly as a void, never a fabricated open.
+      rec.status = "void";
+      rec.reason = `${asset.pair} feed unreadable at open: ${err instanceof Error ? err.message : err}`;
+      this.store.log(rec, "void", rec.reason);
+      return null;
+    }
+    return source.captureOpen(boundary, openToleranceSecs, openSkewSecs);
+  }
+
   /** Reject forged or mismatched local evidence before using it to sign a resolve. */
   private validateSettlementEvidence(rec: RoundRecord): void {
     for (const [label, evidence, lower, upper] of [
@@ -623,10 +692,11 @@ export class Keeper {
       if (evidence.source !== "pyth-devnet-receiver") {
         throw new Error(`${label} evidence source is not the devnet receiver`);
       }
-      if (normalizeFeedId(evidence.feedId) !== normalizeFeedId(PYTH_SOL_USD_FEED_ID)) {
+      const asset = assetForPair(pairOf(rec));
+      if (normalizeFeedId(evidence.feedId) !== normalizeFeedId(asset.feedId)) {
         throw new Error(`${label} evidence feed mismatch for round ${rec.roundId}`);
       }
-      if (evidence.account !== PYTH_SOL_USD_ACCOUNT.toBase58()) {
+      if (evidence.account !== asset.pythAccount.toBase58()) {
         throw new Error(`${label} evidence account mismatch for round ${rec.roundId}`);
       }
       if (!Number.isSafeInteger(evidence.publishTime)) {
@@ -797,12 +867,12 @@ export class Keeper {
   }
 
   private async runCloseLane(rec: RoundRecord, now: number): Promise<boolean> {
-    if (this.inFlightCloseRounds.has(rec.roundId)) return false;
-    this.inFlightCloseRounds.add(rec.roundId);
+    if (this.inFlightCloseRounds.has(this.keyOf(rec))) return false;
+    this.inFlightCloseRounds.add(this.keyOf(rec));
     try {
       return await this.stepClose(rec, now);
     } finally {
-      this.inFlightCloseRounds.delete(rec.roundId);
+      this.inFlightCloseRounds.delete(this.keyOf(rec));
     }
   }
 
@@ -811,7 +881,10 @@ export class Keeper {
     const expired = now > rec.endTs + (rec.closeWindowSecs ?? CLOSE_WINDOW_SECS) + 5;
     let close;
     try {
-      close = await this.pyth.captureClose(rec.endTs, rec.closeWindowSecs ?? CLOSE_WINDOW_SECS);
+      close = await this.pythFor(rec).captureClose(
+        rec.endTs,
+        rec.closeWindowSecs ?? CLOSE_WINDOW_SECS,
+      );
     } catch (err) {
       // Oracle/RPC failures are retryable inside the evidence window, but after
       // the deadline the close is unverifiable and the round must become void.
@@ -1073,7 +1146,7 @@ export class Keeper {
       if (!evidence) throw new Error(`${label} evidence missing for round ${rec.roundId}`);
       let verified: { signature: string; slot: number } | undefined;
       try {
-        const check = await this.pyth.verifyEvidenceWriteDetailed(evidence);
+        const check = await this.pythFor(rec).verifyEvidenceWriteDetailed(evidence);
         if (check.state === "inconclusive") {
           throw new OracleWriteProofError(
             `${label} oracle write proof is temporarily inconclusive; historical transaction or block data is unavailable`,
@@ -1403,21 +1476,24 @@ export class Keeper {
   }
 
   /** Queue the next production round (called when a boundary is near). */
-  queueNext(now = Math.floor(Date.now() / 1000)): RoundRecord | undefined {
+  queueNext(now = Math.floor(Date.now() / 1000), pair = "SOL/USD"): RoundRecord | undefined {
     const roundSecs = this.opts.roundSecs ?? ROUND_SECS;
     const T = nextBoundary(now, roundSecs);
     const roundId = productionRoundIdFor(T, roundSecs);
+    const asset = assetForPair(pair);
+    const marketId = marketIdFor(asset.pairSlot, roundId);
     for (let attempt = 0; attempt < 2; attempt++) {
       this.store.load();
-      if (this.store.get(roundId)) return undefined;
+      if (this.store.getByPair(pair, roundId)) return undefined;
       const rec: RoundRecord = {
         roundId,
+        pair,
         kind: "round",
         T,
         endTs: T + roundSecs,
-        marketId: roundId,
+        marketId,
         market: "",
-        name: roundName(T, roundSecs, "round"),
+        name: roundName(T, roundSecs, "round", pair),
         status: "pending",
         tradeSignatures: [],
         openSkewSecs: this.opts.openSkewSecs ?? OPEN_SKEW_SECS,
@@ -1447,6 +1523,7 @@ export class Keeper {
       if (this.store.get(marketId)) return undefined;
       const rec: RoundRecord = {
         roundId: marketId,
+        pair: "SOL/USD",
         kind: "lab",
         T,
         endTs: T + LAB_ROUND_SECS,
@@ -1500,7 +1577,17 @@ export class Keeper {
       const roundSecs = this.opts.roundSecs ?? ROUND_SECS;
       const roundBoundary = nextBoundary(now, roundSecs);
       if (roundBoundary - now <= 120 && roundBoundary !== lastRoundBoundary) {
-        this.queueNext(now);
+        // Per-pair isolation: a broken/stale feed must never block queueing of
+        // the other pairs, and each pair's failure is reported, not fatal.
+        for (const asset of this.assets) {
+          try {
+            this.queueNext(now, asset.pair);
+          } catch (err) {
+            console.error(
+              `[keeper] ${asset.pair} queue failed (isolated): ${err instanceof Error ? err.message : err}`,
+            );
+          }
+        }
         lastRoundBoundary = roundBoundary;
       }
       const labBoundary = nextBoundary(now, LAB_ALIGN_SECS);

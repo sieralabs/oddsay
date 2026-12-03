@@ -149,6 +149,170 @@ export const PYTH_SOL_USD_FEED_ID =
   process.env.ODDSAY_PYTH_FEED_ID ??
   "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
 
+/**
+ * Multi-asset oracle feed registry. Accounts were verified on-chain against the
+ * Solana devnet Pyth Receiver program (rec5EKMG…v5LtFJ) on 2026-12-03 by scanning
+ * the program's PriceUpdateV2 accounts and decoding feed ids — they are NOT
+ * derivable PDAs, so each pair pins its discovered account here with an env
+ * override escape hatch. BTC/ETH/XAU accounts are refreshed by third-party
+ * writers on devnet; freshness is validated at runtime and a stale/off-hours
+ * feed must void or skip its pair loudly, never fabricate a price.
+ * EUR/USD has NO devnet receiver account at all (scan-verified): it is
+ * registered for completeness, marked unavailable, and must never be enabled
+ * silently — enabling it produces loud per-pair failures, not fake prices.
+ */
+export interface AssetFeed {
+  pair: string;
+  pairSlot: number;
+  pythAccount: PublicKey;
+  feedId: string;
+  pythAccountEnv: string;
+  category: "crypto" | "metal" | "fx";
+  /** False when no devnet receiver account exists (scan-verified); the pair fails loudly. */
+  available: boolean;
+}
+
+function feedAccount(envKey: string, fallback: string): PublicKey {
+  return new PublicKey(process.env[envKey] ?? fallback);
+}
+
+export const ASSETS: AssetFeed[] = [
+  {
+    pair: "SOL/USD",
+    pairSlot: 0,
+    pythAccount: feedAccount(
+      "ODDSAY_PYTH_SOL_USD_ACCOUNT",
+      "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+    ),
+    feedId: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+    pythAccountEnv: "ODDSAY_PYTH_SOL_USD_ACCOUNT",
+    category: "crypto",
+    available: true,
+  },
+  {
+    pair: "BTC/USD",
+    pairSlot: 1,
+    pythAccount: feedAccount(
+      "ODDSAY_PYTH_BTC_USD_ACCOUNT",
+      "3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N",
+    ),
+    feedId: "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+    pythAccountEnv: "ODDSAY_PYTH_BTC_USD_ACCOUNT",
+    category: "crypto",
+    available: true,
+  },
+  {
+    pair: "ETH/USD",
+    pairSlot: 2,
+    pythAccount: feedAccount(
+      "ODDSAY_PYTH_ETH_USD_ACCOUNT",
+      "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC",
+    ),
+    feedId: "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
+    pythAccountEnv: "ODDSAY_PYTH_ETH_USD_ACCOUNT",
+    category: "crypto",
+    available: true,
+  },
+  {
+    pair: "XAU/USD",
+    pairSlot: 3,
+    pythAccount: feedAccount(
+      "ODDSAY_PYTH_XAU_USD_ACCOUNT",
+      "5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6",
+    ),
+    feedId: "765d2ba906dbc32ca17cc11f5310a89e9ee1f6420508c63861f2f8ba4ee34bb2",
+    pythAccountEnv: "ODDSAY_PYTH_XAU_USD_ACCOUNT",
+    category: "metal",
+    available: true,
+  },
+  {
+    pair: "EUR/USD",
+    pairSlot: 4,
+    // No devnet receiver account exists for this feed (scan-verified 2026-12-03).
+    // The fallback is the zero key so any accidental use fails loudly on-chain
+    // instead of silently reading a wrong account.
+    pythAccount: feedAccount("ODDSAY_PYTH_EUR_USD_ACCOUNT", "11111111111111111111111111111111"),
+    feedId: "a995d00bb36a63cef7fd2c287dc105fc8f3d93779f062c0951b0afd3cd9ed498",
+    pythAccountEnv: "ODDSAY_PYTH_EUR_USD_ACCOUNT",
+    category: "fx",
+    available: false,
+  },
+];
+
+export function assetForPair(pair: string | undefined): AssetFeed {
+  const found = ASSETS.find((a) => a.pair === (pair ?? "SOL/USD"));
+  if (!found) throw new Error(`unknown pair: ${pair}`);
+  return found;
+}
+
+/**
+ * Deterministic multi-pair market id on u64. SOL/USD keeps the historical
+ * identity marketId = roundId (T / roundSecs) so every existing round and its
+ * PDA derivation stay valid; other pairs live in non-overlapping namespaces
+ * above pairSlot * 100_000_000, far from historical lab offsets (10_000_000_000
+ * is only reachable at pairSlot 100, well beyond the registered slots 0-4).
+ */
+export function marketIdFor(pairSlot: number, roundId: number): number {
+  if (!Number.isSafeInteger(roundId) || roundId < 0) throw new Error(`invalid roundId ${roundId}`);
+  if (pairSlot === 0) return roundId;
+  const id = pairSlot * 100_000_000 + roundId;
+  if (!Number.isSafeInteger(id)) throw new Error(`marketId overflow for slot ${pairSlot}`);
+  return id;
+}
+
+/** Inverse of marketIdFor for registered slots; throws outside the namespace. */
+export function pairSlotForMarketId(marketId: number, roundId: number): number {
+  if (marketId === roundId) return 0;
+  for (const a of ASSETS) {
+    if (a.pairSlot > 0 && marketIdFor(a.pairSlot, roundId) === marketId) return a.pairSlot;
+  }
+  throw new Error(`marketId ${marketId} does not belong to a registered pair namespace`);
+}
+
+/**
+ * Pairs the keeper runs, comma-separated in ODDSAY_ENABLED_PAIRS (default:
+ * SOL/USD only — the safe production baseline; enabling 5 simultaneous seeds
+ * requires verified builder wallet mUSDC/devSOL capacity first). Unavailable
+ * feeds are excluded even when listed, with a loud startup warning.
+ */
+export function enabledPairs(warn: (msg: string) => void = () => {}): AssetFeed[] {
+  const raw = (process.env.ODDSAY_ENABLED_PAIRS ?? "SOL/USD").trim();
+  const wanted =
+    raw === "*"
+      ? ASSETS.map((a) => a.pair)
+      : raw
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+  const out: AssetFeed[] = [];
+  for (const pair of wanted) {
+    const asset = ASSETS.find((a) => a.pair === pair);
+    if (!asset) {
+      warn(`ODDSAY_ENABLED_PAIRS: unknown pair ${pair} ignored`);
+      continue;
+    }
+    if (!asset.available) {
+      warn(
+        `ODDSAY_ENABLED_PAIRS: ${pair} has no devnet oracle feed; refusing to enable (no fabricated prices)`,
+      );
+      continue;
+    }
+    out.push(asset);
+  }
+  if (out.length === 0) {
+    warn("ODDSAY_ENABLED_PAIRS: nothing enabled after validation, falling back to SOL/USD");
+    out.push(assetForPair("SOL/USD"));
+  }
+  return out;
+}
+
+/** Feed freshness gate: a publish older than this at round open marks the feed stale. */
+export function feedStaleSecs(asset: AssetFeed): number {
+  // Crypto publishes nearly continuously; metals/fx pause off-hours, so their
+  // threshold follows the market session rather than a fixed short window.
+  return asset.category === "crypto" ? 300 : 2700;
+}
+
 export const KEYPAIR_PATH =
   process.env.ODDSAY_KEYPAIR_PATH ?? path.join(os.homedir(), "solana-nonstop/builder-wallet.json");
 
