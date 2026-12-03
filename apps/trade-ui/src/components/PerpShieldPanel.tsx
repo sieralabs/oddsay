@@ -80,8 +80,20 @@ export default function PerpShieldPanel({
         1,
         Math.round((notional * DEFAULT_COVERAGE_RATIO) / TICKET_PAYOUT_MUSDC),
       );
-      const minimumGrossMicro = amountInForTokens(account, direction, requested * Number(MICROS));
-      if (minimumGrossMicro === null) return null;
+      const nowSecs = Math.floor(Date.now() / 1000);
+      const bufferSecs = Math.min(round.endTs - 1, nowSecs + 30);
+      // Reserve small execution headroom (+0.5%, min 0.05 ticket, and +30s decay)
+      // so the minTokensAccepted guard survives normal click-to-block latency.
+      const targetTokensMicro =
+        requested * Number(MICROS) +
+        Math.max(50_000, Math.round(requested * Number(MICROS) * 0.005));
+      const grossNow = amountInForTokens(account, direction, targetTokensMicro, nowSecs);
+      if (grossNow === null) return null;
+      const grossLater =
+        bufferSecs > nowSecs
+          ? amountInForTokens(account, direction, targetTokensMicro, bufferSecs)
+          : grossNow;
+      const minimumGrossMicro = grossLater !== null ? Math.max(grossNow, grossLater) : grossNow;
       // Round the per-ticket price up to an integer micro and carry the same
       // total into sizeProtection and the prefill. The dust difference from the
       // curve minimum is below one micro per ticket and keeps displayed debit,

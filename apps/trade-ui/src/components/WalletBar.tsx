@@ -588,7 +588,8 @@ export default function WalletBar({
               <a href="https://faucet.solana.com/" target="_blank" rel="noreferrer noopener">
                 faucet.solana.com ↗
               </a>{" "}
-              for <code>{shortAddress(address)}</code>, then click Refresh.
+              for <code>{shortAddress(address)}</code>, then click{" "}
+              <strong>{status === "error" ? "Retry funding" : "Refresh"}</strong>.
             </p>
           )}
         </div>

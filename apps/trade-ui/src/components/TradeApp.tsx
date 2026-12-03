@@ -103,6 +103,39 @@ type HistoryScanResult =
   | { outcome: "incomplete"; reason: string }
   | { outcome: "absent" };
 
+function isPreflightRejection(err: unknown, mapped: ReturnType<typeof mapAnchorError>): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return (
+    /simulation failed/i.test(message) &&
+    (mapped !== null || /custom program error|InstructionError/i.test(message))
+  );
+}
+
+function formatFailedSubmission(params: {
+  err: unknown;
+  mapped: ReturnType<typeof mapAnchorError>;
+  fallbackLabel: string;
+  postBalanceMsg: string;
+  sendReturned: boolean;
+  needsRecovery: boolean;
+  effectiveSig: string | null;
+}): string {
+  const { err, mapped, fallbackLabel, postBalanceMsg, sendReturned, needsRecovery, effectiveSig } =
+    params;
+  const reason = mapped
+    ? `${mapped.name}: ${mapped.msg ?? fallbackLabel}`
+    : err instanceof Error
+      ? err.message
+      : String(err);
+  if (sendReturned && effectiveSig) {
+    return `${reason} Transaction ${effectiveSig} was submitted, ${postBalanceMsg}`;
+  }
+  if (needsRecovery && effectiveSig) {
+    return `${reason} Signed transaction ${effectiveSig} did not return confirmation; its outcome is unknown and trading stays locked until verified.`;
+  }
+  return reason;
+}
+
 function isCustomMarketConsentValid(
   round: RoundView,
   consent: CustomMarketConsent | null,
@@ -1107,8 +1140,11 @@ export default function TradeApp() {
         const captured = activeIntentRef.current;
         const effectiveSig = signature ?? captured?.signature ?? null;
         const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
+        const mapped = mapAnchorError(e);
+        const needsRecovery =
+          signedOrBroadcast && (sendReturned || !isPreflightRejection(e, mapped));
         if (persistedIntent) {
-          if (!signedOrBroadcast) {
+          if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
@@ -1122,20 +1158,18 @@ export default function TradeApp() {
           }
         }
         if (!isCurrentWallet()) return;
-        const mapped = mapAnchorError(e);
-        const reason = mapped
-          ? `${mapped.name}: ${mapped.msg ?? "swap failed"}`
-          : e instanceof Error
-            ? e.message
-            : String(e);
         setActionError(
-          sendReturned && effectiveSig
-            ? `${reason} Transaction ${effectiveSig} was submitted, but the post-swap balance snapshot failed.`
-            : effectiveSig
-              ? `${reason} Signed transaction ${effectiveSig} did not return confirmation; its outcome is unknown and trading stays locked until verified.`
-              : reason,
+          formatFailedSubmission({
+            err: e,
+            mapped,
+            fallbackLabel: "swap failed",
+            postBalanceMsg: "but the post-swap balance snapshot failed.",
+            sendReturned,
+            needsRecovery,
+            effectiveSig,
+          }),
         );
-        if (persistedIntent && signedOrBroadcast) {
+        if (persistedIntent && needsRecovery) {
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
           const recovered = await refreshAll();
@@ -1292,8 +1326,11 @@ export default function TradeApp() {
         const captured = activeIntentRef.current;
         const effectiveSig = signature ?? captured?.signature ?? null;
         const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
+        const mapped = mapAnchorError(e);
+        const needsRecovery =
+          signedOrBroadcast && (sendReturned || !isPreflightRejection(e, mapped));
         if (persistedIntent) {
-          if (!signedOrBroadcast) {
+          if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
@@ -1307,20 +1344,18 @@ export default function TradeApp() {
           }
         }
         if (!isCurrentWallet()) return;
-        const mapped = mapAnchorError(e);
-        const reason = mapped
-          ? `${mapped.name}: ${mapped.msg ?? "claim failed"}`
-          : e instanceof Error
-            ? e.message
-            : String(e);
         setClaimError(
-          sendReturned && effectiveSig
-            ? `${reason} Transaction ${effectiveSig} was submitted, but the post-claim balance lookup failed.`
-            : effectiveSig
-              ? `${reason} Signed transaction ${effectiveSig} did not return confirmation; its outcome is unknown and trading stays locked until verified.`
-              : reason,
+          formatFailedSubmission({
+            err: e,
+            mapped,
+            fallbackLabel: "claim failed",
+            postBalanceMsg: "but the post-claim balance lookup failed.",
+            sendReturned,
+            needsRecovery,
+            effectiveSig,
+          }),
         );
-        if (persistedIntent && signedOrBroadcast) {
+        if (persistedIntent && needsRecovery) {
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
           const recovered = await refreshAll();
