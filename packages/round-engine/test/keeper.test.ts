@@ -2413,7 +2413,7 @@ test("oracle proof failures backoff, deduplicate identical errors, and halt afte
     assert.match(halted.failures[r.roundId] ?? "", /oracle write proof is missing or invalid/);
     current = store.get(r.roundId)!;
     assert.equal(current.oracleProofHaltedTs, haltNow);
-    assert.equal(current.oracleProofRetryAfterTs, undefined);
+    assert.equal(current.oracleProofRetryAfterTs, haltNow + ORACLE_PROOF_TTL_SECS);
     assert.match(current.oracleProofHaltReason ?? "", /manual advance may retry/);
     assert.ok(current.history.some((h) => h.event === "oracle-proof-halted"));
     const historyLength = current.history.length;

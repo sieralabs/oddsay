@@ -65,10 +65,11 @@ class OracleWriteProofError extends Error {
 }
 
 function oracleProofBackoffActive(rec: RoundRecord, now: number): boolean {
-  return (
-    rec.oracleProofHaltedTs !== undefined ||
-    (rec.oracleProofRetryAfterTs !== undefined && now < rec.oracleProofRetryAfterTs)
-  );
+  if (rec.oracleProofRetryAfterTs !== undefined && now < rec.oracleProofRetryAfterTs) return true;
+  // A halted round is not hot-looped, but may receive one very sparse rescue
+  // probe when its long retryAfterTs has elapsed. This lets shared RPC outages
+  // recover without reintroducing per-second verification work.
+  return rec.oracleProofHaltedTs !== undefined && rec.oracleProofRetryAfterTs === undefined;
 }
 
 function roundNeedsPromptWork(rec: RoundRecord, now: number, tradeMusdc: number): boolean {
@@ -284,7 +285,7 @@ export class Keeper {
     const exhausted =
       attempts >= ORACLE_PROOF_MAX_ATTEMPTS || now - rec.endTs >= ORACLE_PROOF_TTL_SECS;
     if (exhausted) {
-      rec.oracleProofRetryAfterTs = undefined;
+      rec.oracleProofRetryAfterTs = now + ORACLE_PROOF_TTL_SECS;
       rec.oracleProofHaltedTs = now;
       rec.oracleProofHaltReason =
         `automatic oracle proof retries halted after ${attempts} attempts or expiry ` +
