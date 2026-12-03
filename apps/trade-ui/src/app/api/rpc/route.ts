@@ -6,7 +6,7 @@
  * rate limits during 15 s round polling, balance checks, and swaps.
  */
 import { NextResponse } from "next/server";
-import { PUBLIC_DEVNET_RPC, redactSecrets, serverRpcTarget } from "@/lib/server-rpc";
+import { redactSecrets, serverRpcChain, serverRpcTarget } from "@/lib/server-rpc";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -114,29 +114,40 @@ export async function POST(req: Request) {
     const needsHistory = items.some((it) =>
       HISTORY_METHODS.has(String((it as { method?: unknown }).method ?? "")),
     );
-    const { url, headers, secrets, isPublicFallback } = serverRpcTarget({ needsHistory });
+    const chain = serverRpcChain({ needsHistory });
+    const secrets = serverRpcTarget().secrets;
 
-    let res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...headers },
-      body: raw,
-      cache: "no-store",
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-    });
-
-    let bodyText = await res.text();
-    const shouldFallback =
-      !isPublicFallback && (res.status === 429 || res.status >= 500 || bodyText.includes("-32011"));
-    if (shouldFallback) {
-      res = await fetch(PUBLIC_DEVNET_RPC, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: raw,
-        cache: "no-store",
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-      });
-      bodyText = await res.text();
+    // Try each upstream in order: transport exceptions (timeouts, resets) and
+    // retryable upstream responses (429/5xx/-32011 unsupported) both advance
+    // to the next target instead of failing the request outright. Only the
+    // last chain entry surfaces its failure to the browser.
+    let res: Response | null = null;
+    let bodyText = "";
+    let lastError: unknown = null;
+    for (let i = 0; i < chain.length; i++) {
+      const target = chain[i];
+      const isLast = i === chain.length - 1;
+      try {
+        const attempt = await fetch(target.url, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...target.headers },
+          body: raw,
+          cache: "no-store",
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        });
+        const text = await attempt.text();
+        const retryable =
+          !isLast && (attempt.status === 429 || attempt.status >= 500 || text.includes("-32011"));
+        if (retryable) continue;
+        res = attempt;
+        bodyText = text;
+        break;
+      } catch (err) {
+        lastError = err;
+        if (isLast) throw err;
+      }
     }
+    if (!res) throw lastError ?? new Error("all upstream RPC endpoints failed");
 
     const safeText = redactSecrets(bodyText, secrets);
     return new NextResponse(safeText, {
