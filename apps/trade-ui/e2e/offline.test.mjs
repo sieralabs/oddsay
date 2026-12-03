@@ -619,3 +619,26 @@ test("summary upstream errors are redacted and degrade to deterministic fallback
   assert.equal(JSON.stringify(body).includes(secret), false);
   assert.match(body.fallbackReason ?? "", /\[redacted\]/);
 });
+
+test("summary self-fetch falls back to the IPv4 loopback listener when request origin fails", async () => {
+  resetSummaryCacheForTest();
+  const { fetchImpl: inner } = summaryFetchFixture({
+    metaImpl: async () => Response.json({ choices: [] }),
+  });
+  const fetchImpl = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith("http://odd-self-origin.test/") && /\/api\/(rounds|spot)$/.test(u)) {
+      throw new Error("simulated IPv6 localhost refusal");
+    }
+    return inner(url, init);
+  };
+  const body = await getMarketSummary({
+    origin: "http://odd-self-origin.test",
+    env: { META_MODEL_API_KEY: "", META_MODEL_ID: "muse-spark-1.3-contributor" },
+    fetchImpl,
+    now: 1_800_000_100_000,
+  });
+  assert.equal(body.sources.rounds, "live");
+  assert.equal(body.sources.spot, "live");
+  assert.equal(body.mode, "deterministic-fallback");
+});
