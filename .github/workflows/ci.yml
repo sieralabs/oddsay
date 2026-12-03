@@ -50,7 +50,7 @@ jobs:
     name: test
     runs-on: ubuntu-latest
     env:
-    HELIUS_API_KEY: ${{ secrets.HELIUS_API_KEY }}
+      HELIUS_API_KEY: ${{ secrets.HELIUS_API_KEY }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
