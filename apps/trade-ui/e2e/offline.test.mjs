@@ -95,6 +95,11 @@ test("round classification: only builder-authority 900 s grid rounds", () => {
     "pm-AMM clock confirmation lag of a few seconds is valid",
   );
   assert.equal(
+    isOddsayRound(marketFixture({ startTs: new BN(now + 33) }), BUILDER, now),
+    true,
+    "keeper open tolerance (+33s block confirmation lag) is valid",
+  );
+  assert.equal(
     isOddsayRound(marketFixture({ endTs: new BN(now + 600) }), BUILDER, now),
     false,
     "not 900 s long",
