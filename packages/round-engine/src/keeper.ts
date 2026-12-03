@@ -275,7 +275,8 @@ export class Keeper {
     transient = false,
   ): void {
     if (transient) {
-      rec.oracleProofRetryAfterTs = now + 30 * 60;
+      rec.oracleProofRetryAfterTs =
+        now + (rec.oracleProofHaltedTs !== undefined ? ORACLE_PROOF_TTL_SECS : 30 * 60);
       rec.reason = msg;
       this.store.log(rec, "error", msg);
       return;
