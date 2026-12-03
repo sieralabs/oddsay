@@ -438,7 +438,7 @@ async function generateBrief(
       body: JSON.stringify({
         model: requestedModel,
         temperature: 0.2,
-        max_tokens: 700,
+        max_tokens: 1_000,
         reasoning_effort: "minimal",
         messages: [
           {
