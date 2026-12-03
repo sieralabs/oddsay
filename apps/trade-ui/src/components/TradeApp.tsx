@@ -604,6 +604,9 @@ export default function TradeApp() {
     connection,
     status,
     refresh: refreshWallet,
+    switchToBurner,
+    resetBurnerWallet,
+    restoreBurnerArchived,
     burner,
   } = session;
 
@@ -1605,10 +1608,10 @@ export default function TradeApp() {
   const resetWallet = useCallback(
     () =>
       runLockedWalletSwitch("replace the wallet", () => {
-        session.switchToBurner();
-        burner.reset();
+        switchToBurner();
+        resetBurnerWallet();
       }),
-    [runLockedWalletSwitch, burner, session],
+    [runLockedWalletSwitch, switchToBurner, resetBurnerWallet],
   );
 
   const restoreArchivedWallet = useCallback(
@@ -1616,14 +1619,14 @@ export default function TradeApp() {
       runLockedWalletSwitch(
         "switch wallets",
         () => {
-          session.switchToBurner();
-          burner.restoreArchived(address);
+          switchToBurner();
+          restoreBurnerArchived(address);
         },
         {
           allowPositions: true,
         },
       ),
-    [runLockedWalletSwitch, burner, session],
+    [runLockedWalletSwitch, switchToBurner, restoreBurnerArchived],
   );
 
   const onPrefill = useCallback(
@@ -1694,7 +1697,7 @@ export default function TradeApp() {
               usdc={session.balances?.usdc ?? null}
               wallets={session.discoveredWallets}
               connectingId={session.connectingId}
-              error={session.mode === "external" ? session.error : null}
+              error={session.connectError}
               open={session.pickerOpen}
               disabled={
                 buyBusy !== null ||
@@ -1898,7 +1901,7 @@ export default function TradeApp() {
               address={publicKey ? publicKey.toBase58() : null}
               sol={session.balances?.sol ?? null}
               usdc={session.balances?.usdc ?? null}
-              onRefresh={session.retryOrDrip}
+              onRefresh={session.mode === "external" ? session.refresh : session.retryOrDrip}
               onOpenConnect={() => {
                 session.refreshDiscovered();
                 session.setPickerOpen(true);

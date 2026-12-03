@@ -147,7 +147,7 @@ export default function WalletBar({
                   </span>
                 </>
               )}
-              {status === "error" && error && <span className="error-text">{error}</span>}
+              {error && <span className="error-text">{error}</span>}
             </div>
           </div>
 
