@@ -252,7 +252,7 @@ export async function GET(req: Request) {
     // legacy price; pair-aware clients receive the full structured stale state.
     if (pairParam === null && (spot.status !== "live" || spot.ageSecs > 120)) {
       return NextResponse.json(
-        { error: "spot stale", status: "stale" },
+        { error: "spot stale", status: "stale", generatedAt: Date.now() },
         { status: 503, headers: { "cache-control": "no-store" } },
       );
     }
@@ -263,7 +263,7 @@ export async function GET(req: Request) {
     // client failure. Return a structured 200 so the terminal can render the
     // paused state without browser network-error noise.
     return NextResponse.json(
-      { error: "spot unavailable", pair, status: "unavailable" },
+      { ...spotError(pair) },
       { status: 200, headers: { "cache-control": "no-store" } },
     );
   }
