@@ -44,7 +44,14 @@ export function useBurnerWallet(
   } = {},
 ) {
   const { storageKey = DEFAULT_BURNER_KEY, rpc = DEVNET.rpc, onSigned } = opts;
-  const connection = useMemo(() => new Connection(rpc, "confirmed"), [rpc]);
+  const connection = useMemo(
+    () =>
+      new Connection(rpc, {
+        commitment: "confirmed",
+        wsEndpoint: rpc.includes("/api/rpc") ? "wss://api.devnet.solana.com" : undefined,
+      }),
+    [rpc],
+  );
   const [keypair, setKeypair] = useState<Keypair | null>(null);
   const [archivedKeys, setArchivedKeys] = useState<ArchivedBurner[]>([]);
   const [balances, setBalances] = useState<Balances | null>(null);
