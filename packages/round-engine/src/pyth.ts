@@ -272,25 +272,31 @@ export class PythDevnetSource {
       if (verifyPythWriteTransaction(tx, evidence).ok) return { signature, slot: tx.slot };
       return "invalid";
     };
-    if (evidence.writeTxSignature) {
-      const direct = await verifyTx(evidence.writeTxSignature);
-      if (typeof direct === "object") return { state: "verified", ...direct };
-    }
-    let before: string | undefined;
-    for (let batch = 0; batch < 10; batch++) {
-      const sigs = await this.connection.getSignaturesForAddress(this.account, {
-        limit: 100,
-        ...(before ? { before } : {}),
-      });
-      if (sigs.length === 0) break;
-      for (const candidate of sigs.filter((x) => x.slot === evidence.postedSlot && !x.err)) {
-        const verified = await verifyTx(candidate.signature);
-        if (typeof verified === "object") return { state: "verified", ...verified };
+    try {
+      if (evidence.writeTxSignature) {
+        const direct = await verifyTx(evidence.writeTxSignature);
+        if (typeof direct === "object") return { state: "verified", ...direct };
       }
-      const oldest = sigs.at(-1);
-      if (!oldest || oldest.slot < evidence.postedSlot) break;
-      before = oldest.signature;
+      let before: string | undefined;
+      for (let batch = 0; batch < 10; batch++) {
+        const sigs = await this.connection.getSignaturesForAddress(this.account, {
+          limit: 100,
+          ...(before ? { before } : {}),
+        });
+        if (sigs.length === 0) break;
+        for (const candidate of sigs.filter((x) => x.slot === evidence.postedSlot && !x.err)) {
+          const verified = await verifyTx(candidate.signature);
+          if (typeof verified === "object") return { state: "verified", ...verified };
+        }
+        const oldest = sigs.at(-1);
+        if (!oldest || oldest.slot < evidence.postedSlot) break;
+        before = oldest.signature;
+      }
+    } catch {
+      // Account-history lookups are only an optimization; the exact-slot block
+      // fallback below can still provide a complete verification result.
     }
+
     // Archival fallback: when newest-first account history has advanced past
     // the scan bound, inspect the exact recorded slot locally. A null block is
     // an availability gap, not proof that the write never existed.
