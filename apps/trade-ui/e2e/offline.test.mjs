@@ -42,9 +42,12 @@ const {
 const { discoverSolanaWallets, walletAvatarGradient } = await import(
   join(root, "src/lib/kit/solana-wallets.ts")
 );
-const { parseCaip10Account, walletConnectConfigured, SOLANA_DEVNET_CAIP2 } = await import(
-  join(root, "src/lib/kit/solana-walletconnect.ts")
-);
+const {
+  parseCaip10Account,
+  walletConnectConfigured,
+  SOLANA_DEVNET_CAIP2,
+  SOLANA_DEVNET_CAIP2_SHORT,
+} = await import(join(root, "src/lib/kit/solana-walletconnect.ts"));
 
 const BUILDER = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
 
@@ -400,6 +403,17 @@ test("parseCaip10Account rejects malformed or non-solana accounts", () => {
   assert.equal(parseCaip10Account("eip155:1:0xabcdef"), null);
   assert.equal(parseCaip10Account("solana:chainref:not-a-pubkey"), null);
   assert.equal(parseCaip10Account("solana:chainref:" + "x".repeat(60)), null);
+});
+
+test("canonical short devnet CAIP-2 reference is exactly 32 chars", () => {
+  // CAIP-2 chain references are capped at 32 characters; the canonical devnet
+  // form is the first 32 of the genesis hash — no more, no fewer.
+  const short = SOLANA_DEVNET_CAIP2_SHORT.split(":")[1];
+  const full = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+  assert.equal(short.length, 32);
+  assert.equal(full.startsWith(short), true);
+  const pubkey = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
+  assert.equal(parseCaip10Account(SOLANA_DEVNET_CAIP2_SHORT + ":" + pubkey)?.toBase58(), pubkey);
 });
 
 test("solana devnet CAIP-2 chain id uses the devnet genesis hash", () => {

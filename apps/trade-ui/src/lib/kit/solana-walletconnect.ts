@@ -27,7 +27,7 @@ export const SOLANA_DEVNET_CAIP2 = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWo
  * so the strict form is the first 32 of the genesis hash. Wallets diverge on
  * which form they accept, so both are offered as optional chains.
  */
-export const SOLANA_DEVNET_CAIP2_SHORT = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xq";
+export const SOLANA_DEVNET_CAIP2_SHORT = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
 const SOLANA_METHODS = [
   "solana_signTransaction",
   "solana_signAllTransactions",
@@ -58,7 +58,7 @@ function clearMarker(): void {
 }
 
 const DEVNET_GENESIS_REF = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
-const DEVNET_GENESIS_REF_SHORT = "EtWTRABZaYq6iMfeYKouRu166VU2xq";
+const DEVNET_GENESIS_REF_SHORT = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
 
 /**
  * Parse a CAIP-10 account (`solana:<chainRef>:<base58Pubkey>`) into a PublicKey.
