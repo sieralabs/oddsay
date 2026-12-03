@@ -464,7 +464,7 @@ async function generateBrief(
       cache: "no-store",
       signal: AbortSignal.timeout(META_TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`Meta Model API returned HTTP ${res.status}`);
+    if (!res.ok) throw new Error(`AI digest service returned HTTP ${res.status}`);
     const payload = (await res.json()) as unknown;
     const choice = isObj(payload) && Array.isArray(payload.choices) ? payload.choices[0] : null;
     const message = isObj(choice) && isObj(choice.message) ? choice.message : null;
@@ -477,7 +477,7 @@ async function generateBrief(
         ? raw
         : "";
     const parsed = parseModelBrief(content);
-    if (!parsed) throw new Error("Meta Model API returned an unparseable brief");
+    if (!parsed) throw new Error("AI digest service returned an unparseable brief");
     return responseBody("ai", "ai-brief", parsed, facts, sources);
   } catch (err) {
     return fallback("AI digest unavailable", err);
