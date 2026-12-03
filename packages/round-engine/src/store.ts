@@ -289,6 +289,12 @@ export class RoundStore {
         revision: baseRevision + 1,
         updatedAt: Date.now(),
       };
+      const historyLoss =
+        onDisk &&
+        (committed.history.length < onDisk.history.length ||
+          (!onDisk.history.some((h) => h.event === "history-truncated") &&
+            committed.history.some((h) => h.event === "history-truncated")));
+      if (historyLoss) this.backupBeforeHistoryLoss(round.roundId);
       if (idx >= 0) disk.rounds[idx] = committed;
       else disk.rounds.push(committed);
       disk.rounds.sort((a, b) => a.roundId - b.roundId);
@@ -362,6 +368,11 @@ export class RoundStore {
         revision: (current.revision ?? 0) + 1,
         updatedAt: Date.now(),
       };
+      const historyLoss =
+        committed.history.length < current.history.length ||
+        (!current.history.some((h) => h.event === "history-truncated") &&
+          committed.history.some((h) => h.event === "history-truncated"));
+      if (historyLoss) this.backupBeforeHistoryLoss(roundId);
       disk.rounds[idx] = committed;
       disk.rounds.sort((a, b) => a.roundId - b.roundId);
       disk.updatedAt = committed.updatedAt;
@@ -374,7 +385,7 @@ export class RoundStore {
     return result!;
   }
 
-  /** Compact repeated/truncated history and halt expired oracle-proof retry loops. */
+  /** Compact repeated/truncated history; retry/halting policy stays in the live keeper. */
   compact(options: CompactRoundStoreOptions = {}): CompactRoundStoreResult {
     const dryRun = options.dryRun ?? false;
     const nowTs = options.nowTs ?? Math.floor(Date.now() / 1000);
@@ -444,7 +455,19 @@ export class RoundStore {
 
   private backupPreCompactionSnapshot(): void {
     const backup = `${this.file}.pre-history-compaction.bak`;
-    if (fs.existsSync(this.file) && !fs.existsSync(backup)) fs.copyFileSync(this.file, backup);
+    if (!fs.existsSync(this.file) || fs.existsSync(backup)) return;
+    const tmp = `${backup}.tmp-${process.pid}`;
+    fs.copyFileSync(this.file, tmp);
+    fs.renameSync(tmp, backup);
+  }
+
+  private backupBeforeHistoryLoss(roundId: number): void {
+    if (!fs.existsSync(this.file)) return;
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backup = `${this.file}.pre-history-loss-${stamp}-${process.pid}-${roundId}.bak`;
+    const tmp = `${backup}.tmp`;
+    fs.copyFileSync(this.file, tmp);
+    fs.renameSync(tmp, backup);
   }
 
   private readValidFile(): RoundsFile {

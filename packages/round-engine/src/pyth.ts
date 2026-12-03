@@ -235,15 +235,11 @@ export class PythDevnetSource {
   }
 
   private async parsedTransaction(signature: string): Promise<WriteProofTransaction | undefined> {
-    try {
-      const tx = await this.connection.getParsedTransaction(signature, {
-        commitment: "confirmed",
-        maxSupportedTransactionVersion: 1,
-      });
-      return tx ? normalizeWriteProofTransaction(tx as unknown as ParsedTxLike) : undefined;
-    } catch {
-      return undefined;
-    }
+    const tx = await this.connection.getParsedTransaction(signature, {
+      commitment: "confirmed",
+      maxSupportedTransactionVersion: 1,
+    });
+    return tx ? normalizeWriteProofTransaction(tx as unknown as ParsedTxLike) : undefined;
   }
 
   /**
