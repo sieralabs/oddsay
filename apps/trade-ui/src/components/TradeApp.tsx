@@ -590,7 +590,14 @@ export default function TradeApp() {
     setUncertainTx(updated);
   }, []);
 
-  const session = useWalletSession({ storageKey: "oddsay-burner", rpc: RPC_URL, onSigned });
+  const browserRpc = useMemo(
+    () =>
+      process.env.NEXT_PUBLIC_ODDSAY_RPC || typeof window === "undefined"
+        ? RPC_URL
+        : `${window.location.origin}/api/rpc`,
+    [],
+  );
+  const session = useWalletSession({ storageKey: "oddsay-burner", rpc: browserRpc, onSigned });
   const {
     publicKey,
     client: walletClient,
@@ -827,7 +834,10 @@ export default function TradeApp() {
       // claim scan on every tick (keeps retrying through devnet 429s)
       void scanClaimable(views);
     } catch (e) {
-      setPollError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      setPollError(
+        /429|rate limit/i.test(msg) ? "Devnet RPC busy — retrying automatically in 15 s…" : msg,
+      );
     } finally {
       polling.current = false;
     }
@@ -1978,28 +1988,26 @@ export default function TradeApp() {
               </div>
             </div>
 
-            <div className="cockpit cockpit-secondary">
-              <div id="claim-panel">
-                <ClaimPanel
-                  positions={claimable}
-                  scanState={claimScanState}
-                  busyPda={claimBusy}
-                  disabled={
-                    buyBusy !== null ||
-                    resetBusy ||
-                    status === "funding" ||
-                    reconciliationPending ||
-                    uncertainTx !== null
-                  }
-                  error={claimError}
-                  receipts={receipts}
-                  onClaim={claim}
-                />
-              </div>
+            <div id="claim-panel" className="claim-full-row">
+              <ClaimPanel
+                positions={claimable}
+                scanState={claimScanState}
+                busyPda={claimBusy}
+                disabled={
+                  buyBusy !== null ||
+                  resetBusy ||
+                  status === "funding" ||
+                  reconciliationPending ||
+                  uncertainTx !== null
+                }
+                error={claimError}
+                receipts={receipts}
+                onClaim={claim}
+              />
+            </div>
 
-              <div id="replay-panel">
-                <ReplayPanel records={records} onChainResolved={resolvedRounds} />
-              </div>
+            <div id="replay-panel" className="cockpit cockpit-secondary">
+              <ReplayPanel records={records} onChainResolved={resolvedRounds} />
             </div>
           </div>
         </div>

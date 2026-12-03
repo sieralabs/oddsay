@@ -68,128 +68,140 @@ export default function ReplayPanel({ records, onChainResolved }: ReplayPanelPro
   const chainRound = onChainResolved[0] ?? null;
 
   return (
-    <section className="card" aria-label="Replay of the last resolved round">
-      <div className="card-title">
-        Last resolved round <span className="badge replay">REPLAY</span>
-      </div>
-      <p className="fine">
-        Replay data is history, not live. Source: {records?.source ?? "loading…"}
-        {records?.fixture ? " — FIXTURE: illustrative numbers, not live oracle data." : ""}
-      </p>
+    <>
+      <section className="card" aria-label="Replay of the last resolved round">
+        <div className="card-title">
+          Last resolved round <span className="badge replay">REPLAY</span>
+        </div>
+        <p className="fine">
+          Replay data is history, not live. Source: {records?.source ?? "loading…"}
+          {records?.fixture ? " — FIXTURE: illustrative numbers, not live oracle data." : ""}
+        </p>
 
-      {resolved ? (
-        <div className="replay-card">
-          <div className="replay-head">
-            <div>
-              <div className="label">Round</div>
-              <div className="value">{roundWindowLabel(resolved.T, resolved.endTs)}</div>
+        {resolved ? (
+          <div className="replay-card">
+            <div className="replay-head">
+              <div>
+                <div className="label">Round</div>
+                <div className="value">{roundWindowLabel(resolved.T, resolved.endTs)}</div>
+              </div>
+              <span className={winnerBadgeClass(resolved.winner)}>
+                {winnerLabel(resolved.winner)} (close vs open)
+              </span>
             </div>
-            <span className={winnerBadgeClass(resolved.winner)}>
-              {winnerLabel(resolved.winner)} (close vs open)
-            </span>
-          </div>
 
-          <div className="evidence-grid">
-            <EvidenceTile label="Pyth open" e={resolved.open} />
-            <EvidenceTile label="Pyth close" e={resolved.close} />
-          </div>
-
-          {(resolved.close?.account || resolved.resolveSignature || resolved.claimSignature) && (
-            <div className="proof-links">
-              {resolved.close?.account && (
-                <div className="proof-link">
-                  <span className="label">Update account</span>
-                  <a
-                    className="mono link"
-                    href={`https://solscan.io/account/${resolved.close.account}?cluster=devnet`}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    title={resolved.close.account}
-                  >
-                    {shortAddress(resolved.close.account)} ↗
-                  </a>
-                </div>
-              )}
-              {resolved.resolveSignature && (
-                <div className="proof-link">
-                  <span className="label">Resolve tx</span>
-                  <a
-                    className="mono link"
-                    href={`https://solscan.io/tx/${resolved.resolveSignature}?cluster=devnet`}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    title={resolved.resolveSignature}
-                  >
-                    {resolved.resolveSignature.slice(0, 12)}… ↗
-                  </a>
-                </div>
-              )}
-              {resolved.claimSignature && (
-                <div className="proof-link">
-                  <span className="label">Claim tx</span>
-                  <a
-                    className="mono link"
-                    href={`https://solscan.io/tx/${resolved.claimSignature}?cluster=devnet`}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    title={resolved.claimSignature}
-                  >
-                    {resolved.claimSignature.slice(0, 12)}… ↗
-                  </a>
-                </div>
-              )}
+            <div className="evidence-grid">
+              <EvidenceTile label="Pyth open" e={resolved.open} />
+              <EvidenceTile label="Pyth close" e={resolved.close} />
             </div>
-          )}
-        </div>
-      ) : chainRound && chainRound.state.winner ? (
-        <div className="replay-card">
-          <div className="replay-head">
-            <div>
-              <div className="label">On-chain round</div>
-              <div className="value">{roundWindowLabel(chainRound.startTs, chainRound.endTs)}</div>
-            </div>
-            <span className="badge ok">
-              {sideOfWinner(chainRound.state.winner)} won (authority)
-            </span>
-          </div>
-          <div className="kv">
-            <span className="label">Pyth evidence</span>
-            <span className="pending">
-              unavailable from the operator feed — PENDING, never a later price
-            </span>
-          </div>
-        </div>
-      ) : (
-        <div className="notice">No resolved round records yet.</div>
-      )}
 
-      <h3 className="sub">
-        Missing-data example <span className="badge replay">REPLAY</span>
-      </h3>
-      {missing ? (
-        <div className="replay-card">
-          <div className="kv">
-            <span className="label">Round</span>
-            <span className="value">{roundWindowLabel(missing.T, missing.endTs)}</span>
+            {(resolved.close?.account || resolved.resolveSignature || resolved.claimSignature) && (
+              <div className="proof-links">
+                {resolved.close?.account && (
+                  <div className="proof-link">
+                    <span className="label">Update account</span>
+                    <a
+                      className="mono link"
+                      href={`https://solscan.io/account/${resolved.close.account}?cluster=devnet`}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      title={resolved.close.account}
+                    >
+                      {shortAddress(resolved.close.account)} ↗
+                    </a>
+                  </div>
+                )}
+                {resolved.resolveSignature && (
+                  <div className="proof-link">
+                    <span className="label">Resolve tx</span>
+                    <a
+                      className="mono link"
+                      href={`https://solscan.io/tx/${resolved.resolveSignature}?cluster=devnet`}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      title={resolved.resolveSignature}
+                    >
+                      {resolved.resolveSignature.slice(0, 12)}… ↗
+                    </a>
+                  </div>
+                )}
+                {resolved.claimSignature && (
+                  <div className="proof-link">
+                    <span className="label">Claim tx</span>
+                    <a
+                      className="mono link"
+                      href={`https://solscan.io/tx/${resolved.claimSignature}?cluster=devnet`}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      title={resolved.claimSignature}
+                    >
+                      {resolved.claimSignature.slice(0, 12)}… ↗
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          <div className="kv">
-            <span className="label">Status</span>
-            <span className="pending">PENDING — {missing.reason ?? "close evidence missing"}</span>
+        ) : chainRound && chainRound.state.winner ? (
+          <div className="replay-card">
+            <div className="replay-head">
+              <div>
+                <div className="label">On-chain round</div>
+                <div className="value">
+                  {roundWindowLabel(chainRound.startTs, chainRound.endTs)}
+                </div>
+              </div>
+              <span className="badge ok">
+                {sideOfWinner(chainRound.state.winner)} won (authority)
+              </span>
+            </div>
+            <div className="kv">
+              <span className="label">Pyth evidence</span>
+              <span className="pending">
+                unavailable from the operator feed — PENDING, never a later price
+              </span>
+            </div>
           </div>
-          <div className="kv">
-            <span className="label">Rule</span>
-            <span className="muted">
-              retries the SAME timestamp ({iso(missing.endTs)}); a later price is never substituted,
-              and the round is never resolved from bad data.
-            </span>
-          </div>
+        ) : (
+          <div className="notice">No resolved round records yet.</div>
+        )}
+      </section>
+
+      <section className="card" aria-label="Missing-data replay example">
+        <div className="card-title">
+          Missing-data example <span className="badge replay">REPLAY</span>
         </div>
-      ) : (
-        <div className="notice">
-          No pending example in the current records — every listed round has complete evidence or is
-          still open.
-        </div>
-      )}
-    </section>
+        <p className="fine">
+          Rounds missing close oracle evidence remain PENDING on the exact close timestamp — a later
+          price is never substituted.
+        </p>
+        {missing ? (
+          <div className="replay-card">
+            <div className="kv">
+              <span className="label">Round</span>
+              <span className="value">{roundWindowLabel(missing.T, missing.endTs)}</span>
+            </div>
+            <div className="kv">
+              <span className="label">Status</span>
+              <span className="pending">
+                PENDING — {missing.reason ?? "close evidence missing"}
+              </span>
+            </div>
+            <div className="kv">
+              <span className="label">Rule</span>
+              <span className="muted">
+                retries the SAME timestamp ({iso(missing.endTs)}); a later price is never
+                substituted, and the round is never resolved from bad data.
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="notice">
+            No pending example in the current records — every listed round has complete evidence or
+            is still open.
+          </div>
+        )}
+      </section>
+    </>
   );
 }
