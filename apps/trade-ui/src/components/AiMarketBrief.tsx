@@ -54,8 +54,8 @@ export default function AiMarketBrief() {
       <div className="card-title-row ai-brief-head">
         <div className="card-title" id="ai-market-brief-title">
           AI Market Brief
-          <span className={`badge ${ai ? "live" : "replay"}`}>
-            {ai ? (brief?.model ?? "Muse Spark") : "Deterministic fallback"}
+          <span className={`badge ${brief ? (ai ? "live" : "replay") : "net"}`}>
+            {brief ? (ai ? (brief.model ?? "Muse Spark") : "Deterministic fallback") : "Preparing"}
           </span>
           <span className="badge net">Meta Muse Spark · Read-only</span>
         </div>
