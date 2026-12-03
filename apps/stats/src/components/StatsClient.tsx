@@ -152,6 +152,21 @@ function RoundTable({ rounds }: { rounds: RoundView[] }) {
   );
 }
 
+function directionLabel(direction: string): string {
+  switch (direction) {
+    case "usdcToYes":
+      return "Buy UP";
+    case "usdcToNo":
+      return "Buy DOWN";
+    case "yesToUsdc":
+      return "Sell UP";
+    case "noToUsdc":
+      return "Sell DOWN";
+    default:
+      return direction;
+  }
+}
+
 function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
   if (swaps.length === 0) {
     return (
@@ -197,7 +212,7 @@ function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
                 </a>
               </td>
               <td className="left">{swap.cohort}</td>
-              <td className="left">{swap.direction}</td>
+              <td className="left">{directionLabel(swap.direction)}</td>
               <td>{fmt(Number(swap.amountInRaw) / 1_000_000)}</td>
               <td>{fmt(Number(swap.volumeRaw) / 1_000_000)}</td>
               <td>{fmt(Number(swap.feeRaw) / 1_000_000)}</td>
@@ -290,9 +305,10 @@ export default function StatsClient({ initial }: { initial: Snapshot }) {
         </div>
       </div>
       <p className="note">
-        The 2% swap fee (USDC leg) splits 50% protocol DAO / 50% market creator; ODDSAY creates its
-        own markets, so it receives the creator half: {fmt(totals.creatorFeesMusdc)} mUSDC (protocol
-        half {fmt(totals.protocolFeesMusdc)} mUSDC). Claims carry no protocol fee.
+        Standard swaps carry a 2% fee (USDC leg) and builder test wallets 1%, split 50% protocol DAO
+        / 50% market creator; ODDSAY creates its own markets, so it receives the creator half:{" "}
+        {fmt(totals.creatorFeesMusdc)} mUSDC (protocol half {fmt(totals.protocolFeesMusdc)} mUSDC).
+        Claims carry no protocol fee.
       </p>
 
       <h2>By cohort (all figures devnet)</h2>

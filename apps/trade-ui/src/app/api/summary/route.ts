@@ -18,7 +18,6 @@ export async function GET(req: Request) {
       {
         mode: "deterministic-fallback",
         model: null,
-        requestedModel: process.env.META_MODEL_ID?.trim() || "muse-spark-1.3-contributor",
         generatedAt: new Date().toISOString(),
         cacheTtlSeconds: 75,
         cached: false,

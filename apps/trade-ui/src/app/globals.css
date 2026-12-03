@@ -673,7 +673,8 @@ input {
   margin-top: 18px;
 }
 
-.claim-full-row {
+.claim-full-row,
+.brief-full-row {
   margin-top: 18px;
 }
 
@@ -2968,7 +2969,7 @@ button.sc-demo-trigger:hover .sc-play-badge {
   max-width: calc(100vw - 24px);
   padding: 14px;
   border-radius: 16px;
-  background: rgba(20, 20, 24, 0.96);
+  background: #12131a;
   border: 1px solid var(--border-strong);
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.75);
   backdrop-filter: blur(20px);

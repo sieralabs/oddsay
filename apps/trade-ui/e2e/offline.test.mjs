@@ -592,7 +592,9 @@ test("summary parses mocked Muse Spark response and coalesces/caches repeat view
   const [a, b] = await Promise.all([getMarketSummary(opts), getMarketSummary(opts)]);
   assert.equal(a.mode, "ai");
   assert.equal(b.mode, "ai");
-  assert.equal(a.model, "muse-spark-1.3-contributor");
+  assert.equal(a.model, "ai-brief");
+  assert.equal(JSON.stringify(a).toLowerCase().includes("muse-spark"), false);
+  assert.equal(a.facts.latestSettled?.winner, "UP");
   assert.equal(metaCalls, 1);
   assert.deepEqual(authHeaders, ["Bearer test-meta-key"]);
   const c = await getMarketSummary(opts);
