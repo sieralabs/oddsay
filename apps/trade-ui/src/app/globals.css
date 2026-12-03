@@ -693,9 +693,19 @@ input {
   min-width: 0;
 }
 
-#claim-panel > .card,
+#claim-panel > .card {
+  height: 100%;
+}
+
 #replay-panel > .card {
   height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+#replay-panel > .card > .replay-card,
+#replay-panel > .card > .notice {
+  flex: 1;
 }
 
 @media (max-width: 980px) {
