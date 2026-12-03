@@ -22,15 +22,16 @@ export const runtime = "nodejs";
 
 const MAX_ROUNDS = 20;
 const MAX_UPSTREAM_BYTES = 1_000_000;
+const MAX_LOCAL_FILE_BYTES = 64_000_000;
 const UPSTREAM_TIMEOUT_MS = 5_000;
 const SHARED_CACHE_MS = 5_000;
 
 let sharedCache: { expiresAt: number; body: RoundsResponse } | null = null;
 let sharedInflight: Promise<RoundsResponse> | null = null;
 
-function parseJsonText(text: string): unknown {
-  if (new TextEncoder().encode(text).byteLength > MAX_UPSTREAM_BYTES) {
-    throw new Error("rounds payload exceeds 1 MB input budget");
+function parseJsonText(text: string, maxBytes = MAX_UPSTREAM_BYTES): unknown {
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    throw new Error(`rounds payload exceeds ${Math.round(maxBytes / 1_000_000)} MB input budget`);
   }
   return JSON.parse(text);
 }
@@ -64,8 +65,8 @@ async function readResponseJsonLimited(res: Response): Promise<unknown> {
 
 async function readRoundsFileLimited(file: string): Promise<string> {
   const info = await stat(file);
-  if (info.size > MAX_UPSTREAM_BYTES) {
-    throw new Error("rounds payload exceeds 1 MB input budget");
+  if (info.size > MAX_LOCAL_FILE_BYTES) {
+    throw new Error("rounds payload exceeds 64 MB local file budget");
   }
   return readFile(file, "utf8");
 }
@@ -77,7 +78,7 @@ async function loadRaw(): Promise<{ source: string; fixture: boolean; raw: unkno
       return {
         source: "operator rounds JSON (file)",
         fixture: false,
-        raw: parseJsonText(await readRoundsFileLimited(file)),
+        raw: parseJsonText(await readRoundsFileLimited(file), MAX_LOCAL_FILE_BYTES),
       };
     } catch (e) {
       console.error(`ODDSAY_ROUNDS_FILE unreadable (${file}):`, e);

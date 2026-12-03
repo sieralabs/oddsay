@@ -728,10 +728,29 @@ input {
   flex-direction: column;
 }
 
-#live-round .fine:last-child,
-#perp-shield .fine:last-child {
+.cockpit-cta-dock {
   margin-top: auto;
-  padding-top: 10px;
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cockpit-cta-dock button.primary {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.cockpit-fine-dock {
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cockpit-fine-dock .fine {
+  margin: 0;
 }
 
 #perp-shield .grid.quad {
