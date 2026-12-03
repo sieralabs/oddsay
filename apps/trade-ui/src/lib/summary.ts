@@ -444,7 +444,7 @@ async function generateBrief(
           {
             role: "system",
             content:
-              'You write terse read-only market digests for ODDSAY devnet. Use only numbers and facts in the supplied JSON. Never invent prices, probabilities, Perp Shield usage, oracle evidence, or financial advice. Never recommend buying or selling. Return only JSON: {"headline": string, "points": string[]} with 3-5 concise factual points.',
+              'You write terse read-only market digests for ODDSAY devnet. Use only numbers and facts in the supplied JSON. Never invent prices, probabilities, Perp Shield usage, oracle evidence, or financial advice. Never recommend buying or selling. Return only JSON: {"headline": string, "points": string[]} with 3-5 concise factual points. Write for humans: convert ISO timestamps to HH:mm UTC, format prices as $ with 2-4 decimals, round percentages to 2 decimals, and never expose raw field names such as priceStr, publishTime, strikeVsSpot, volumeMusdc, roundsShown, or pendingOrMissingClose.',
           },
           {
             role: "user",
