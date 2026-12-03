@@ -284,7 +284,7 @@ export default function WalletBar({
         {(actionNotice || actionErr || needsSol || (usdc !== null && usdc < 1)) && (
           <div className="wallet-foot">
             {actionNotice && <p className="wallet-note-pill ok-pill">{actionNotice}</p>}
-            {actionErr && <p className="error-text">{actionErr}</p>}
+            {actionErr && actionErr !== error && <p className="error-text">{actionErr}</p>}
             {(needsSol || (usdc !== null && usdc < 1)) && (
               <p className="wallet-note-pill">
                 Need devnet tokens for trades — click <strong>Airdrop devSOL</strong> /{" "}
@@ -574,7 +574,7 @@ export default function WalletBar({
         (status === "ready" && needsSol)) && (
         <div className="wallet-foot">
           {actionNotice && <p className="wallet-note-pill ok-pill">{actionNotice}</p>}
-          {actionErr && <p className="error-text">{actionErr}</p>}
+          {actionErr && actionErr !== error && <p className="error-text">{actionErr}</p>}
           {resetError && <p className="error-text">{resetError}</p>}
           {unclassifiedTokenCount > 0 && (
             <p className="wallet-note-pill">

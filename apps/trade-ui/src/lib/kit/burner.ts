@@ -265,12 +265,12 @@ export async function requestDevnetSol(
     return { funded: true, signature: sig, usdc: 0, sol: solAmount };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    const rateLimited = /429|airdrop|limit|too many/i.test(msg);
+    const unavailable = /429|410|closed|airdrop|limit|too many/i.test(msg);
     return {
       funded: false,
-      reason: rateLimited
-        ? "Devnet SOL airdrop is rate-limited on this IP — top up at faucet.solana.com then click Refresh."
-        : `devSOL airdrop failed (${msg})`,
+      reason: unavailable
+        ? "Public devnet RPC airdrop is closed/rate-limited — drip devSOL at faucet.solana.com then click Retry funding."
+        : `devSOL airdrop failed (${msg.slice(0, 120)})`,
     };
   }
 }
