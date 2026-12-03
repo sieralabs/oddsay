@@ -154,22 +154,34 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
     assert.equal(index.configured, true);
     assert.equal(index.rounds, 5);
     const closeTs = Number(closeAtUs);
-    assert.equal(lookupProof(index, "SOL/USD", roundId, closeTs)?.closePrice, "200.00000000");
-    assert.equal(lookupProof(index, "BTC/USD", roundId, closeTs)?.closePrice, "90000.00000000");
-    assert.equal(lookupProof(index, "ETH/USD", roundId, closeTs)?.closePrice, "3000.00000000");
-    assert.equal(lookupProof(index, "XAU/USD", roundId, closeTs)?.closePrice, "4200.00000000");
-    assert.equal(lookupProof(index, "EUR/USD", roundId, closeTs)?.closePrice, "1.10000000");
     assert.equal(
-      lookupProof(index, "SOL/USD", "unknown-round", closeTs)?.closePrice,
+      lookupProof(index, "SOL/USD", roundId, closeTs, "resolve-sol")?.closePrice,
       "200.00000000",
     );
     assert.equal(
-      lookupProof(index, "BTC/USD", "unknown-round", closeTs)?.closePrice,
+      lookupProof(index, "BTC/USD", roundId, closeTs, null)?.closePrice,
+      "90000.00000000",
+    );
+    assert.equal(
+      lookupProof(index, "ETH/USD", roundId, closeTs, null)?.closePrice,
+      "3000.00000000",
+    );
+    assert.equal(
+      lookupProof(index, "XAU/USD", roundId, closeTs, null)?.closePrice,
+      "4200.00000000",
+    );
+    assert.equal(lookupProof(index, "EUR/USD", roundId, closeTs, null)?.closePrice, "1.10000000");
+    assert.equal(
+      lookupProof(index, "SOL/USD", "unknown-round", closeTs, "resolve-sol")?.closePrice,
+      "200.00000000",
+    );
+    assert.equal(
+      lookupProof(index, "BTC/USD", "unknown-round", closeTs, null)?.closePrice,
       "90000.00000000",
     );
     // A same-start lab round with a different close window must not inherit the 15m proof.
-    assert.equal(lookupProof(index, "SOL/USD", roundId, closeTs + 1), null);
-    assert.equal(lookupProof(index, "BTC/USD", roundId, closeTs + 1), null);
+    assert.equal(lookupProof(index, "SOL/USD", roundId, closeTs + 1, "resolve-sol"), null);
+    assert.equal(lookupProof(index, "BTC/USD", roundId, closeTs + 1, null), null);
     assert.equal(
       lookupProof(index, "SOL/USD", roundId, closeTs, "resolve-sol")?.closePrice,
       "200.00000000",

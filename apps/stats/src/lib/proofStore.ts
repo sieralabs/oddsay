@@ -154,17 +154,13 @@ function pairOfProof(record: ProofRecordLike): AssetPair | undefined {
 function proofMatchesMarketWindow(
   indexed: IndexedPythView,
   closeTsUs: number,
-  expectedResolveTx: string | null | undefined,
+  expectedResolveTx: string | null,
 ): boolean {
   if (indexed.closeTsUs !== closeTsUs) return false;
   // Legacy proof rows may predate resolve-tx recording. When a signature is
   // present, however, it must agree with the resolve transaction independently
   // indexed from the market; otherwise the evidence belongs to another market.
-  if (
-    indexed.resolveTxSignature &&
-    expectedResolveTx !== undefined &&
-    indexed.resolveTxSignature !== expectedResolveTx
-  ) {
+  if (indexed.resolveTxSignature && indexed.resolveTxSignature !== expectedResolveTx) {
     return false;
   }
   return true;
@@ -175,7 +171,7 @@ export function lookupProof(
   pair: AssetPair,
   roundId: string,
   closeTsUs: number,
-  expectedResolveTx?: string | null,
+  expectedResolveTx: string | null,
 ): PythView | null {
   if (!index) return null;
   const canonicalRoundId = splitPairRoundId(roundId).roundId || roundId;
