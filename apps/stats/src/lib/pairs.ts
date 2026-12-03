@@ -96,8 +96,7 @@ export function pairFromPythFeedId(feedId: unknown): AssetPair | undefined {
       return "BTC/USD";
     case 2:
       return "ETH/USD";
-    case 5: // legacy ODDSAY proof-contract SOL id
-    case 6: // current Pyth Pro SOL/USD symbol id
+    case 6:
       return "SOL/USD";
     case 327:
       return "EUR/USD";

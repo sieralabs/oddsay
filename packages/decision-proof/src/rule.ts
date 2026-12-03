@@ -12,8 +12,23 @@ export const MAX_FEED_AGE_US = 2_000_000n; // 2 seconds
 /** Settlement requires a confidence band of at most 0.5% of the price. */
 export const MAX_CONFIDENCE_BPS = 50n;
 
-/** Pyth Pro SOL/USD feed id (ODDSAY shared contract). */
-export const SOL_USD_FEED_ID = 5;
+/** Pyth Pro feed ids for the supported ODDSAY 15m pairs (shared contract). */
+export const SOL_USD_FEED_ID = 6;
+export const BTC_USD_FEED_ID = 1;
+export const ETH_USD_FEED_ID = 2;
+export const XAU_USD_FEED_ID = 346;
+export const EUR_USD_FEED_ID = 327;
+
+export const ASSET_PAIRS = ["SOL/USD", "BTC/USD", "ETH/USD", "XAU/USD", "EUR/USD"] as const;
+export type AssetPair = (typeof ASSET_PAIRS)[number];
+
+export const FEED_ID_BY_PAIR: Record<AssetPair, number> = {
+  "SOL/USD": SOL_USD_FEED_ID,
+  "BTC/USD": BTC_USD_FEED_ID,
+  "ETH/USD": ETH_USD_FEED_ID,
+  "XAU/USD": XAU_USD_FEED_ID,
+  "EUR/USD": EUR_USD_FEED_ID,
+};
 
 /** Pyth Pro 200 ms channel used for settlement. */
 export const SETTLEMENT_CHANNEL_ID = 3;
@@ -44,6 +59,69 @@ export function roundIdFor(openAtUs: bigint): string {
   }
   const ms = Number(openAtUs / 1000n);
   return new Date(ms).toISOString().replace(".000Z", "Z");
+}
+
+const TIMESTAMP_ROUND_ID = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const QUALIFIED_ROUND_ID =
+  /^(BTC\/USD|ETH\/USD|XAU\/USD|EUR\/USD):(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$/;
+
+export interface ParsedAssetRoundId {
+  pair: AssetPair;
+  timestampRoundId: string;
+  qualified: boolean;
+}
+
+export function isAssetPair(value: unknown): value is AssetPair {
+  return typeof value === "string" && (ASSET_PAIRS as readonly string[]).includes(value);
+}
+
+export function feedIdForPair(pair: AssetPair): number {
+  return FEED_ID_BY_PAIR[pair];
+}
+
+export function pairForFeedId(feedId: number): AssetPair | null {
+  for (const pair of ASSET_PAIRS) {
+    if (FEED_ID_BY_PAIR[pair] === feedId) {
+      return pair;
+    }
+  }
+  return null;
+}
+
+/**
+ * Canonical round identity. SOL keeps the historical timestamp-only id;
+ * non-SOL pairs are pair-qualified so simultaneous rounds cannot overwrite
+ * each other in roundId-keyed proof stores.
+ */
+export function roundIdForPair(openAtUs: bigint, pair: AssetPair): string {
+  const timestampRoundId = roundIdFor(openAtUs);
+  return pair === "SOL/USD" ? timestampRoundId : `${pair}:${timestampRoundId}`;
+}
+
+/** Parse either the legacy SOL timestamp id or a canonical pair-qualified id. */
+export function parseAssetRoundId(roundId: string): ParsedAssetRoundId | null {
+  if (TIMESTAMP_ROUND_ID.test(roundId)) {
+    return { pair: "SOL/USD", timestampRoundId: roundId, qualified: false };
+  }
+  const match = QUALIFIED_ROUND_ID.exec(roundId);
+  if (match === null) {
+    return null;
+  }
+  return { pair: match[1] as AssetPair, timestampRoundId: match[2], qualified: true };
+}
+
+export function isValidAssetRoundId(roundId: string): boolean {
+  return parseAssetRoundId(roundId) !== null;
+}
+
+/** True when the round id is canonical for this rule's pair, feed and open stamp. */
+export function roundIdMatchesRule(roundId: string, feedId: number, openAtUs: bigint): boolean {
+  const parsed = parseAssetRoundId(roundId);
+  const pair = pairForFeedId(feedId);
+  if (parsed === null || pair === null || parsed.pair !== pair || !isRoundBoundary(openAtUs)) {
+    return false;
+  }
+  return roundId === roundIdForPair(openAtUs, pair);
 }
 
 export function decimalToBigint(price: DecimalPrice): bigint {

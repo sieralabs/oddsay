@@ -110,16 +110,15 @@ via the workspace script.
   (`ODDSAY_PROOF_STORE` path to the `JsonFileProofStore` file) and shows each
   round's signed Pyth open/close prices, proof status and hash, keyed by
   `rule.closeAtUs == market.endTs * 1e6`.
-- **Pyth feed id discrepancy (flagged, not changed):** the shared contract and
-  `packages/decision-proof` say "Pyth Pro SOL/USD feed 5", but Pyth's own
-  symbology (`https://pyth.dourolabs.app/v1/symbols`) lists feed id **5 =
-  Crypto.NEIRO/USD** and **6 = Crypto.SOL/USD**. This module follows the
-  shared contract and only _displays_ what the decision-proof store publishes;
-  job6 should confirm the feed id before settlement matters. Multi-asset proof
-  records should carry explicit pair metadata (or a pair-qualified round id);
-  the stats reader treats feed ids only as a compatibility fallback. All Pyth API
-  endpoints (Hermes v2, Pyth Pro) now require an API key we do not have —
-  same finding as job6's report.
+- **Pyth feed id correction:** Pyth's symbology
+  (`https://pyth.dourolabs.app/v1/symbols`) lists feed id **5 =
+  Crypto.NEIRO/USD** and **6 = Crypto.SOL/USD**. The proof reader therefore
+  treats only **6** as SOL/USD; the earlier feed-5 compatibility fallback was
+  removed because accepting it could misattribute NEIRO evidence as SOL.
+  Multi-asset proof records should carry explicit pair metadata (or a
+  pair-qualified round id); the stats reader treats feed ids only as a
+  compatibility fallback. All Pyth API endpoints (Hermes v2, Pyth Pro) now
+  require an API key we do not have — same finding as job6's report.
 - No secrets, keys or tokens are committed; the seed script reads the builder
   keypair from an env var and never prints it.
 

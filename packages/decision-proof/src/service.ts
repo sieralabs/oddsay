@@ -4,10 +4,14 @@ import {
   PM_AMM_PROGRAM_ID,
   RULE_VERSION,
   SETTLEMENT_CHANNEL_ID,
-  SOL_USD_FEED_ID,
   USDC_MINT,
   decideWinner,
-  roundIdFor,
+  feedIdForPair,
+  isAssetPair,
+  pairForFeedId,
+  roundIdForPair,
+  roundIdMatchesRule,
+  type AssetPair,
 } from "./rule";
 import {
   computeEvidenceHash,
@@ -47,8 +51,12 @@ export class DecisionProofService {
     return this.store.list();
   }
 
-  createRound(input: { openAtUs: bigint; provenance: Provenance }): ProofRecord {
-    const roundId = roundIdFor(input.openAtUs);
+  createRound(input: { openAtUs: bigint; provenance: Provenance; pair?: AssetPair }): ProofRecord {
+    const pair = input.pair ?? "SOL/USD";
+    if (!isAssetPair(pair)) {
+      throw new DecisionProofError("RULE_INVALID", `unsupported asset pair ${String(pair)}`);
+    }
+    const roundId = roundIdForPair(input.openAtUs, pair);
     if (this.store.get(roundId) !== null) {
       throw new DecisionProofError("ROUND_ALREADY_EXISTS", roundId);
     }
@@ -59,7 +67,7 @@ export class DecisionProofService {
       market: { venue: "solana-devnet", pmAmmProgram: PM_AMM_PROGRAM_ID, usdcMint: USDC_MINT },
       rule: {
         version: RULE_VERSION,
-        feedId: SOL_USD_FEED_ID,
+        feedId: feedIdForPair(pair),
         channelId: SETTLEMENT_CHANNEL_ID,
         openAtUs: input.openAtUs.toString(),
         closeAtUs: (input.openAtUs + 900_000_000n).toString(),
@@ -191,8 +199,17 @@ export class DecisionProofService {
     const withHash: ProofRecord = { ...base, proofHash: computeProofHash(base) };
     const parsed = parseProofRecord(withHash);
     validateStatusChain(parsed);
-    if (parsed.rule.feedId !== SOL_USD_FEED_ID || parsed.rule.channelId !== SETTLEMENT_CHANNEL_ID) {
-      throw new DecisionProofError("RULE_INVALID", "feed/channel mismatch");
+    if (
+      pairForFeedId(parsed.rule.feedId) === null ||
+      parsed.rule.channelId !== SETTLEMENT_CHANNEL_ID
+    ) {
+      throw new DecisionProofError("RULE_INVALID", "unsupported feed/channel");
+    }
+    if (!roundIdMatchesRule(parsed.roundId, parsed.rule.feedId, BigInt(parsed.rule.openAtUs))) {
+      throw new DecisionProofError(
+        "RULE_INVALID",
+        "roundId does not match the rule feed and open stamp",
+      );
     }
     this.store.put(parsed);
     return parsed;

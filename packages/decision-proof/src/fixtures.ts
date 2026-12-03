@@ -2,7 +2,13 @@ import { sha256Hex, toHex } from "./canonical";
 import { DecisionProofError } from "./errors";
 import { encodeLazerPayload, SOLANA_FORMAT_MAGIC } from "./pyth/envelope";
 import { ed25519PublicKeyHexFromSeed, signEd25519 } from "./pyth/verify";
-import { SETTLEMENT_CHANNEL_ID, SOL_USD_FEED_ID, roundIdFor } from "./rule";
+import {
+  SETTLEMENT_CHANNEL_ID,
+  SOL_USD_FEED_ID,
+  feedIdForPair,
+  roundIdForPair,
+  type AssetPair,
+} from "./rule";
 import { DecisionProofService } from "./service";
 import { MemoryProofStore } from "./store";
 import type { FeedEvidence, ProofRecord, ProvenanceKind } from "./types";
@@ -131,6 +137,7 @@ export function createReplayRound(options?: {
   closePriceMantissa?: bigint;
   note?: string;
   syntheticResolveTx?: boolean;
+  pair?: AssetPair;
 }): ReplayRound {
   const openAtUs = options?.openAtUs ?? 1_795_528_800_000_000n; // 2026-11-24T14:00:00Z
   if (openAtUs % 900_000_000n !== 0n) {
@@ -140,19 +147,29 @@ export function createReplayRound(options?: {
   const openPriceMantissa = options?.openPriceMantissa ?? 14_231_000_000n; // $142.31
   const closePriceMantissa = options?.closePriceMantissa ?? 14_502_600_000n; // $145.02 -> UP wins
 
+  const pair = options?.pair ?? "SOL/USD";
+  const feedId = feedIdForPair(pair);
   const signerHex = ed25519PublicKeyHexFromSeed(seed());
   const service = new DecisionProofService({ store: new MemoryProofStore() });
-  const roundId = roundIdFor(openAtUs);
+  const roundId = roundIdForPair(openAtUs, pair);
   const provenance = {
     kind: "labelled-replay" as const,
     note: options?.note ?? FIXTURE_NOTE,
     retrieval: null,
     fixtureSigner: signerHex,
   };
-  service.createRound({ openAtUs, provenance });
+  service.createRound({ openAtUs, provenance, pair });
   service.attachEvidence(roundId, {
-    open: buildFeedEvidence({ channelTimestampUs: openAtUs, priceMantissa: openPriceMantissa }),
-    close: buildFeedEvidence({ channelTimestampUs: closeAtUs, priceMantissa: closePriceMantissa }),
+    open: buildFeedEvidence({
+      channelTimestampUs: openAtUs,
+      priceMantissa: openPriceMantissa,
+      feedId,
+    }),
+    close: buildFeedEvidence({
+      channelTimestampUs: closeAtUs,
+      priceMantissa: closePriceMantissa,
+      feedId,
+    }),
   });
   const record = service.resolve(roundId, {
     keeperWinner: closePriceMantissa >= openPriceMantissa ? "UP" : "DOWN",

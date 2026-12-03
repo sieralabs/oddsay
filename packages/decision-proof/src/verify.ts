@@ -12,8 +12,9 @@ import {
   ROUND_US,
   RULE_VERSION,
   SETTLEMENT_CHANNEL_ID,
-  SOL_USD_FEED_ID,
-  roundIdFor,
+  pairForFeedId,
+  roundIdForPair,
+  roundIdMatchesRule,
 } from "./rule";
 import { computeEvidenceHash, computeProofHash, parseProofRecord } from "./schema";
 import type {
@@ -95,19 +96,27 @@ export function verifyProofRecord(value: unknown, options: VerifyOptions = {}): 
       failure("RULE_INVALID", "rule.closeAtUs", `close ${rule.closeAtUs} != open + 900s`),
     );
   }
-  if (rule.feedId !== SOL_USD_FEED_ID || rule.channelId !== SETTLEMENT_CHANNEL_ID) {
+  const rulePair = pairForFeedId(rule.feedId);
+  if (rulePair === null || rule.channelId !== SETTLEMENT_CHANNEL_ID) {
     reasons.push(
       failure(
         "RULE_INVALID",
         "rule.feedId",
-        `expected feed ${SOL_USD_FEED_ID} on channel ${SETTLEMENT_CHANNEL_ID}`,
+        `unsupported feed ${rule.feedId} on channel ${rule.channelId}; expected a supported ODDSAY pair feed on channel ${SETTLEMENT_CHANNEL_ID}`,
       ),
     );
   }
-  const expectedRoundId = isRoundBoundary(openAtUs) ? roundIdFor(openAtUs) : null;
-  if (expectedRoundId !== null && record.roundId !== expectedRoundId) {
+  if (!roundIdMatchesRule(record.roundId, rule.feedId, openAtUs)) {
+    const expectedRoundId =
+      rulePair !== null && isRoundBoundary(openAtUs) ? roundIdForPair(openAtUs, rulePair) : null;
     reasons.push(
-      failure("RULE_INVALID", "roundId", `expected ${expectedRoundId} for open ${rule.openAtUs}`),
+      failure(
+        "RULE_INVALID",
+        "roundId",
+        expectedRoundId === null
+          ? "roundId does not match the rule feed and open stamp"
+          : `expected ${expectedRoundId} for feed ${rule.feedId} and open ${rule.openAtUs}`,
+      ),
     );
   }
   const computedProofHash = computeProofHash(record);
@@ -348,7 +357,7 @@ function checkEvidence(
 
   try {
     const payload = decodeLazerPayload(envelope.envelope.message);
-    const feed = findFeed(payload, SOL_USD_FEED_ID);
+    const feed = findFeed(payload, record.rule.feedId);
 
     if (payload.timestampUs !== expectedTimestampUs) {
       reasons.push(

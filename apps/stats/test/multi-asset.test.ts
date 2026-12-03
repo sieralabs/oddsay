@@ -117,7 +117,7 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
       JSON.stringify([
         proofRecord({
           roundId,
-          feedId: 5,
+          feedId: 6,
           closeAtUs,
           price: "20000000000",
           resolveSignature: "resolve-sol",
@@ -148,6 +148,14 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
           feedId: 999,
           closeAtUs,
           price: "2",
+        }),
+        // Pyth Pro feed 5 is NEIRO/USD; it must not overwrite or become SOL evidence.
+        proofRecord({
+          roundId,
+          pair: "SOL/USD",
+          feedId: 5,
+          closeAtUs,
+          price: "1",
         }),
       ]),
     );
@@ -190,6 +198,23 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
       "200.00000000",
     );
     assert.equal(lookupProof(index, "SOL/USD", roundId, closeTs, "wrong-market-resolve"), null);
+    // A same-start shorter lab round can still use its own close-time proof when
+    // the exact round candidate belongs to the longer window.
+    const solProof = index.byPairRoundId.get(`SOL/USD:${roundId}`);
+    assert.ok(solProof);
+    const labProof = {
+      ...solProof,
+      closeTsUs: closeTs + 1,
+      resolveTxSignature: "resolve-lab",
+      view: { ...solProof.view, closePrice: "210.00000000" },
+    };
+    index.byPairCloseTs.set(`SOL/USD:${closeTs + 1}`, labProof);
+    index.byCloseTs.set(closeTs + 1, labProof);
+    assert.equal(
+      lookupProof(index, "SOL/USD", roundId, closeTs + 1, "resolve-lab")?.closePrice,
+      "210.00000000",
+    );
+    assert.equal(lookupProof(index, "SOL/USD", roundId, closeTs + 1, "resolve-lab", false), null);
     // Resolved markets do not fall back to unbound evidence merely because pair,
     // round id and close timestamp match.
     assert.equal(lookupProof(index, "BTC/USD", roundId, closeTs, "resolve-btc"), null);

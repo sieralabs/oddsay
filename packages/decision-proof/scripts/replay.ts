@@ -294,7 +294,7 @@ function checkHardening(): void {
   );
 
   const feedTamper = cloneRecord();
-  feedTamper.evidence.open!.feedId = 6;
+  feedTamper.evidence.open!.feedId = 1;
   feedTamper.proofHash = computeProofHash(feedTamper);
   const feedResult = verifyProofRecord(feedTamper, { mode: "replay" }) as VerifyFail;
   check(
@@ -786,6 +786,122 @@ function checkLifecycle(): void {
   check("claiming before resolution is refused", earlyClaimRefused);
 }
 
+function checkMultiAssetRounds(): void {
+  section("Multi-asset rounds share one close window without overwriting each other");
+  const signerHex = createReplayRound().fixtureSigner;
+  const provenance = {
+    kind: "labelled-replay" as const,
+    note: FIXTURE_NOTE,
+    retrieval: null,
+    fixtureSigner: signerHex,
+  };
+  const service = new DecisionProofService({ store: new MemoryProofStore() });
+  const sol = service.createRound({ openAtUs: OPEN_AT_US, provenance, pair: "SOL/USD" });
+  const btc = service.createRound({ openAtUs: OPEN_AT_US, provenance, pair: "BTC/USD" });
+  check(
+    "SOL keeps the legacy timestamp id and BTC is pair-qualified",
+    sol.roundId === roundIdFor(OPEN_AT_US) && btc.roundId.startsWith("BTC/USD:"),
+  );
+  check("the same timestamp produces distinct proof identities", sol.roundId !== btc.roundId);
+
+  service.attachEvidence(sol.roundId, {
+    open: buildFeedEvidence({
+      channelTimestampUs: OPEN_AT_US,
+      priceMantissa: 14_231_000_000n,
+    }),
+    close: buildFeedEvidence({
+      channelTimestampUs: OPEN_AT_US + 900_000_000n,
+      priceMantissa: 14_502_600_000n,
+    }),
+  });
+  service.attachEvidence(btc.roundId, {
+    open: buildFeedEvidence({
+      channelTimestampUs: OPEN_AT_US,
+      priceMantissa: 5_142_570_000_000n,
+      feedId: 1,
+    }),
+    close: buildFeedEvidence({
+      channelTimestampUs: OPEN_AT_US + 900_000_000n,
+      priceMantissa: 5_150_000_000_000n,
+      feedId: 1,
+    }),
+  });
+  const solResolved = service.resolve(sol.roundId, {
+    keeperWinner: "UP",
+    resolveTx: {
+      signature: "5".repeat(64),
+      network: "solana-devnet",
+      proofMemo: service.memoFor(sol.roundId),
+      synthetic: true,
+    },
+  });
+  const btcResolved = service.resolve(btc.roundId, {
+    keeperWinner: "UP",
+    resolveTx: {
+      signature: "6".repeat(64),
+      network: "solana-devnet",
+      proofMemo: service.memoFor(btc.roundId),
+      synthetic: true,
+    },
+  });
+  check(
+    "simultaneous SOL and BTC proofs both remain retrievable",
+    service.list().length === 2 &&
+      service.get(sol.roundId)?.proofHash === solResolved.proofHash &&
+      service.get(btc.roundId)?.proofHash === btcResolved.proofHash,
+  );
+  check(
+    "both simultaneous pair proofs verify independently",
+    verifyProofRecord(solResolved, { mode: "replay" }).ok &&
+      verifyProofRecord(btcResolved, { mode: "replay" }).ok,
+  );
+
+  const mismatched = JSON.parse(JSON.stringify(btcResolved)) as typeof btcResolved;
+  mismatched.roundId = sol.roundId;
+  mismatched.proofHash = computeProofHash(mismatched);
+  const mismatchResult = verifyProofRecord(mismatched, { mode: "replay" }) as VerifyFail;
+  check(
+    "a BTC proof cannot reuse the SOL round identity",
+    mismatchResult.ok === false &&
+      mismatchResult.reasons.some(
+        (reason) => reason.code === "RULE_INVALID" && reason.field === "roundId",
+      ),
+  );
+
+  const wrongSolFeed = JSON.parse(JSON.stringify(solResolved)) as typeof solResolved;
+  wrongSolFeed.rule.feedId = 5; // Pyth Pro feed 5 is NEIRO/USD, not SOL/USD.
+  wrongSolFeed.proofHash = computeProofHash(wrongSolFeed);
+  const wrongSolFeedResult = verifyProofRecord(wrongSolFeed, { mode: "replay" }) as VerifyFail;
+  check(
+    "legacy feed 5 is not accepted as SOL/USD evidence",
+    wrongSolFeedResult.ok === false &&
+      wrongSolFeedResult.reasons.some(
+        (reason) => reason.code === "RULE_INVALID" && reason.field === "rule.feedId",
+      ),
+  );
+
+  const file = join(
+    tmpdir(),
+    `oddsay-proof-multi-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`,
+  );
+  const jsonStore = new JsonFileProofStore(file);
+  try {
+    jsonStore.put(solResolved);
+    jsonStore.put(btcResolved);
+    check(
+      "the JSON proof store retains both simultaneous pair records",
+      jsonStore.list().length === 2 &&
+        jsonStore.get(sol.roundId)?.proofHash === solResolved.proofHash &&
+        jsonStore.get(btc.roundId)?.proofHash === btcResolved.proofHash,
+    );
+  } finally {
+    jsonStore.close();
+    if (existsSync(file)) {
+      unlinkSync(file);
+    }
+  }
+}
+
 async function main(): Promise<void> {
   checkRealPythVectors();
 
@@ -926,6 +1042,7 @@ async function main(): Promise<void> {
   await checkResolveTxMemo();
   checkHardening();
   checkLifecycle();
+  checkMultiAssetRounds();
 
   section("Live oracle gate (Pyth Pro / Hermes signed prices)");
   console.log("attempting https://hermes.pyth.network/v2/updates/price/latest ...");

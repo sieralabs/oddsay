@@ -48,6 +48,70 @@ const cohorts = JSON.parse(readFileSync(path.join(here, "..", "config", "cohorts
 const BUILDER_WALLETS = cohorts.builderWallets ?? [];
 const CREATOR_WALLETS = cohorts.creatorWallets ?? [];
 
+const ASSET_PAIRS = ["SOL/USD", "BTC/USD", "ETH/USD", "XAU/USD", "EUR/USD"];
+const PAIR_BY_BASE = {
+  SOL: "SOL/USD",
+  BTC: "BTC/USD",
+  ETH: "ETH/USD",
+  XAU: "XAU/USD",
+  EUR: "EUR/USD",
+};
+
+function normalizeAssetPair(value) {
+  if (typeof value !== "string") return undefined;
+  const compact = value
+    .trim()
+    .toUpperCase()
+    .replace(/^(?:CRYPTO|FX|METAL)\./u, "")
+    .replace(/[\s_\-/]+/gu, "");
+  return compact.endsWith("USD") ? PAIR_BY_BASE[compact.slice(0, -3)] : undefined;
+}
+
+function hasExplicitPairQuestion(name) {
+  return /^ODDSAY\s+[A-Z0-9]+\/[A-Z0-9]+\b/iu.test(name.trim());
+}
+
+function hasUnsupportedPairQuestion(name) {
+  const match = name.trim().match(/^ODDSAY\s+([A-Z0-9]+)\/([A-Z0-9]+)\b/iu);
+  return match ? normalizeAssetPair(`${match[1]}/${match[2]}`) === undefined : false;
+}
+
+function pairFromQuestion(name) {
+  const match = name.trim().match(/^ODDSAY\s+([A-Z0-9]+)\/USD\s+15m\b/iu);
+  return match ? normalizeAssetPair(`${match[1]}/USD`) : undefined;
+}
+
+function pairFromMarketId(marketId) {
+  const text = String(marketId);
+  if (!/^\d+$/u.test(text)) return undefined;
+  const slot = Number(BigInt(text) / 100_000_000n);
+  return slot >= 0 && slot < ASSET_PAIRS.length ? ASSET_PAIRS[slot] : undefined;
+}
+
+function pairForMarket(name, marketId) {
+  return pairFromQuestion(name) ?? pairFromMarketId(marketId) ?? "SOL/USD";
+}
+
+function pairContractConflict(name, marketId) {
+  const questionPair = pairFromQuestion(name);
+  const slotPair = pairFromMarketId(marketId);
+  return questionPair !== undefined && slotPair !== undefined && questionPair !== slotPair;
+}
+
+// Mirror StatsCollector's publication decision exactly. The independent
+// verifier does not need to scan hidden markets: they are omitted from every
+// public total but retained by the collector only for rollback-safe caching.
+function visibleOddsayMarket(authority, name, marketId) {
+  const creator = CREATOR_WALLETS.includes(authority);
+  if (!creator && !/^oddsay/iu.test(name)) return false;
+  const pair = pairForMarket(name, marketId);
+  const excludedPair =
+    pairContractConflict(name, marketId) ||
+    hasUnsupportedPairQuestion(name) ||
+    (!creator && (hasExplicitPairQuestion(name) || pair !== "SOL/USD"));
+  return !excludedPair;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Upstream error text can echo the RPC URL, which carries the Helius key:
@@ -110,8 +174,8 @@ async function main() {
   const all = await client.fetchAllMarkets(443);
   const oddsayMarkets = all.filter(({ account }) => {
     const authority = account.authority.toBase58();
-    const name = Buffer.from(account.name).toString("utf8");
-    return CREATOR_WALLETS.includes(authority) || /^oddsay/iu.test(name);
+    const name = Buffer.from(account.name).toString("utf8").replace(/\0+$/u, "");
+    return visibleOddsayMarket(authority, name, account.marketId.toString());
   });
 
   let swaps = 0;

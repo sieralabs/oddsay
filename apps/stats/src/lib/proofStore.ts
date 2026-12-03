@@ -181,17 +181,17 @@ export function lookupProof(
   roundId: string,
   closeTsUs: number,
   expectedResolveTx: string | null,
+  allowCloseFallback = true,
 ): PythView | null {
   if (!index) return null;
   const canonicalRoundId = splitPairRoundId(roundId).roundId || roundId;
   const roundMatch =
     index.byPairRoundId.get(pairKey(pair, canonicalRoundId)) ??
     (pair === "SOL/USD" ? index.byRoundId.get(canonicalRoundId) : undefined);
-  if (roundMatch) {
-    return proofMatchesMarketWindow(roundMatch, closeTsUs, expectedResolveTx)
-      ? roundMatch.view
-      : null;
+  if (roundMatch && proofMatchesMarketWindow(roundMatch, closeTsUs, expectedResolveTx)) {
+    return roundMatch.view;
   }
+  if (!allowCloseFallback) return null;
   const closeMatch =
     index.byPairCloseTs.get(pairKey(pair, closeTsUs)) ??
     (pair === "SOL/USD" ? index.byCloseTs.get(closeTsUs) : undefined);

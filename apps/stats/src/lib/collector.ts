@@ -206,6 +206,7 @@ class StatsCollector {
     const creators = new Set(config.creatorWallets.map((w) => w));
     const all = await this.client.fetchAllMarkets(443);
     const eligiblePdas = new Set<string>();
+    const publiclyIndexedPdas = new Set<string>();
     for (const { publicKey, account } of all) {
       const authority = account.authority.toBase58();
       const name = Buffer.from(account.name).toString("utf8").replace(/\0+$/u, "");
@@ -220,11 +221,17 @@ class StatsCollector {
       // creator set, are retained in cache/cursors but hidden from the five-pair
       // statistics. Retaining them makes a code rollback non-destructive while
       // preventing a copycat question from gaining asset-specific authority.
+      // Hidden markets are not transaction-indexed at all: they cannot affect
+      // any public total, and scanning attacker-created hidden markets would let
+      // them impose unbounded RPC cost on the collector. If a creator-list change
+      // later makes one visible, it enters the scan set on that sync and its
+      // history is backfilled then.
       const pairConflict = pairContractConflict(name, marketId);
       const excludedPair =
         pairConflict ||
         hasUnsupportedPairQuestion(name) ||
         (!creator && (hasExplicitPairQuestion(name) || pair !== "SOL/USD"));
+      if (!excludedPair) publiclyIndexedPdas.add(pda);
       const market: RoundMarket = {
         pair,
         pairConflict,
@@ -249,7 +256,10 @@ class StatsCollector {
       return;
     }
 
-    const pdas = [...eligiblePdas];
+    const pdas = [...eligiblePdas].filter((pda) => publiclyIndexedPdas.has(pda));
+    if (pdas.length === 0) {
+      return;
+    }
     const sigLists = await mapWithConcurrency(pdas, 3, async (pda) => {
       // Incremental fetch: only signatures newer than the newest one already
       // processed. `until` is exclusive, so the cursor itself is never
@@ -597,8 +607,7 @@ class StatsCollector {
           market.pairConflict ||
           (market.resolved && !resolve?.signature) ||
           (proofKeyCounts.get(`${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`) ??
-            0) !== 1 ||
-          (proofCloseCounts.get(`${market.pair}:${market.endTs * 1_000_000}`) ?? 0) !== 1
+            0) !== 1
             ? null
             : lookupProof(
                 this.proofIndex,
@@ -606,6 +615,7 @@ class StatsCollector {
                 roundIdOf(market),
                 market.endTs * 1_000_000,
                 resolve?.signature ?? null,
+                (proofCloseCounts.get(`${market.pair}:${market.endTs * 1_000_000}`) ?? 0) === 1,
               ),
       });
     }
