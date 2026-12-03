@@ -32,8 +32,9 @@ volume and fees are decoded from pm-AMM transactions, never estimated.
 
 **Round list.** Every round with status (live / pending / resolved / claimed),
 winner, swaps, volume, resolve tx and claim tx (Solscan devnet links), and the
-Pyth SOL/USD open/close prices **when the decision-proof store publishes them**
-(`ODDSAY_PROOF_STORE` env, keyed by the round's close stamp). Pyth prices are
+pair-aware Pyth open/close prices **when the decision-proof store publishes
+them** (`ODDSAY_PROOF_STORE` env, keyed by pair and round, with legacy SOL-only
+close-stamp rows preserved). Pyth prices are
 never invented: rounds without published evidence show "—". A round whose
 oracle data is missing stays **pending** and the page says so (the published
 VOID rule — never a winner from bad data).
@@ -114,7 +115,9 @@ via the workspace script.
   symbology (`https://pyth.dourolabs.app/v1/symbols`) lists feed id **5 =
   Crypto.NEIRO/USD** and **6 = Crypto.SOL/USD**. This module follows the
   shared contract and only _displays_ what the decision-proof store publishes;
-  job6 should confirm the feed id before settlement matters. All Pyth API
+  job6 should confirm the feed id before settlement matters. Multi-asset proof
+  records should carry explicit pair metadata (or a pair-qualified round id);
+  the stats reader treats feed ids only as a compatibility fallback. All Pyth API
   endpoints (Hermes v2, Pyth Pro) now require an API key we do not have —
   same finding as job6's report.
 - No secrets, keys or tokens are committed; the seed script reads the builder

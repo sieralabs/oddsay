@@ -4,19 +4,33 @@
  * Pyth payloads (open at T, close at T+900). Set ODDSAY_PROOF_STORE to the
  * store file path to show per-round Pyth prices on the stats page.
  *
- * The stats page never invents prices: when no store is configured (or a
- * round has no published evidence) the round list shows "not published".
+ * Multi-asset indexing is keyed by (pair, close timestamp). Legacy SOL-only
+ * records carry no pair field and are indexed as SOL/USD without changing the
+ * historical cache or proof-store format.
  */
 import { readFile, stat } from "node:fs/promises";
 import { PROOF_STORE_PATH } from "./config";
+import {
+  normalizeAssetPair,
+  pairFromPythFeedId,
+  pairKey,
+  splitPairRoundId,
+  type AssetPair,
+} from "./pairs";
 import type { PythView } from "./types";
 
 export interface ProofIndex {
   configured: boolean;
   rounds: number;
   note: string;
-  /** Rounds keyed by close stamp in microseconds (market.endTs * 1e6). */
+  /** Legacy SOL/USD rows keyed by close stamp in microseconds (market.endTs * 1e6). */
   byCloseTs: Map<number, PythView>;
+  /** Legacy SOL/USD rows keyed by unqualified round id. */
+  byRoundId: Map<string, PythView>;
+  /** All rows keyed as `${pair}:${roundId}`. */
+  byPairRoundId: Map<string, PythView>;
+  /** All rows keyed as `${pair}:${closeTsInMicroseconds}`. */
+  byPairCloseTs: Map<string, PythView>;
 }
 
 interface DecimalPrice {
@@ -25,6 +39,7 @@ interface DecimalPrice {
 }
 
 interface FeedEvidence {
+  feedId?: number;
   channelTimestampUs: string;
   feedUpdateTimestampUs: string;
   price: DecimalPrice;
@@ -32,9 +47,13 @@ interface FeedEvidence {
 }
 
 interface ProofRecordLike {
+  pair?: unknown;
+  assetPair?: unknown;
+  roundId?: unknown;
   status?: string;
   proofHash?: string | null;
-  rule?: { closeAtUs?: string };
+  market?: { pair?: unknown; assetPair?: unknown };
+  rule?: { closeAtUs?: string; pair?: unknown; assetPair?: unknown; feedId?: unknown };
   evidence?: { open?: FeedEvidence | null; close?: FeedEvidence | null };
 }
 
@@ -43,6 +62,9 @@ const NOT_CONFIGURED: ProofIndex = {
   rounds: 0,
   note: "No decision-proof store configured (set ODDSAY_PROOF_STORE).",
   byCloseTs: new Map(),
+  byRoundId: new Map(),
+  byPairRoundId: new Map(),
+  byPairCloseTs: new Map(),
 };
 
 const NOT_READABLE: ProofIndex = {
@@ -50,6 +72,9 @@ const NOT_READABLE: ProofIndex = {
   rounds: 0,
   note: "Decision-proof store not readable at ODDSAY_PROOF_STORE.",
   byCloseTs: new Map(),
+  byRoundId: new Map(),
+  byPairRoundId: new Map(),
+  byPairCloseTs: new Map(),
 };
 
 let cache: { mtimeMs: number; index: ProofIndex } | null = null;
@@ -74,6 +99,45 @@ function usToIso(us: string | undefined): string | null {
   return new Date(Number(us) / 1000).toISOString();
 }
 
+function pairOfProof(record: ProofRecordLike): AssetPair {
+  const explicit = [
+    record.pair,
+    record.assetPair,
+    record.rule?.pair,
+    record.rule?.assetPair,
+    record.market?.pair,
+    record.market?.assetPair,
+  ]
+    .map((value) => normalizeAssetPair(value))
+    .find((pair): pair is AssetPair => pair !== undefined);
+  if (explicit) return explicit;
+  const qualified = splitPairRoundId(record.roundId);
+  if (qualified.pair) return qualified.pair;
+  return (
+    pairFromPythFeedId(record.rule?.feedId) ??
+    pairFromPythFeedId(record.evidence?.close?.feedId) ??
+    pairFromPythFeedId(record.evidence?.open?.feedId) ??
+    "SOL/USD"
+  );
+}
+
+/** Lookup pair-aware proof evidence, with the legacy SOL timestamp map as a fallback. */
+export function lookupProof(
+  index: ProofIndex | null,
+  pair: AssetPair,
+  roundId: string,
+  closeTsUs: number,
+): PythView | null {
+  if (!index) return null;
+  const canonicalRoundId = splitPairRoundId(roundId).roundId || roundId;
+  return (
+    index.byPairRoundId.get(pairKey(pair, canonicalRoundId)) ??
+    (pair === "SOL/USD" ? (index.byRoundId.get(canonicalRoundId) ?? null) : null) ??
+    index.byPairCloseTs.get(pairKey(pair, closeTsUs)) ??
+    (pair === "SOL/USD" ? (index.byCloseTs.get(closeTsUs) ?? null) : null)
+  );
+}
+
 /**
  * Load the proof index. Re-reads the file only when its mtime changed.
  * Returns NOT_CONFIGURED when ODDSAY_PROOF_STORE is unset.
@@ -86,12 +150,18 @@ export async function loadProofs(): Promise<ProofIndex> {
     const raw = JSON.parse(await readFile(PROOF_STORE_PATH, "utf8")) as ProofRecordLike[];
     if (!Array.isArray(raw)) throw new Error("proof store is not a JSON array");
     const byCloseTs = new Map<number, PythView>();
+    const byRoundId = new Map<string, PythView>();
+    const byPairRoundId = new Map<string, PythView>();
+    const byPairCloseTs = new Map<string, PythView>();
     for (const record of raw) {
       const closeAtUs = record.rule?.closeAtUs;
       if (!closeAtUs || !/^\d+$/u.test(closeAtUs)) continue;
+      const closeTs = Number(closeAtUs);
+      const pair = pairOfProof(record);
       const open = record.evidence?.open ?? null;
       const close = record.evidence?.close ?? null;
-      byCloseTs.set(Number(closeAtUs), {
+      const view: PythView = {
+        pair,
         openPrice: formatDecimal(open?.price),
         closePrice: formatDecimal(close?.price),
         confidence: formatDecimal(close?.confidence),
@@ -99,13 +169,23 @@ export async function loadProofs(): Promise<ProofIndex> {
         closeFeedTime: usToIso(close?.feedUpdateTimestampUs),
         proofStatus: record.status ?? null,
         proofHash: record.proofHash ?? null,
-      });
+      };
+      const canonicalRoundId = splitPairRoundId(record.roundId).roundId;
+      if (canonicalRoundId) {
+        byPairRoundId.set(pairKey(pair, canonicalRoundId), view);
+        if (pair === "SOL/USD") byRoundId.set(canonicalRoundId, view);
+      }
+      byPairCloseTs.set(pairKey(pair, closeTs), view);
+      if (pair === "SOL/USD") byCloseTs.set(closeTs, view);
     }
     const index: ProofIndex = {
       configured: true,
-      rounds: byCloseTs.size,
+      rounds: byPairCloseTs.size,
       note: "Decision-proof store loaded.",
       byCloseTs,
+      byRoundId,
+      byPairRoundId,
+      byPairCloseTs,
     };
     cache = { mtimeMs: stats.mtimeMs, index };
     return index;

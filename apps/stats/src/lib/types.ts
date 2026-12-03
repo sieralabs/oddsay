@@ -1,4 +1,5 @@
 import type { Cohort } from "./config";
+import type { AssetPair } from "./pairs";
 
 /** One executed swap on an ODDSAY market, decoded from a devnet transaction. */
 export interface SwapRecord {
@@ -18,6 +19,8 @@ export interface SwapRecord {
   protocolFeeRaw: string;
   /** Market-creator half of the fee, raw 6-dp units. */
   creatorFeeRaw: string;
+  /** Pair indexed from the market; absent only in pre-multi-asset cache entries. */
+  pair?: AssetPair;
 }
 
 /** A liquidity deposit on an ODDSAY market (counts as participation, never as volume). */
@@ -44,6 +47,7 @@ export interface ClaimRecord {
 
 /** Chain-side view of one ODDSAY round (one pm-AMM market). */
 export interface RoundMarket {
+  pair: AssetPair;
   marketPda: string;
   marketId: string;
   authority: string;
@@ -56,6 +60,7 @@ export interface RoundMarket {
 }
 
 export interface RoundView {
+  pair: AssetPair;
   roundId: string;
   name: string;
   marketPda: string;
@@ -76,6 +81,7 @@ export interface RoundView {
 
 /** Optional per-round Pyth evidence from the decision-proof store. */
 export interface PythView {
+  pair: AssetPair;
   openPrice: string | null;
   closePrice: string | null;
   confidence: string | null;
@@ -83,6 +89,16 @@ export interface PythView {
   closeFeedTime: string | null;
   proofStatus: string | null;
   proofHash: string | null;
+}
+
+export interface PairStats {
+  rounds: number;
+  swaps: number;
+  wallets: number;
+  volumeMusdc: number;
+  feesMusdc: number;
+  protocolFeesMusdc: number;
+  creatorFeesMusdc: number;
 }
 
 export interface CohortStats {
@@ -119,8 +135,10 @@ export interface Snapshot {
     creatorFeesMusdc: number;
   };
   cohorts: Record<Cohort, CohortStats>;
+  /** Per-pair totals across every indexed ODDSAY market. */
+  pairs: Record<AssetPair, PairStats>;
   rounds: RoundView[];
-  recentSwaps: Array<SwapRecord & { cohort: Cohort }>;
+  recentSwaps: Array<SwapRecord & { cohort: Cohort; pair: AssetPair }>;
   proofStore: {
     configured: boolean;
     rounds: number;

@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import {
+  ASSET_PAIRS,
+  normalizeAssetPair,
+  pairForMarket,
+  pairFromMarketId,
+  pairFromPythFeedId,
+  pairFromQuestion,
+  splitPairRoundId,
+} from "../src/lib/pairs";
+
+test("question parser recognizes every supported pair and rejects unsupported markets", () => {
+  for (const pair of ASSET_PAIRS) {
+    assert.equal(pairFromQuestion(`ODDSAY ${pair} 15m 2026-12-04T00:00:00Z`), pair);
+  }
+  assert.equal(pairFromQuestion("oddsay btc/usd 15m lowercase"), "BTC/USD");
+  assert.equal(pairFromQuestion("ODDSAY DOGE/USD 15m nope"), undefined);
+  assert.equal(pairFromQuestion("unrelated market"), undefined);
+});
+
+test("market-id slots decode the shared production namespace", () => {
+  const roundId = 2_000_000;
+  assert.equal(pairFromMarketId(String(roundId)), "SOL/USD");
+  assert.equal(pairFromMarketId(String(100_000_000 + roundId)), "BTC/USD");
+  assert.equal(pairFromMarketId(String(200_000_000 + roundId)), "ETH/USD");
+  assert.equal(pairFromMarketId(String(300_000_000 + roundId)), "XAU/USD");
+  assert.equal(pairFromMarketId(String(400_000_000 + roundId)), "EUR/USD");
+  assert.equal(pairFromMarketId("not-a-number"), undefined);
+});
+
+test("question beats market id and legacy rows default to SOL/USD", () => {
+  assert.equal(pairForMarket("ODDSAY XAU/USD 15m x", "0"), "XAU/USD");
+  assert.equal(pairForMarket("legacy ODDSAY round", "0"), "SOL/USD");
+  // Legacy lab ids live outside the production 100m slots but are still SOL-only rows.
+  assert.equal(pairForMarket("ODDSAY SOL/USD 6m lab x", "10005987285"), "SOL/USD");
+});
+
+test("common proof pair spellings normalize only to the supported contract", () => {
+  assert.equal(normalizeAssetPair("Crypto.BTC/USD"), "BTC/USD");
+  assert.equal(normalizeAssetPair("Metal.XAU/USD"), "XAU/USD");
+  assert.equal(normalizeAssetPair("FX.EUR/USD"), "EUR/USD");
+  assert.equal(normalizeAssetPair("ethusd"), "ETH/USD");
+  assert.equal(normalizeAssetPair("DOGE/USD"), undefined);
+  assert.equal(pairFromPythFeedId(1), "BTC/USD");
+  assert.equal(pairFromPythFeedId(2), "ETH/USD");
+  assert.equal(pairFromPythFeedId(327), "EUR/USD");
+  assert.equal(pairFromPythFeedId(346), "XAU/USD");
+  assert.deepEqual(splitPairRoundId("BTC/USD:2026-12-04T00:00:00Z"), {
+    pair: "BTC/USD",
+    roundId: "2026-12-04T00:00:00Z",
+  });
+});
+
+function proofRecord(options: {
+  roundId: string;
+  pair?: string;
+  feedId?: number;
+  closeAtUs: string;
+  price: string;
+}) {
+  return {
+    roundId: options.roundId,
+    pair: options.pair,
+    status: "authority_resolved",
+    proofHash: "ab".repeat(32),
+    rule: { closeAtUs: options.closeAtUs, feedId: options.feedId },
+    evidence: {
+      open: {
+        feedId: options.feedId,
+        channelTimestampUs: options.closeAtUs,
+        feedUpdateTimestampUs: options.closeAtUs,
+        price: { mantissa: options.price, exponent: -8 },
+        confidence: { mantissa: "1000", exponent: -8 },
+      },
+      close: {
+        feedId: options.feedId,
+        channelTimestampUs: options.closeAtUs,
+        feedUpdateTimestampUs: options.closeAtUs,
+        price: { mantissa: options.price, exponent: -8 },
+        confidence: { mantissa: "1000", exponent: -8 },
+      },
+    },
+  };
+}
+
+test("proof store indexes five pairs independently and preserves legacy SOL keys", async () => {
+  process.env.ODDSAY_RPC_URL ||= "https://api.devnet.solana.com";
+  const dir = mkdtempSync(path.join(tmpdir(), "oddsay-proof-test-"));
+  try {
+    const file = path.join(dir, "proofs.json");
+    const roundId = "2026-12-04T00:00:00Z";
+    const closeAtUs = "1780010100000000";
+    writeFileSync(
+      file,
+      JSON.stringify([
+        proofRecord({ roundId, feedId: 5, closeAtUs, price: "20000000000" }),
+        proofRecord({
+          roundId: `BTC/USD:${roundId}`,
+          feedId: 1,
+          closeAtUs,
+          price: "9000000000000",
+        }),
+        proofRecord({ roundId, feedId: 2, closeAtUs, price: "300000000000" }),
+        proofRecord({ roundId, pair: "Metal.XAU/USD", closeAtUs, price: "420000000000" }),
+        proofRecord({ roundId, pair: "FX.EUR/USD", closeAtUs, price: "110000000" }),
+      ]),
+    );
+    process.env.ODDSAY_PROOF_STORE = file;
+    const { loadProofs, lookupProof } = await import("../src/lib/proofStore");
+    const index = await loadProofs();
+    assert.equal(index.configured, true);
+    assert.equal(index.rounds, 5);
+    const closeTs = Number(closeAtUs);
+    assert.equal(lookupProof(index, "SOL/USD", roundId, closeTs)?.closePrice, "200.00000000");
+    assert.equal(lookupProof(index, "BTC/USD", roundId, closeTs)?.closePrice, "90000.00000000");
+    assert.equal(lookupProof(index, "ETH/USD", roundId, closeTs)?.closePrice, "3000.00000000");
+    assert.equal(lookupProof(index, "XAU/USD", roundId, closeTs)?.closePrice, "4200.00000000");
+    assert.equal(lookupProof(index, "EUR/USD", roundId, closeTs)?.closePrice, "1.10000000");
+    assert.equal(
+      lookupProof(index, "SOL/USD", "unknown-round", closeTs)?.closePrice,
+      "200.00000000",
+    );
+    assert.equal(
+      lookupProof(index, "BTC/USD", "unknown-round", closeTs)?.closePrice,
+      "90000.00000000",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

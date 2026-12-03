@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { CohortStats, RoundView, Snapshot } from "@/lib/types";
+import { ASSET_PAIRS, type AssetPair } from "@/lib/pairs";
+import type { CohortStats, PairStats, RoundView, Snapshot } from "@/lib/types";
 
 const SOLSCAN_TX = (signature: string) => `https://solscan.io/tx/${signature}?cluster=devnet`;
 const SOLSCAN_ACCOUNT = (address: string) => `https://solscan.io/account/${address}?cluster=devnet`;
@@ -69,6 +70,41 @@ function CohortTable({
   );
 }
 
+function PairTable({ pairs }: { pairs: Record<AssetPair, PairStats> }) {
+  return (
+    <div className="panel">
+      <table>
+        <thead>
+          <tr>
+            <th className="left">Pair</th>
+            <th>Rounds</th>
+            <th title="Unique wallets that swapped or deposited liquidity on this pair">Wallets</th>
+            <th>Swaps</th>
+            <th>mUSDC volume</th>
+            <th>Fees (mUSDC)</th>
+            <th>Protocol half</th>
+            <th>Creator half</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ASSET_PAIRS.map((pair) => (
+            <tr key={pair}>
+              <td className="left">{pair}</td>
+              <td>{fmtInt(pairs[pair].rounds)}</td>
+              <td>{fmtInt(pairs[pair].wallets)}</td>
+              <td>{fmtInt(pairs[pair].swaps)}</td>
+              <td>{fmt(pairs[pair].volumeMusdc)}</td>
+              <td>{fmt(pairs[pair].feesMusdc)}</td>
+              <td>{fmt(pairs[pair].protocolFeesMusdc)}</td>
+              <td>{fmt(pairs[pair].creatorFeesMusdc)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function RoundTable({ rounds }: { rounds: RoundView[] }) {
   return (
     <div className="panel">
@@ -76,12 +112,13 @@ function RoundTable({ rounds }: { rounds: RoundView[] }) {
         <thead>
           <tr>
             <th className="left">Round</th>
+            <th className="left">Pair</th>
             <th className="left">Status</th>
             <th className="left">Winner</th>
-            <th title="Pyth SOL/USD at round open, from the decision-proof store when published">
+            <th title="Pyth open price for the round pair, from the decision-proof store when published">
               Strike (open)
             </th>
-            <th title="Pyth SOL/USD at round close (T+900)">Close</th>
+            <th title="Pyth close price for the round pair at T+900">Close</th>
             <th>Swaps</th>
             <th>Volume (mUSDC)</th>
             <th className="left">Resolve tx</th>
@@ -95,6 +132,7 @@ function RoundTable({ rounds }: { rounds: RoundView[] }) {
               <td className="left" title={round.name}>
                 {round.roundId}
               </td>
+              <td className="left">{round.pair}</td>
               <td className="left">
                 <StatusChip status={round.status} />
               </td>
@@ -191,6 +229,7 @@ function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
             <th className="left">Tx</th>
             <th className="left">Wallet</th>
             <th className="left">Cohort</th>
+            <th className="left">Pair</th>
             <th className="left">Direction</th>
             <th>Amount in</th>
             <th>USDC leg (mUSDC)</th>
@@ -212,6 +251,7 @@ function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
                 </a>
               </td>
               <td className="left">{swap.cohort}</td>
+              <td className="left">{swap.pair}</td>
               <td className="left">{directionLabel(swap.direction)}</td>
               <td>{fmt(Number(swap.amountInRaw) / 1_000_000)}</td>
               <td>{fmt(Number(swap.volumeRaw) / 1_000_000)}</td>
@@ -264,8 +304,8 @@ export default function StatsClient({ initial }: { initial: Snapshot }) {
       <header>
         <h1>ODDSAY — devnet stats</h1>
         <p className="subtitle">
-          15-minute SOL/USD rounds on the PREDICT pm-AMM, Solana devnet. Every figure below is read
-          directly from chain.
+          15-minute SOL/USD, BTC/USD, ETH/USD, XAU/USD and EUR/USD rounds on the PREDICT pm-AMM,
+          Solana devnet. Every figure below is read directly from chain.
         </p>
       </header>
 
@@ -314,13 +354,16 @@ export default function StatsClient({ initial }: { initial: Snapshot }) {
       <h2>By cohort (all figures devnet)</h2>
       <CohortTable cohorts={cohorts} />
 
+      <h2>By pair (all figures devnet)</h2>
+      <PairTable pairs={snapshot.pairs} />
+
       <h2>Rounds</h2>
       <p className="note">
-        Rule: 900-second rounds at UTC boundaries, UP if close ≥ open, tie → UP. Resolution is
-        authority-only (the operator resolves and posts the Pyth proof); if oracle data is stale or
-        missing the round stays <strong>pending</strong> and is voided — a winner is never picked
-        from bad data. Pyth open/close prices are shown when the decision-proof store publishes them
-        for the round.
+        Rule: 900-second rounds at UTC boundaries for each supported pair, UP if close ≥ open, tie →
+        UP. Resolution is authority-only (the operator resolves and posts the Pyth proof); if oracle
+        data is stale or missing the round stays <strong>pending</strong> and is voided — a winner
+        is never picked from bad data. Pyth open/close prices are shown when the decision-proof
+        store publishes them for the round.
       </p>
       <RoundTable rounds={snapshot.rounds} />
 

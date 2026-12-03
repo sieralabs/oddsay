@@ -33,11 +33,13 @@ import type {
   LpRecord,
   ResolveRecord,
   RoundMarket,
+  PairStats,
   RoundView,
   Snapshot,
   SwapRecord,
 } from "./types";
-import { loadProofs, type ProofIndex } from "./proofStore";
+import { loadProofs, lookupProof, type ProofIndex } from "./proofStore";
+import { ASSET_PAIRS, pairForMarket, type AssetPair } from "./pairs";
 
 const CACHE_FILENAME = "oddsay-stats-cache.json";
 const SIGNATURES_PER_PAGE = 1000;
@@ -204,7 +206,9 @@ class StatsCollector {
       if (!isOddsay) continue;
       const pda = publicKey.toBase58();
       eligiblePdas.add(pda);
+      const pair = pairForMarket(name, account.marketId.toString());
       const market: RoundMarket = {
+        pair,
         marketPda: pda,
         marketId: account.marketId.toString(),
         authority,
@@ -352,6 +356,7 @@ class StatsCollector {
             this.swapAccountNames,
           );
           if (record && record.marketPda === pda) {
+            record.pair = this.markets.get(pda)?.pair ?? "SOL/USD";
             record.signature = signature;
             record.blockTime = decoded.blockTime;
             this.swaps.push(record);
@@ -460,6 +465,10 @@ class StatsCollector {
       },
     };
 
+    const pairAgg = Object.fromEntries(
+      ASSET_PAIRS.map((pair) => [pair, emptyPairAggregate()]),
+    ) as Record<AssetPair, PairAggregate>;
+
     let totalVolume = 0n;
     let totalFees = 0n;
     let totalProtocolFees = 0n;
@@ -471,6 +480,14 @@ class StatsCollector {
       totalProtocolFees += BigInt(swap.protocolFeeRaw);
       totalCreatorFees += BigInt(swap.creatorFeeRaw);
       allWallets.add(swap.wallet);
+      const pair = this.markets.get(swap.marketPda)?.pair ?? swap.pair ?? "SOL/USD";
+      const pairStats = pairAgg[pair];
+      pairStats.swaps += 1;
+      pairStats._volume += BigInt(swap.volumeRaw);
+      pairStats._fees += BigInt(swap.feeRaw);
+      pairStats._protocolFees += BigInt(swap.protocolFeeRaw);
+      pairStats._creatorFees += BigInt(swap.creatorFeeRaw);
+      pairStats._wallets.add(swap.wallet);
       const cohort = cohortOf(swap.wallet);
       const agg = cohortAgg[cohort];
       agg.swaps += 1;
@@ -481,6 +498,8 @@ class StatsCollector {
     for (const deposit of this.liquidity) {
       allWallets.add(deposit.wallet);
       cohortAgg[cohortOf(deposit.wallet)]._wallets.add(deposit.wallet);
+      const pair = this.markets.get(deposit.marketPda)?.pair ?? "SOL/USD";
+      pairAgg[pair]._wallets.add(deposit.wallet);
     }
 
     for (const market of this.markets.values()) {
@@ -505,6 +524,7 @@ class StatsCollector {
         if (deposit.marketPda === market.marketPda) roundWallets.add(deposit.wallet);
       }
 
+      pairAgg[market.pair].rounds += 1;
       totals.rounds += 1;
       if (status === "live") totals.roundsLive += 1;
       if (status === "pending") totals.roundsPending += 1;
@@ -512,6 +532,7 @@ class StatsCollector {
       if (status === "claimed") totals.roundsClaimed += 1;
 
       rounds.push({
+        pair: market.pair,
         roundId: roundIdOf(market),
         name: market.name,
         marketPda: market.marketPda,
@@ -528,7 +549,12 @@ class StatsCollector {
         volumeMusdc: toMusdc(volume),
         feesMusdc: toMusdc(fees),
         wallets: roundWallets.size,
-        pyth: this.proofIndex?.byCloseTs.get(market.endTs * 1_000_000) ?? null,
+        pyth: lookupProof(
+          this.proofIndex,
+          market.pair,
+          roundIdOf(market),
+          market.endTs * 1_000_000,
+        ),
       });
     }
     rounds.sort((a, b) => b.endTs - a.endTs);
@@ -546,10 +572,17 @@ class StatsCollector {
       external: clean(cohortAgg.external),
     };
 
+    const pairs = Object.fromEntries(
+      ASSET_PAIRS.map((pair) => [pair, cleanPair(pairAgg[pair])]),
+    ) as Record<AssetPair, PairStats>;
+
     const recentSwaps = [...this.swaps]
       .sort((a, b) => (b.blockTime ?? 0) - (a.blockTime ?? 0))
       .slice(0, 25)
-      .map((swap) => ({ ...swap, cohort: cohortOf(swap.wallet) }));
+      .map((swap) => {
+        const pair = this.markets.get(swap.marketPda)?.pair ?? swap.pair ?? "SOL/USD";
+        return { ...swap, pair, cohort: cohortOf(swap.wallet) };
+      });
 
     return {
       cluster: "devnet",
@@ -565,6 +598,7 @@ class StatsCollector {
       },
       totals,
       cohorts,
+      pairs,
       rounds,
       recentSwaps,
       proofStore: this.proofIndex
@@ -591,7 +625,15 @@ class StatsCollector {
         // Rebuild from scratch against the current endpoint instead.
         return;
       }
-      this.markets = new Map(raw.markets.map((m) => [m.marketPda, m]));
+      this.markets = new Map(
+        raw.markets.map((market) => {
+          const migrated = {
+            ...market,
+            pair: market.pair ?? pairForMarket(market.name, market.marketId),
+          };
+          return [migrated.marketPda, migrated];
+        }),
+      );
       this.processed = new Map(raw.processed.map(([pda, sigs]) => [pda, new Set(sigs)]));
       this.newestProcessed = new Map(raw.newestProcessed ?? []);
       // Abandoned lookups stay skipped only while the cache was written by
@@ -658,6 +700,50 @@ class StatsCollector {
       })();
     }, 500);
   }
+}
+
+interface PairAggregate {
+  rounds: number;
+  swaps: number;
+  wallets: number;
+  volumeMusdc: number;
+  feesMusdc: number;
+  protocolFeesMusdc: number;
+  creatorFeesMusdc: number;
+  _wallets: Set<string>;
+  _volume: bigint;
+  _fees: bigint;
+  _protocolFees: bigint;
+  _creatorFees: bigint;
+}
+
+function emptyPairAggregate(): PairAggregate {
+  return {
+    rounds: 0,
+    swaps: 0,
+    wallets: 0,
+    volumeMusdc: 0,
+    feesMusdc: 0,
+    protocolFeesMusdc: 0,
+    creatorFeesMusdc: 0,
+    _wallets: new Set(),
+    _volume: 0n,
+    _fees: 0n,
+    _protocolFees: 0n,
+    _creatorFees: 0n,
+  };
+}
+
+function cleanPair(agg: PairAggregate): PairStats {
+  return {
+    rounds: agg.rounds,
+    swaps: agg.swaps,
+    wallets: agg._wallets.size,
+    volumeMusdc: toMusdc(agg._volume),
+    feesMusdc: toMusdc(agg._fees),
+    protocolFeesMusdc: toMusdc(agg._protocolFees),
+    creatorFeesMusdc: toMusdc(agg._creatorFees),
+  };
 }
 
 /**
