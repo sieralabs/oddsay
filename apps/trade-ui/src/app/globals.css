@@ -3352,3 +3352,34 @@ button.ghost.accent-pill:hover:not(:disabled) {
     grid-template-columns: 1fr;
   }
 }
+
+/* mobile-topbar-compact */
+@media (max-width: 560px) {
+  .topbar {
+    padding: 7px 10px;
+    gap: 6px;
+  }
+
+  .topbar-brand {
+    gap: 6px;
+    font-size: 0.85rem;
+  }
+
+  .topbar-brand .badge {
+    display: none;
+  }
+
+  .topbar-meta {
+    gap: 6px;
+  }
+
+  .clock-pill {
+    padding: 4px 8px;
+    font-size: 0.68rem;
+  }
+
+  .cw-trigger {
+    padding: 6px 10px;
+    font-size: 0.72rem;
+  }
+}
