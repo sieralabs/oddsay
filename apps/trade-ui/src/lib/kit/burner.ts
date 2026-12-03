@@ -300,9 +300,21 @@ async function requestStarterSol(owner: PublicKey): Promise<FundResult | "unavai
       funded: false,
       reason: `starter SOL top-up failed (${detail}) — retry funding or drip devSOL at faucet.solana.com`,
     };
-  } catch {
-    // Network failure or the deadline above: the server is unreachable from
-    // this browser, so the public airdrop is the only remaining path.
+  } catch (e) {
+    // A timeout is NOT proof that no transfer happened: aborting the fetch
+    // does not stop the server, and the transfer may still confirm. Falling
+    // back to the public airdrop here could fund the wallet twice, so surface
+    // a retry instead — the retry either sees the confirmed balance or a
+    // quota refusal, both of which resolve safely.
+    if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) {
+      return {
+        funded: false,
+        reason:
+          "starter SOL request timed out — the transfer may still confirm; wait a few seconds, then click Retry funding",
+      };
+    }
+    // A connection failure means the server never saw the request, so the
+    // public airdrop is the only remaining path.
     return "unavailable";
   }
 }

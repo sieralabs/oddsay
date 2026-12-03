@@ -136,20 +136,10 @@ function clientIp(req: Request): string {
   return forwarded || req.headers.get("x-real-ip")?.trim() || "unknown";
 }
 
-/**
- * Atomically check every quota and reserve the grant in the same synchronous
- * block. Because nothing yields between the checks and the recording,
- * overlapping requests cannot pass the same checks concurrently: the first
- * caller's reservation is already visible to the next. Once reserved, the
- * grant is never released — after this point the transfer outcome is at best
- * unresolved (a confirmation failure can still mean the transfer landed), so
- * the conservative accounting is to count it as spent.
- */
-function tryReserveGrant(
-  wallet: string,
-  ip: string,
-  now: number,
-): { retryAfterMs: number; reason: string } | null {
+type QuotaDenial = { retryAfterMs: number; reason: string };
+
+/** Pure read-only quota check — shared by the cheap pre-check and the reserve. */
+function quotaDenial(wallet: string, ip: string, now: number): QuotaDenial | null {
   const lastWalletGrant = walletGrants.get(wallet);
   if (lastWalletGrant !== undefined && now - lastWalletGrant < WALLET_COOLDOWN_MS) {
     return {
@@ -160,7 +150,6 @@ function tryReserveGrant(
   const windowStart = now - IP_WINDOW_MS;
   const recent = (ipGrants.get(ip) ?? []).filter((ts) => ts > windowStart);
   if (recent.length >= IP_MAX_WALLETS_PER_WINDOW) {
-    ipGrants.set(ip, recent);
     return {
       retryAfterMs: recent[0] + IP_WINDOW_MS - now,
       reason: "too many new wallets from this network; try again later",
@@ -173,8 +162,26 @@ function tryReserveGrant(
       reason: "starter SOL daily budget exhausted; try again tomorrow",
     };
   }
+  return null;
+}
+
+/**
+ * Atomically check every quota and reserve the grant in the same synchronous
+ * block. Because nothing yields between the checks and the recording,
+ * overlapping requests cannot pass the same checks concurrently: the first
+ * caller's reservation is already visible to the next. Once reserved, the
+ * grant is never released — after this point the transfer outcome is at best
+ * unresolved (a confirmation failure can still mean the transfer landed), so
+ * the conservative accounting is to count it as spent.
+ */
+function tryReserveGrant(wallet: string, ip: string, now: number): QuotaDenial | null {
+  const denial = quotaDenial(wallet, ip, now);
+  if (denial) return denial;
+  const windowStart = now - IP_WINDOW_MS;
+  const recent = (ipGrants.get(ip) ?? []).filter((ts) => ts > windowStart);
   walletGrants.set(wallet, now);
   ipGrants.set(ip, [...recent, now]);
+  const day = utcDay(now);
   dailySpent.set(day, (dailySpent.get(day) ?? 0) + STARTER_LAMPORTS);
   // Bound memory: entries older than their cooldown can never match again.
   for (const [key, ts] of walletGrants) {
@@ -232,6 +239,22 @@ export async function POST(req: Request) {
     if (target.equals(sponsor.publicKey)) {
       // Funding the sponsor itself is pointless; treat it as a bad request.
       return NextResponse.json({ error: "wallet must differ from the sponsor" }, { status: 400 });
+    }
+
+    // Cheap quota pre-check before spending any operator RPC capacity: a
+    // wallet or network that is already over quota is rejected here without
+    // the balance reads below. The atomic re-check in tryReserveGrant still
+    // decides; this only stops replay spam from draining the RPC.
+    const preCheckNow = Date.now();
+    const preDenied = quotaDenial(target.toBase58(), clientIp(req), preCheckNow);
+    if (preDenied) {
+      return NextResponse.json(
+        { error: preDenied.reason },
+        {
+          status: 429,
+          headers: { "Retry-After": String(Math.ceil(preDenied.retryAfterMs / 1000)) },
+        },
+      );
     }
 
     const connection = new Connection(url, "confirmed");
