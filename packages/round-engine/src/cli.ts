@@ -696,7 +696,7 @@ async function main(): Promise<void> {
         if (pass.touched.length) console.log(`[${cmd}] ${pass.touched.join(", ")}`);
       });
       const cur = store.get(rec.roundId);
-      if (cur && (cur.status === "claimed" || cur.status === "void")) break;
+      if (cur && ["claimed", "void", "unresolvable"].includes(cur.status)) break;
       if (nowSec > rec.endTs + 900) {
         timedOut = true;
         break;
@@ -707,6 +707,10 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(done ? recompute(done) : null, null, 2));
     if (timedOut) {
       console.error(`[${cmd}] deadline expired before a terminal state`);
+      process.exitCode = 1;
+    }
+    if (done?.status === "unresolvable") {
+      console.error(`[${cmd}] oracle proof verification exhausted; manual advance may retry`);
       process.exitCode = 1;
     }
     if (done?.status === "void" && (done.voidRecoveryPending || done.pendingTradeSide)) {
