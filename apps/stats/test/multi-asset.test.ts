@@ -74,6 +74,7 @@ function proofRecord(options: {
   feedId?: number;
   closeAtUs: string;
   price: string;
+  resolveSignature?: string;
 }) {
   return {
     roundId: options.roundId,
@@ -81,6 +82,9 @@ function proofRecord(options: {
     status: "authority_resolved",
     proofHash: "ab".repeat(32),
     rule: { closeAtUs: options.closeAtUs, feedId: options.feedId },
+    resolution: {
+      resolveTx: options.resolveSignature ? { signature: options.resolveSignature } : null,
+    },
     evidence: {
       open: {
         feedId: options.feedId,
@@ -110,7 +114,13 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
     writeFileSync(
       file,
       JSON.stringify([
-        proofRecord({ roundId, feedId: 5, closeAtUs, price: "20000000000" }),
+        proofRecord({
+          roundId,
+          feedId: 5,
+          closeAtUs,
+          price: "20000000000",
+          resolveSignature: "resolve-sol",
+        }),
         proofRecord({
           roundId: `BTC/USD:${roundId}`,
           feedId: 1,
@@ -160,6 +170,11 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
     // A same-start lab round with a different close window must not inherit the 15m proof.
     assert.equal(lookupProof(index, "SOL/USD", roundId, closeTs + 1), null);
     assert.equal(lookupProof(index, "BTC/USD", roundId, closeTs + 1), null);
+    assert.equal(
+      lookupProof(index, "SOL/USD", roundId, closeTs, "resolve-sol")?.closePrice,
+      "200.00000000",
+    );
+    assert.equal(lookupProof(index, "SOL/USD", roundId, closeTs, "wrong-market-resolve"), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

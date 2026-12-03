@@ -580,6 +580,7 @@ class StatsCollector {
                 market.pair,
                 roundIdOf(market),
                 market.endTs * 1_000_000,
+                resolve?.signature ?? null,
               ),
       });
     }

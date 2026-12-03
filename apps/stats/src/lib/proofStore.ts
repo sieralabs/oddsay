@@ -22,6 +22,8 @@ import type { PythView } from "./types";
 interface IndexedPythView {
   view: PythView;
   closeTsUs: number;
+  /** Resolve transaction recorded by the proof writer, when already available. */
+  resolveTxSignature?: string;
 }
 
 export interface ProofIndex {
@@ -58,6 +60,7 @@ interface ProofRecordLike {
   status?: string;
   proofHash?: string | null;
   market?: { pair?: unknown; assetPair?: unknown };
+  resolution?: { resolveTx?: { signature?: unknown } | null };
   rule?: { closeAtUs?: string; pair?: unknown; assetPair?: unknown; feedId?: unknown };
   evidence?: { open?: FeedEvidence | null; close?: FeedEvidence | null };
 }
@@ -148,11 +151,31 @@ function pairOfProof(record: ProofRecordLike): AssetPair | undefined {
 }
 
 /** Lookup pair-aware proof evidence, with the legacy SOL timestamp map as a fallback. */
+function proofMatchesMarketWindow(
+  indexed: IndexedPythView,
+  closeTsUs: number,
+  expectedResolveTx: string | null | undefined,
+): boolean {
+  if (indexed.closeTsUs !== closeTsUs) return false;
+  // Legacy proof rows may predate resolve-tx recording. When a signature is
+  // present, however, it must agree with the resolve transaction independently
+  // indexed from the market; otherwise the evidence belongs to another market.
+  if (
+    indexed.resolveTxSignature &&
+    expectedResolveTx !== undefined &&
+    indexed.resolveTxSignature !== expectedResolveTx
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function lookupProof(
   index: ProofIndex | null,
   pair: AssetPair,
   roundId: string,
   closeTsUs: number,
+  expectedResolveTx?: string | null,
 ): PythView | null {
   if (!index) return null;
   const canonicalRoundId = splitPairRoundId(roundId).roundId || roundId;
@@ -160,12 +183,16 @@ export function lookupProof(
     index.byPairRoundId.get(pairKey(pair, canonicalRoundId)) ??
     (pair === "SOL/USD" ? index.byRoundId.get(canonicalRoundId) : undefined);
   if (roundMatch) {
-    return roundMatch.closeTsUs === closeTsUs ? roundMatch.view : null;
+    return proofMatchesMarketWindow(roundMatch, closeTsUs, expectedResolveTx)
+      ? roundMatch.view
+      : null;
   }
-  return (
-    index.byPairCloseTs.get(pairKey(pair, closeTsUs))?.view ??
-    (pair === "SOL/USD" ? (index.byCloseTs.get(closeTsUs)?.view ?? null) : null)
-  );
+  const closeMatch =
+    index.byPairCloseTs.get(pairKey(pair, closeTsUs)) ??
+    (pair === "SOL/USD" ? index.byCloseTs.get(closeTsUs) : undefined);
+  return closeMatch && proofMatchesMarketWindow(closeMatch, closeTsUs, expectedResolveTx)
+    ? closeMatch.view
+    : null;
 }
 
 /**
@@ -201,7 +228,14 @@ export async function loadProofs(): Promise<ProofIndex> {
         proofStatus: record.status ?? null,
         proofHash: record.proofHash ?? null,
       };
-      const indexed: IndexedPythView = { view, closeTsUs: closeTs };
+      const resolveTxSignature = record.resolution?.resolveTx?.signature;
+      const indexed: IndexedPythView = {
+        view,
+        closeTsUs: closeTs,
+        ...(typeof resolveTxSignature === "string" && resolveTxSignature
+          ? { resolveTxSignature }
+          : {}),
+      };
       const canonicalRoundId = splitPairRoundId(record.roundId).roundId;
       if (canonicalRoundId) {
         byPairRoundId.set(pairKey(pair, canonicalRoundId), indexed);
