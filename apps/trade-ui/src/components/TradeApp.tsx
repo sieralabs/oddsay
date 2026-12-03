@@ -59,6 +59,7 @@ import LiveRound from "@/components/LiveRound";
 import ReceiptCard from "@/components/ReceiptCard";
 import ClaimPanel from "@/components/ClaimPanel";
 import PerpShieldPanel from "@/components/PerpShieldPanel";
+import AiMarketBrief from "@/components/AiMarketBrief";
 import ReplayPanel from "@/components/ReplayPanel";
 import { PartnerTicker } from "@/components/ShowcaseSections";
 import SiteFooter from "@/components/SiteFooter";
@@ -2137,6 +2138,7 @@ export default function TradeApp() {
                     loading={updatedAt === null && pollError === null}
                     onPrefill={onPrefill}
                   />
+                  <AiMarketBrief />
                 </div>
               </div>
             </div>

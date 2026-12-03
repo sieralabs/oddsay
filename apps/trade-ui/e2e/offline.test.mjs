@@ -438,3 +438,184 @@ test("walletConnectConfigured is false when the project id env is empty", () => 
   assert.equal(process.env.NEXT_PUBLIC_REOWN_PROJECT_ID ?? "", "");
   assert.equal(walletConnectConfigured(), false);
 });
+
+const { getMarketSummary, resetSummaryCacheForTest, parseModelBrief, redactSummarySecrets } =
+  await import(join(root, "src/lib/summary.ts"));
+
+function summaryRoundFixture() {
+  const T = 1_800_000_000;
+  const evidence = {
+    price: "100.00000000",
+    publishTime: T,
+    conf: "1000000",
+    expo: -8,
+    feedId: "feed",
+    account: "account",
+  };
+  return {
+    source: "operator rounds JSON (file)",
+    fixture: false,
+    missingExample: null,
+    missingExampleFixture: false,
+    rounds: [
+      {
+        roundId: T / 900,
+        T,
+        endTs: T + 900,
+        market: "active-market",
+        name: "active",
+        status: "open",
+        open: evidence,
+      },
+      {
+        roundId: (T - 900) / 900,
+        T: T - 900,
+        endTs: T,
+        market: "settled-market",
+        name: "settled",
+        status: "claimed",
+        winner: "UP",
+        open: evidence,
+        close: { ...evidence, price: "101.00000000", publishTime: T },
+        resolveSignature: "resolve",
+        claimSignature: "claim",
+      },
+    ],
+  };
+}
+
+function summaryFetchFixture({ metaImpl }) {
+  const calls = [];
+  const stats = {
+    totals: {
+      rounds: 106,
+      roundsLive: 1,
+      roundsPending: 11,
+      roundsResolved: 5,
+      roundsClaimed: 89,
+      swaps: 112,
+      wallets: 35,
+      volumeMusdc: 260.55,
+      feesMusdc: 4.45,
+    },
+  };
+  const fetchImpl = async (url, init) => {
+    const u = String(url);
+    calls.push({ url: u, init });
+    if (u.endsWith("/api/rounds")) return Response.json(summaryRoundFixture());
+    if (u.endsWith("/api/spot"))
+      return Response.json({
+        price: 102.5,
+        priceStr: "102.5000",
+        conf: 0.01,
+        publishTime: 1_800_000_100,
+        account: "pyth",
+      });
+    if (u.endsWith("/api/stats")) return Response.json(stats);
+    if (u.endsWith("/chat/completions")) return metaImpl(init);
+    throw new Error(`unexpected test fetch ${u}`);
+  };
+  return { fetchImpl, calls };
+}
+
+test("summary model parser accepts only structured factual brief JSON", () => {
+  assert.deepEqual(parseModelBrief('noise {"headline":"h","points":["a","b"]} tail'), {
+    headline: "h",
+    points: ["a", "b"],
+  });
+  assert.equal(parseModelBrief("plain text, no object"), null);
+  assert.equal(parseModelBrief('{"headline":"h","points":["too few"]}'), null);
+});
+
+test("summary secret redaction covers exact, encoded, bearer, and api-key forms", () => {
+  const secret = "meta secret/key+123";
+  const redacted = redactSummarySecrets(
+    `Bearer ${secret}; api-key=${encodeURIComponent(secret)}; raw=${secret}`,
+    { META_MODEL_API_KEY: secret },
+  );
+  assert.equal(redacted.includes(secret), false);
+  assert.equal(redacted.includes(encodeURIComponent(secret)), false);
+  assert.match(redacted, /\[redacted\]/);
+});
+
+test("summary deterministic fallback is honest when Meta key is absent", async () => {
+  resetSummaryCacheForTest();
+  let metaCalls = 0;
+  const { fetchImpl } = summaryFetchFixture({
+    metaImpl: async () => {
+      metaCalls += 1;
+      return Response.json({});
+    },
+  });
+  const body = await getMarketSummary({
+    origin: "http://summary.test",
+    env: { META_MODEL_API_KEY: "", META_MODEL_ID: "muse-spark-1.3-contributor" },
+    fetchImpl,
+    now: 1_800_000_100_000,
+  });
+  assert.equal(body.mode, "deterministic-fallback");
+  assert.equal(body.model, null);
+  assert.equal(metaCalls, 0);
+  assert.match(body.fallbackReason, /META_MODEL_API_KEY/);
+  assert.match(body.points.join("\n"), /Active round/);
+  assert.match(body.caution, /does not execute trades/);
+});
+
+test("summary parses mocked Muse Spark response and coalesces/caches repeat viewers", async () => {
+  resetSummaryCacheForTest();
+  let metaCalls = 0;
+  const authHeaders = [];
+  const { fetchImpl } = summaryFetchFixture({
+    metaImpl: async (init) => {
+      metaCalls += 1;
+      authHeaders.push(init.headers.authorization);
+      return Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                headline: "Round brief from supplied facts",
+                points: ["Strike is $100.", "Spot is $102.50.", "Latest settlement closed UP."],
+              }),
+            },
+          },
+        ],
+      });
+    },
+  });
+  const opts = {
+    origin: "http://summary.test",
+    env: { META_MODEL_API_KEY: "test-meta-key", META_MODEL_ID: "muse-spark-1.3-contributor" },
+    fetchImpl,
+    now: 1_800_000_100_000,
+  };
+  const [a, b] = await Promise.all([getMarketSummary(opts), getMarketSummary(opts)]);
+  assert.equal(a.mode, "ai");
+  assert.equal(b.mode, "ai");
+  assert.equal(a.model, "muse-spark-1.3-contributor");
+  assert.equal(metaCalls, 1);
+  assert.deepEqual(authHeaders, ["Bearer test-meta-key"]);
+  const c = await getMarketSummary(opts);
+  assert.equal(c.cached, true);
+  assert.equal(metaCalls, 1);
+  assert.equal(JSON.stringify(c).includes("test-meta-key"), false);
+});
+
+test("summary upstream errors are redacted and degrade to deterministic fallback", async () => {
+  resetSummaryCacheForTest();
+  const secret = "meta-secret-never-print";
+  const { fetchImpl } = summaryFetchFixture({
+    metaImpl: async () => {
+      throw new Error(`upstream echo Bearer ${secret} api-key=${secret}`);
+    },
+  });
+  const body = await getMarketSummary({
+    origin: "http://summary.test",
+    env: { META_MODEL_API_KEY: secret, META_MODEL_ID: "muse-spark-1.3-contributor" },
+    fetchImpl,
+    now: 1_800_000_100_000,
+  });
+  assert.equal(body.mode, "deterministic-fallback");
+  assert.equal(JSON.stringify(body).includes(secret), false);
+  assert.match(body.fallbackReason ?? "", /\[redacted\]/);
+});
