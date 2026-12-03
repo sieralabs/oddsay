@@ -245,9 +245,6 @@ export default function PerpShieldPanel({
                   </div>
                 </div>
               </div>
-              <button type="button" className="primary" disabled>
-                Size this trade in the live round
-              </button>
               <div className="notice">
                 {loading
                   ? "Syncing live 15m SOL/USD pool reserves from Solana devnet…"
@@ -256,9 +253,21 @@ export default function PerpShieldPanel({
                     : `UP selected: tickets win if the next 15m round closes ≥ its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`}
               </div>
               <pre className="table-pre">{standbyTable}</pre>
-              <p className="fine">
-                Simulated: {HONESTY.simulated.join(", ")}. Excluded: {HONESTY.excluded.join(", ")}.
-              </p>
+              <div className="cockpit-cta-dock">
+                <button type="button" className="primary" disabled>
+                  Size this trade in the live round
+                </button>
+                <div className="cockpit-fine-dock">
+                  <p className="fine">
+                    Prefills the trade panel once the next 15m devnet round opens on chain with an
+                    exact minimum-output guard.
+                  </p>
+                  <p className="fine">
+                    Simulated: {HONESTY.simulated.join(", ")}. Excluded:{" "}
+                    {HONESTY.excluded.join(", ")}.
+                  </p>
+                </div>
+              </div>
             </>
           );
         })()
@@ -311,32 +320,35 @@ export default function PerpShieldPanel({
             </ul>
           )}
 
-          <button
-            type="button"
-            className="primary"
-            disabled={shield.tickets <= 0}
-            onClick={() => {
-              if (!round) return;
-              onPrefill({
-                side: side === "DOWN" ? "DOWN" : "UP",
-                amountMusdc: shield.exactGrossMicro / 1e6,
-                minTokens: shield.tickets,
-                marketPda: round.pda,
-              });
-            }}
-          >
-            Size this trade in the live round
-          </button>
-          <p className="fine">
-            Prefills the trade panel with the exact gross input and a {shield.tickets}-token
-            minimum-output guard. The swap either delivers at least {shield.tickets} tokens or fails
-            — it never silently under-delivers.
-          </p>
-
           {table && <pre className="table-pre">{table.text}</pre>}
-          <p className="fine">
-            Simulated: {HONESTY.simulated.join(", ")}. Excluded: {HONESTY.excluded.join(", ")}.
-          </p>
+
+          <div className="cockpit-cta-dock">
+            <button
+              type="button"
+              className="primary"
+              disabled={shield.tickets <= 0}
+              onClick={() => {
+                if (!round) return;
+                onPrefill({
+                  side: side === "DOWN" ? "DOWN" : "UP",
+                  amountMusdc: shield.exactGrossMicro / 1e6,
+                  minTokens: shield.tickets,
+                  marketPda: round.pda,
+                });
+              }}
+            >
+              Size this trade in the live round
+            </button>
+            <div className="cockpit-fine-dock">
+              <p className="fine">
+                Prefills the trade panel with the exact gross input and a {shield.tickets}-token
+                minimum-output guard — it never silently under-delivers.
+              </p>
+              <p className="fine">
+                Simulated: {HONESTY.simulated.join(", ")}. Excluded: {HONESTY.excluded.join(", ")}.
+              </p>
+            </div>
+          </div>
         </>
       )}
     </section>

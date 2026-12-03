@@ -205,35 +205,39 @@ export default function LiveRound({
         <div className="notice">Enter an amount to see exact quotes (fee included).</div>
       )}
 
-      <div className="buy-row">
-        <button
-          type="button"
-          className="primary up"
-          disabled={!round || disabled || busy !== null || !quotes || expired}
-          onClick={() => onBuy("UP")}
-        >
-          {busy === "UP" ? "Signing…" : round ? "Buy UP" : "Buy UP · Awaiting Round"}
-        </button>
-        <button
-          type="button"
-          className="primary down"
-          disabled={!round || disabled || busy !== null || !quotes || expired}
-          onClick={() => onBuy("DOWN")}
-        >
-          {busy === "DOWN" ? "Signing…" : round ? "Buy DOWN" : "Buy DOWN · Awaiting Round"}
-        </button>
+      <div className="cockpit-cta-dock">
+        <div className="buy-row">
+          <button
+            type="button"
+            className="primary up"
+            disabled={!round || disabled || busy !== null || !quotes || expired}
+            onClick={() => onBuy("UP")}
+          >
+            {busy === "UP" ? "Signing…" : round ? "Buy UP" : "Buy UP · Standby"}
+          </button>
+          <button
+            type="button"
+            className="primary down"
+            disabled={!round || disabled || busy !== null || !quotes || expired}
+            onClick={() => onBuy("DOWN")}
+          >
+            {busy === "DOWN" ? "Signing…" : round ? "Buy DOWN" : "Buy DOWN · Standby"}
+          </button>
+        </div>
+        {error && <div className="error-text">{error}</div>}
+        <div className="cockpit-fine-dock">
+          <p className="fine">
+            Exact-input swap with a minimum-output guard: the transaction fails rather than fill
+            below the minimum. A winning token pays 1.000000 mUSDC on claim, no protocol fee.
+          </p>
+          {round && updatedAt && (
+            <p className="fine">
+              Devnet market {round.pda} · refreshed every 15 s (last{" "}
+              {new Date(updatedAt).toISOString().slice(11, 19)} UTC)
+            </p>
+          )}
+        </div>
       </div>
-      {error && <div className="error-text">{error}</div>}
-      <p className="fine">
-        Exact-input swap with a minimum-output guard: the transaction fails rather than fill below
-        the minimum. A winning token pays 1.000000 mUSDC on claim, no protocol fee.
-      </p>
-      {round && updatedAt && (
-        <p className="fine">
-          Devnet market {round.pda} · data refreshed every 15 s (last{" "}
-          {new Date(updatedAt).toISOString().slice(11, 19)} UTC)
-        </p>
-      )}
     </section>
   );
 }
