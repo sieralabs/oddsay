@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { lastResolved, type ReplayRound, type RoundsResponse } from "./replay";
-import { normalizePairParam, pairConfig, type SupportedPair } from "./pairs";
+import { normalizePairParam, pairConfig, pairForMarketId, type SupportedPair } from "./pairs";
 
 export const SUMMARY_CACHE_TTL_MS = 75_000;
 const META_TIMEOUT_MS = 10_000;
@@ -268,7 +268,11 @@ async function collectFacts(
     (roundsPayloadRaw.pair === pair || (pair === "SOL/USD" && roundsPayloadRaw.pair === undefined))
       ? roundsPayloadRaw
       : null;
-  const rounds = roundsPayload?.rounds ?? [];
+  const rounds = (roundsPayload?.rounds ?? []).filter((r) => {
+    if (r.pair) return r.pair === pair;
+    if (typeof r.marketId === "number") return pairForMarketId(r.marketId) === pair;
+    return pair === "SOL/USD";
+  });
   const nowSecs = Math.floor(now / 1000);
   const active =
     rounds.find((r) => r.status === "open" && r.endTs > nowSecs) ??

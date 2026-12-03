@@ -1099,6 +1099,10 @@ export default function TradeApp() {
             Record<SupportedPair, "live" | "stale" | "unavailable" | "unknown">
           > = {};
           for (const cfg of TRADE_PAIRS) {
+            // The dedicated selected-pair poller is the only writer allowed to
+            // control verified-buy admission for that pair; the batch refreshes
+            // selector status for the other pairs only.
+            if (cfg.pair === selectedPair) continue;
             const spot = data.spots[cfg.pair];
             if (spot && typeof spot.generatedAt === "number" && Number.isFinite(spot.generatedAt)) {
               if (!acceptSpotObservation(cfg.pair, spot.generatedAt)) continue;
@@ -1127,7 +1131,7 @@ export default function TradeApp() {
       active = false;
       clearInterval(timer);
     };
-  }, [acceptSpotObservation]);
+  }, [acceptSpotObservation, selectedPair]);
 
   useEffect(() => {
     poll();
