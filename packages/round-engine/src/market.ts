@@ -20,7 +20,13 @@ import {
   Transaction,
   TransactionInstruction,
 } from "@solana/web3.js";
-import { COLLATERAL_MINT, PROGRAM_ID, RPC_URL, sleep, TX_EXPIRY_GRACE_BLOCKS } from "./config";
+import {
+  COLLATERAL_MINT,
+  PROGRAM_ID,
+  createConnection,
+  sleep,
+  TX_EXPIRY_GRACE_BLOCKS,
+} from "./config";
 import { Side } from "./rounds";
 
 type SplToken = typeof import("@solana/spl-token", { with: { "resolution-mode": "import" } });
@@ -299,7 +305,7 @@ export class MarketOps {
 
   constructor(payer: Keypair, connection?: Connection) {
     this.payer = payer;
-    this.connection = connection ?? new Connection(RPC_URL, "confirmed");
+    this.connection = connection ?? createConnection();
   }
 
   get payerPubkey(): PublicKey {

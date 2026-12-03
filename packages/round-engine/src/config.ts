@@ -8,7 +8,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { labRoundIdFor } from "./rounds";
 
 function envNumber(name: string, fallback: number, min = 0, integer = false): number {
@@ -44,6 +44,92 @@ function validateRpcUrl(raw: string): string {
 export const RPC_URL = validateRpcUrl(
   process.env.ODDSAY_RPC_URL ?? "https://api.devnet.solana.com",
 );
+
+const HELIUS_DEVNET_RPC = "https://devnet.helius-rpc.com";
+const ORBITFLARE_DEVNET_RPC = "https://devnet.rpc.orbitflare.com";
+const RPC_TIMEOUT_MS = 10_000;
+
+function heliusRpcUrl(): string {
+  const override = process.env.ODDSAY_RPC_URL?.trim();
+  if (override) return override;
+  const key = process.env.HELIUS_API_KEY?.trim();
+  if (!key) return "https://api.devnet.solana.com";
+  const url = new URL(HELIUS_DEVNET_RPC);
+  url.searchParams.set("api-key", key);
+  return url.toString();
+}
+
+function orbitflareApiKey(): string | undefined {
+  const key = process.env.ORBITFLARE_API_KEY?.trim();
+  return key ? key : undefined;
+}
+
+function timeoutFetch(timeoutMs: number): typeof fetch {
+  return async (input, init) => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signals = init?.signal ? [init.signal, timeoutSignal] : [timeoutSignal];
+    const signal = AbortSignal.any(signals);
+    return fetch(input, { ...init, signal, redirect: "manual" });
+  };
+}
+
+/**
+ * Fetch wrapper that falls back to OrbitFlare when the primary RPC answers
+ * 429 (rate-limited) or 5xx, or the request fails at the network level.
+ * The fallback receives the identical JSON-RPC body; only the URL and the
+ * auth header differ (Helius carries its key in the URL query string,
+ * OrbitFlare in the x-api-key header). Any other primary response is
+ * returned as-is, so a fallback never masks a real client error.
+ */
+function fallbackFetch(fallbackUrl: string, fallbackHeaders: Record<string, string>): typeof fetch {
+  const fetchWithTimeout = timeoutFetch(RPC_TIMEOUT_MS);
+  return async (input, init) => {
+    let primaryResponse: Response | null = null;
+    try {
+      primaryResponse = await fetchWithTimeout(input, init);
+    } catch {
+      // Network-level failure: go straight to the fallback.
+    }
+    if (primaryResponse && primaryResponse.status !== 429 && primaryResponse.status < 500) {
+      return primaryResponse;
+    }
+    const headers: Record<string, string> = {};
+    const incoming = init?.headers;
+    if (incoming instanceof Headers) {
+      incoming.forEach((value, key) => {
+        headers[key] = value;
+      });
+    } else if (incoming) {
+      Object.assign(headers, incoming);
+    }
+    Object.assign(headers, fallbackHeaders, { "content-type": "application/json" });
+    return fetchWithTimeout(fallbackUrl, { ...init, headers, body: init?.body });
+  };
+}
+
+/**
+ * Shared devnet Connection for the keeper: Helius is the primary RPC (it
+ * serves the full transaction history the keeper's evidence recovery
+ * needs), and OrbitFlare is the automatic fallback when Helius answers
+ * 429/5xx or is unreachable. OrbitFlare rejects history methods
+ * (getSignaturesForAddress, getTransaction) with -32011, but those call
+ * sites already treat a failure as "no evidence found", so falling back
+ * keeps the open/settle loop alive instead of stalling the keeper.
+ * When ORBITFLARE_API_KEY is unset there is no fallback. Every keeper
+ * Connection must come from here.
+ */
+export function createConnection(): Connection {
+  const primaryUrl = heliusRpcUrl();
+  const fallbackKey = orbitflareApiKey();
+  return new Connection(primaryUrl, {
+    commitment: "confirmed",
+    confirmTransactionInitialTimeout: RPC_TIMEOUT_MS,
+    httpHeaders: {},
+    fetch: fallbackKey
+      ? fallbackFetch(ORBITFLARE_DEVNET_RPC, { "x-api-key": fallbackKey })
+      : timeoutFetch(RPC_TIMEOUT_MS),
+  });
+}
 export const PROGRAM_ID = new PublicKey(
   process.env.ODDSAY_PROGRAM_ID ?? "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y",
 );
