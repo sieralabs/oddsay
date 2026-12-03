@@ -32,6 +32,9 @@ const ALLOWED_METHODS = new Set([
   "getMinimumBalanceForRentExemption",
   "getFeeForMessage",
   "getEpochInfo",
+  "isBlockhashValid",
+  "getFirstAvailableBlock",
+  "getBlockTime",
   "simulateTransaction",
   "sendTransaction",
 ]);
