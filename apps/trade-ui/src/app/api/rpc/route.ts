@@ -57,11 +57,42 @@ function isAllowedRpcCall(item: unknown): boolean {
   return rec.jsonrpc === "2.0" && typeof rec.method === "string" && ALLOWED_METHODS.has(rec.method);
 }
 
+async function readBodyWithinLimit(req: Request, maxBytes: number): Promise<string | null> {
+  const contentLength = Number(req.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    return null;
+  }
+  if (!req.body) {
+    const raw = await req.text();
+    return new TextEncoder().encode(raw).byteLength > maxBytes ? null : raw;
+  }
+  const reader = req.body.getReader();
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let result = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      result += decoder.decode(value, { stream: true });
+    }
+    result += decoder.decode();
+    return result;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function POST(req: Request) {
   const { url, secret } = upstreamRpcUrl();
   try {
-    const raw = await req.text();
-    if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
+    const raw = await readBodyWithinLimit(req, MAX_BODY_BYTES);
+    if (raw === null) {
       return NextResponse.json({ error: "RPC request payload too large" }, { status: 413 });
     }
 

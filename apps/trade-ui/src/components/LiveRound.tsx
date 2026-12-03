@@ -247,7 +247,9 @@ export default function LiveRound({
                 <span role="cell">—</span>
                 <span role="cell">—</span>
               </div>
-              <div className="quote-standby-status">{statusNote}</div>
+              <div className="quote-standby-status" role="status">
+                {statusNote}
+              </div>
             </div>
           );
         })()

@@ -293,7 +293,7 @@ export async function ensureFunded(connection: Connection, owner: PublicKey) {
     const solRes = await requestDevnetSol(connection, owner);
     if (solRes.funded) {
       current = await getBalances(connection, owner);
-      if (!fund || !fund.funded) fund = solRes;
+      if (!fund) fund = solRes;
     } else if (!fund || fund.funded) {
       // Surface the SOL shortage reason clearly without claiming mUSDC failed.
       fund = solRes;

@@ -24,14 +24,14 @@ export interface WalletBarProps {
   onDripFaucet?: () => void | Promise<unknown>;
   onSwitchToBurner?: () => void;
   onDisconnect?: () => void | Promise<void>;
-  onReset: () => void | Promise<void>;
-  onImportKey?: (secret: string) => Promise<void> | void;
+  onReset: () => void | boolean | Promise<void | boolean>;
+  onImportKey?: (secret: string) => Promise<void | boolean> | void | boolean;
   exportKey: () => string | null;
   resetDisabled: boolean;
   restoreDisabled: boolean;
   modeSwitchDisabled?: boolean;
   archivedKeys: ArchivedBurner[];
-  onRestoreArchived: (address: string) => void | Promise<void>;
+  onRestoreArchived: (address: string) => void | boolean | Promise<void | boolean>;
   resetError?: string | null;
   unclassifiedTokenCount?: number;
 }
@@ -490,7 +490,8 @@ export default function WalletBar({
               onClick={() => {
                 setConfirmReset(false);
                 setActionErr(null);
-                void Promise.resolve(onReset()).then(() => {
+                void Promise.resolve(onReset()).then((ok) => {
+                  if (ok === false) return;
                   setActionNotice(
                     "Previous key archived — fresh burner created & funding started.",
                   );
@@ -531,7 +532,8 @@ export default function WalletBar({
             }
             setActionErr(null);
             Promise.resolve(onImportKey(trimmed))
-              .then(() => {
+              .then((ok) => {
+                if (ok === false) return;
                 setImportOpen(false);
                 setImportInput("");
                 setActionNotice(`Imported wallet ${shortAddress(derived)}.`);

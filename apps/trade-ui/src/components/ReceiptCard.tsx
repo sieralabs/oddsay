@@ -12,11 +12,21 @@ export default function ReceiptCard({ receipt }: { receipt: TxReceipt }) {
   const isSwap = receipt.kind === "swap";
   return (
     <section className="card receipt" aria-label="Transaction receipt">
-      <div className="card-title">
-        {isSwap ? "Buy receipt" : "Claim receipt"} <span className="badge live">LIVE</span>
-        <span className="badge ok">CONFIRMED</span>
+      <div className="card-title-row">
+        <div className="card-title">
+          {isSwap ? "Buy receipt" : "Claim receipt"} <span className="badge live">LIVE</span>
+          <span className="badge ok">CONFIRMED</span>
+        </div>
+        <a
+          className="solscan"
+          href={solscanTx(receipt.signature)}
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          View transaction on Solscan (devnet) ↗
+        </a>
       </div>
-      <div className="grid trio">
+      <div className={isSwap ? "grid receipt-grid-5" : "grid trio"}>
         {isSwap ? (
           <>
             <div className="stat-tile">
@@ -32,7 +42,7 @@ export default function ReceiptCard({ receipt }: { receipt: TxReceipt }) {
               <div className="value">
                 {receipt.actualTokens.toFixed(6)}
                 {receipt.matchesExpectation === false && (
-                  <span className="pending"> (differs from expectation)</span>
+                  <span className="pending receipt-diff">differs from expectation</span>
                 )}
               </div>
             </div>
@@ -65,14 +75,6 @@ export default function ReceiptCard({ receipt }: { receipt: TxReceipt }) {
       <p className="fine">
         Receipt computed from your wallet's before/after balances and the confirmed transaction.
       </p>
-      <a
-        className="solscan"
-        href={solscanTx(receipt.signature)}
-        target="_blank"
-        rel="noreferrer noopener"
-      >
-        View transaction on Solscan (devnet) ↗
-      </a>
     </section>
   );
 }

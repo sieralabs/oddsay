@@ -90,6 +90,7 @@ export function useWalletSession(opts: {
   const onSignedRef = useRef(onSigned);
   const extBalSeq = useRef(0);
   const connectGen = useRef(0);
+  const fundingGen = useRef(0);
 
   useEffect(() => {
     onSignedRef.current = onSigned;
@@ -169,7 +170,9 @@ export function useWalletSession(opts: {
     if (typeof provider.on !== "function") return;
     const clearExternal = () => {
       connectGen.current += 1;
+      fundingGen.current += 1;
       extBalSeq.current += 1;
+      setConnectingId(null);
       writeSavedChoice(null);
       setExtWallet(null);
       setExtKey(null);
@@ -183,7 +186,9 @@ export function useWalletSession(opts: {
         publicKeyFromProviderResult(nextRaw) ?? publicKeyFromProviderResult(provider.publicKey);
       if (nextPk) {
         connectGen.current += 1;
+        fundingGen.current += 1;
         extBalSeq.current += 1;
+        setConnectingId(null);
         setExtBalances(null);
         setExtKey(nextPk);
         setExtError(null);
@@ -254,7 +259,9 @@ export function useWalletSession(opts: {
   const disconnectExternal = useCallback(async () => {
     const active = extWallet;
     connectGen.current += 1;
+    fundingGen.current += 1;
     extBalSeq.current += 1;
+    setConnectingId(null);
     writeSavedChoice(null);
     setExtWallet(null);
     setExtKey(null);
@@ -267,7 +274,9 @@ export function useWalletSession(opts: {
 
   const switchToBurner = useCallback(() => {
     connectGen.current += 1;
+    fundingGen.current += 1;
     extBalSeq.current += 1;
+    setConnectingId(null);
     writeSavedChoice(null);
     setExtWallet(null);
     setExtKey(null);
@@ -280,9 +289,9 @@ export function useWalletSession(opts: {
   const dripExternalFaucet = useCallback(async () => {
     if (!extKey) return false;
     const owner = extKey;
-    const gen = connectGen.current;
+    const gen = fundingGen.current;
     const stillSameSession = () =>
-      gen === connectGen.current && extKeyRef.current?.equals(owner) === true;
+      gen === fundingGen.current && extKeyRef.current?.equals(owner) === true;
 
     setExtStatus("funding");
     setExtError(null);
