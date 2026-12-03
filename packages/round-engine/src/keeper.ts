@@ -157,7 +157,6 @@ export class Keeper {
     const processOne = async (rec: RoundRecord): Promise<void> => {
       const decisionNow = frozenNow ? passStartNow : Math.floor(Date.now() / 1000);
       const readNow = frozenNow ? () => decisionNow : () => Math.floor(Date.now() / 1000);
-      if (rec.status === "closed" && oracleProofBackoffActive(rec, decisionNow)) return;
       // The production loop can dispatch overlapping passes so one slow round
       // does not delay another round's close evidence window. Never let those
       // overlaps run two general mutation paths for the same round. The close
@@ -169,7 +168,12 @@ export class Keeper {
           try {
             if (await this.runCloseLane(rec, decisionNow)) result.touched.push(rec.name);
           } catch (err) {
-            this.recordPassFailure(rec, err, result, decisionNow);
+            this.recordPassFailure(
+              rec,
+              err,
+              result,
+              frozenNow ? decisionNow : Math.floor(Date.now() / 1000),
+            );
           }
         }
         return;
@@ -199,7 +203,12 @@ export class Keeper {
           result.touched.push(rec.name);
         }
       } catch (err) {
-        this.recordPassFailure(rec, err, result, decisionNow);
+        this.recordPassFailure(
+          rec,
+          err,
+          result,
+          frozenNow ? decisionNow : Math.floor(Date.now() / 1000),
+        );
       } finally {
         this.inFlightRounds.delete(rec.roundId);
       }
@@ -359,7 +368,7 @@ export class Keeper {
         }
         return false;
       case "closed":
-        return this.stepResolve(rec);
+        return this.stepResolve(rec, now);
       case "resolved":
         return this.stepClaim(rec);
       default:
@@ -1060,7 +1069,7 @@ export class Keeper {
   }
 
   /** Deterministic settlement: winner = UP iff close >= open. */
-  private async stepResolve(rec: RoundRecord): Promise<boolean> {
+  private async stepResolve(rec: RoundRecord, now: number): Promise<boolean> {
     const { market, m: onchain } = await this.fetchCheckedMarket(rec);
     let resolveConfirmedAwaitingVisibility = false;
     if (rec.pendingResolveSignature) {
@@ -1111,6 +1120,9 @@ export class Keeper {
     }
     if (resolveConfirmedAwaitingVisibility || rec.resolveSignature) return false;
     if (!rec.open || !rec.close) return false;
+    // Adoption/reconciliation above still runs while backoff is active; only a
+    // keeper-signed new resolution is deferred or halted.
+    if (oracleProofBackoffActive(rec, now)) return false;
     this.validateSettlementEvidence(rec);
     await this.assertOracleWriteProofs(rec);
     const winner = winnerFrom(rec.open, rec.close);

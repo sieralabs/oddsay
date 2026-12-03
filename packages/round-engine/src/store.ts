@@ -399,7 +399,12 @@ export class RoundStore {
         const proofFailures = oracleProofFailureCount(round.history);
         round.history = compactHistoryEntries(round.history, maxHistoryEntries);
 
-        const hasProofFailure = isOracleProofFailure(round.reason ?? "") || proofFailures > 0;
+        const proofsCurrentlyVerified =
+          round.open?.writeVerification === "push-post-update-v1" &&
+          round.close?.writeVerification === "push-post-update-v1";
+        const hasProofFailure =
+          !proofsCurrentlyVerified &&
+          (isOracleProofFailure(round.reason ?? "") || proofFailures > 0);
         const retryBudgetExhausted =
           proofFailures >= ORACLE_PROOF_MAX_ATTEMPTS ||
           nowTs - round.endTs >= ORACLE_PROOF_TTL_SECS;

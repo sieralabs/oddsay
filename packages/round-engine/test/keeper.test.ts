@@ -2422,6 +2422,16 @@ test("oracle proof failures backoff, deduplicate identical errors, and halt afte
     assert.equal(terminal.failures[r.roundId], undefined);
     assert.equal(store.get(r.roundId)!.history.length, historyLength);
     assert.equal(ops.resolved.length, 0);
+
+    // Halt blocks only a new keeper-signed resolution. If the market is later
+    // resolved on-chain, the keeper must still adopt that outcome for claims.
+    ops.onchain!.resolved = true;
+    ops.onchain!.winningSide = 1;
+    await keeper.pass(haltNow + 200, r.roundId);
+    current = store.get(r.roundId)!;
+    assert.equal(current.status, "resolved");
+    assert.equal(current.winner, "yes");
+    assert.equal(ops.resolved.length, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
