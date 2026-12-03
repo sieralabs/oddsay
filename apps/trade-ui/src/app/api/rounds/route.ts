@@ -130,7 +130,6 @@ function missingExampleSummary(round: ReplayRound): ReplayRound {
     market: "",
     name: `ODDSAY round ${round.roundId}`,
     status: round.status,
-    reason: round.reason,
   };
 }
 
