@@ -32,9 +32,7 @@ const { getAssociatedTokenAddress, getAccount, TOKEN_PROGRAM_ID } = require("@so
 const PROG = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 const USDC = new PublicKey("3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ");
 const FAUCET = "https://pm-amm-devnet.vercel.app/api/faucet";
-const RPC_URL = getHeliusRpcUrl();
-// No auth headers: the Helius key travels in the URL query string and the
-// public devnet fallback needs no auth.
+// No auth headers: the Helius key travels in the URL query string.
 const RPC_HEADERS = {};
 const KEYPATH = process.env.ODDSAY_SEED_KEYPAIR || "";
 
@@ -82,6 +80,9 @@ async function main() {
   const builder = Keypair.fromSecretKey(Buffer.from(JSON.parse(readFileSync(KEYPATH, "utf8"))));
   console.log(`[seed] builder wallet: ${builder.publicKey.toBase58()}`);
 
+  // Resolved here, not at module scope: a skipped seed (no keypair) must not
+  // require RPC configuration, but a requested seed must fail loudly without it.
+  const RPC_URL = getHeliusRpcUrl();
   const connection = new Connection(RPC_URL, { commitment: "confirmed", httpHeaders: RPC_HEADERS });
   const provider = new AnchorProvider(connection, new Wallet(builder), {
     commitment: "confirmed",

@@ -7,18 +7,38 @@ export const MUSDC_DECIMALS = 6;
 export const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 
 /**
- * Devnet RPC endpoint for every stats RPC call: Helius when HELIUS_API_KEY is
- * set, the public devnet RPC otherwise (keyless environments such as CI).
- * Helius serves the full transaction history the collector indexes
- * (getSignaturesForAddress, getTransaction); OrbitFlare is intentionally not
- * used here because its devnet node rejects those methods with -32011, which
- * would break every cold sync.
+ * Devnet RPC endpoint for every stats RPC call: ODDSAY_RPC_URL when set,
+ * otherwise the Helius endpoint built from HELIUS_API_KEY. When neither is
+ * configured this module throws at startup: the public devnet RPC is never a
+ * silent fallback. Helius serves the full transaction history the collector
+ * indexes (getSignaturesForAddress, getTransaction); OrbitFlare is
+ * intentionally not used here because its devnet node rejects those methods
+ * with -32011, which would break every cold sync.
  */
-export const RPC_URL = getHeliusRpcUrl();
+/**
+ * `next build` imports this module while collecting route metadata, and CI
+ * builds keyless — a throw here must mean "the server started without RPC
+ * configuration", not "the bundle was compiled". During the build phase the
+ * URL is therefore an invalid placeholder that fails loudly if anything ever
+ * uses it; at server runtime (no NEXT_PHASE) the strict resolution applies
+ * and a missing configuration throws at startup.
+ */
+function resolveRpcUrl(): string {
+  try {
+    return getHeliusRpcUrl();
+  } catch (err) {
+    if (process.env.NEXT_PHASE === "phase-production-build") {
+      return "http://unconfigured-rpc.invalid";
+    }
+    throw err;
+  }
+}
+
+export const RPC_URL = resolveRpcUrl();
 
 /**
  * Auth headers for the RPC endpoint: none. The Helius key travels in the URL
- * query string (see getHeliusRpcUrl) and the public devnet RPC needs no auth.
+ * query string (see getHeliusRpcUrl).
  */
 export const RPC_HEADERS: Record<string, string> = {};
 

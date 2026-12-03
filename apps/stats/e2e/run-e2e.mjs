@@ -34,6 +34,22 @@ const appDir = path.join(here, "..");
 const nextBin = require.resolve("next/dist/bin/next");
 const PAGE_BUDGET_MS = 3000;
 
+// Keyless test paths must not rely on a silent fallback: when neither
+// ODDSAY_RPC_URL nor HELIUS_API_KEY is configured (e.g. CI), the harness
+// explicitly selects the public devnet RPC as its test URL and says so.
+// The runtime paths still throw when unconfigured — this is the explicit
+// override the configuration contract requires.
+// Mirror the server and the verifier: load apps/stats/.env.local first, so an
+// operator-configured Helius key there is honored before the keyless fallback.
+require("@next/env").loadEnvConfig(path.join(here, ".."), false);
+
+if (!process.env.ODDSAY_RPC_URL?.trim() && !process.env.HELIUS_API_KEY?.trim()) {
+  process.env.ODDSAY_RPC_URL = "https://api.devnet.solana.com";
+  console.log(
+    "[e2e] no ODDSAY_RPC_URL/HELIUS_API_KEY set; using the explicit keyless test URL https://api.devnet.solana.com",
+  );
+}
+
 let PORT = "";
 let BASE = "";
 
