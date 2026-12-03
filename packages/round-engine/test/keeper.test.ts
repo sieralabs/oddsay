@@ -2412,6 +2412,7 @@ test("oracle proof failures backoff, deduplicate identical errors, and halt afte
     const halted = await keeper.pass(haltNow, r.roundId);
     assert.match(halted.failures[r.roundId] ?? "", /oracle write proof is missing or invalid/);
     current = store.get(r.roundId)!;
+    assert.equal(current.status, "unresolvable");
     assert.equal(current.oracleProofHaltedTs, haltNow);
     assert.equal(current.oracleProofRetryAfterTs, haltNow + ORACLE_PROOF_TTL_SECS);
     assert.match(current.oracleProofHaltReason ?? "", /manual advance may retry/);
@@ -2420,6 +2421,7 @@ test("oracle proof failures backoff, deduplicate identical errors, and halt afte
 
     const terminal = await keeper.pass(haltNow + 100, r.roundId);
     assert.equal(terminal.failures[r.roundId], undefined);
+    assert.equal(store.get(r.roundId)!.status, "unresolvable");
     assert.equal(store.get(r.roundId)!.history.length, historyLength);
     assert.equal(ops.resolved.length, 0);
 
@@ -2432,6 +2434,41 @@ test("oracle proof failures backoff, deduplicate identical errors, and halt afte
     assert.equal(current.status, "resolved");
     assert.equal(current.winner, "yes");
     assert.equal(ops.resolved.length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unresolvable round resolves on a sparse rescue after oracle proof recovery", async () => {
+  const { dir, store, pyth, ops, keeper } = fixture();
+  try {
+    const queued = keeper.queueLab(1_800_000_000)!;
+    const r = store.get(queued.roundId) as RoundRecord;
+    r.status = "closed";
+    r.market = PublicKey.default.toBase58();
+    r.open = ev("15000000000", r.T);
+    r.close = ev("15100000000", r.endTs + 1);
+    attestEvidenceForTest(r, "open", ops.payer);
+    attestEvidenceForTest(r, "close", ops.payer);
+    store.save(r);
+    ops.setOnchain(r.marketId, r.endTs, false, 0);
+    pyth.proofAvailable = false;
+
+    const haltNow = r.endTs + ORACLE_PROOF_TTL_SECS;
+    await keeper.pass(haltNow, r.roundId);
+    assert.equal(store.get(r.roundId)!.status, "unresolvable");
+
+    pyth.proofAvailable = true;
+    const early = await keeper.pass(haltNow + 100, r.roundId);
+    assert.equal(ops.resolved.length, 0);
+    assert.equal(early.failures[r.roundId], undefined);
+
+    await keeper.pass(haltNow + ORACLE_PROOF_TTL_SECS + 1, r.roundId);
+    const current = store.get(r.roundId)!;
+    assert.equal(current.status, "resolved");
+    assert.equal(current.winner, "yes");
+    assert.deepEqual(ops.resolved, ["yes"]);
+    assert.equal(current.oracleProofHaltedTs, undefined);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -25,6 +25,7 @@ export type Side = "yes" | "no";
 export type RoundStatus =
   | "open" // market created + seeded, trading live
   | "closed" // endTs passed, close evidence captured
+  | "unresolvable" // oracle proof exhausted; sparse rescue/adoption only
   | "resolved" // resolve tx confirmed
   | "claimed" // claim tx confirmed (or nothing to claim)
   | "pending" // missing data, retrying the SAME timestamp

@@ -10,11 +10,6 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { HistoryEntry, RoundRecord } from "./rounds";
-import {
-  ORACLE_PROOF_MAX_ATTEMPTS,
-  ORACLE_PROOF_TTL_SECS,
-  isOracleProofFailure,
-} from "./oracle-retry";
 
 function historyHash(entry: HistoryEntry): string {
   const payload: unknown[] = [
@@ -96,12 +91,17 @@ function sameErrorEntry(
   return entry?.event === "error" && entry.detail === detail && entry.signature === signature;
 }
 
-function capHistoryEntries(
+interface HistoryCompaction {
+  entries: HistoryEntry[];
+  dropped: HistoryEntry[];
+}
+
+function capHistoryEntriesDetailed(
   entries: HistoryEntry[],
   limit = HISTORY_LIMIT,
   now = Date.now(),
-): HistoryEntry[] {
-  if (entries.length <= limit) return entries;
+): HistoryCompaction {
+  if (entries.length <= limit) return { entries, dropped: [] };
   // Reserve one slot for an explicit truncation marker, then retain critical
   // settlement events plus as much recent context as the hard cap allows.
   const slots = Math.max(0, limit - 1);
@@ -113,6 +113,7 @@ function capHistoryEntries(
     selected.add(i);
   }
   const kept = entries.filter((_, i) => selected.has(i)).map((entry) => ({ ...entry }));
+  const droppedEntries = entries.filter((_, i) => !selected.has(i)).map((entry) => ({ ...entry }));
   const dropped = entries.length - kept.length;
   const marker: HistoryEntry = {
     ts: now,
@@ -121,56 +122,40 @@ function capHistoryEntries(
   };
   const capped = [marker, ...kept];
   resealHistory(capped);
-  return capped;
+  return { entries: capped, dropped: droppedEntries };
 }
 
-function dedupeConsecutiveErrors(entries: HistoryEntry[]): HistoryEntry[] {
+function dedupeConsecutiveErrorsDetailed(entries: HistoryEntry[]): HistoryCompaction {
   const out: HistoryEntry[] = [];
+  const dropped: HistoryEntry[] = [];
   for (const original of entries) {
     const entry = { ...original };
     const last = out.at(-1);
     if (entry.event === "error" && sameErrorEntry(last, entry.detail, entry.signature)) {
       last!.count = (last!.count ?? 1) + (entry.count ?? 1);
       last!.lastAt = Math.max(last!.lastAt ?? last!.ts, entry.lastAt ?? entry.ts);
+      dropped.push(entry);
     } else {
       out.push(entry);
     }
   }
-  return out;
+  return { entries: out, dropped };
+}
+
+function compactHistoryEntriesDetailed(
+  entries: HistoryEntry[],
+  limit = HISTORY_LIMIT,
+): HistoryCompaction {
+  const deduped = dedupeConsecutiveErrorsDetailed(entries);
+  const capped = capHistoryEntriesDetailed(deduped.entries, limit);
+  resealHistory(capped.entries);
+  // Repeated-error aggregation is lossless for occurrence count and first/last
+  // timing by design; only entries evicted by the hard cap need exact archival.
+  return { entries: capped.entries, dropped: capped.dropped };
 }
 
 function compactHistoryEntries(entries: HistoryEntry[], limit = HISTORY_LIMIT): HistoryEntry[] {
-  const compacted = capHistoryEntries(dedupeConsecutiveErrors(entries), limit);
-  resealHistory(compacted);
-  return compacted;
-}
-
-function appendCompactedHistory(
-  round: RoundRecord,
-  event: string,
-  detail?: string,
-  signature?: string,
-  limit = HISTORY_LIMIT,
-): void {
-  const entry: HistoryEntry = { ts: Date.now(), event, detail, signature };
-  round.history.push(entry);
-  round.history = capHistoryEntries(round.history, limit);
-  resealHistory(round.history);
-}
-
-function historyOccurrenceCount(entries: HistoryEntry[]): number {
-  return entries.reduce((total, entry) => total + (entry.count ?? 1), 0);
-}
-
-function oracleProofFailureCount(entries: HistoryEntry[]): number {
-  return entries.reduce(
-    (total, entry) =>
-      total +
-      (entry.event === "error" && isOracleProofFailure(entry.detail ?? "")
-        ? (entry.count ?? 1)
-        : 0),
-    0,
-  );
+  return compactHistoryEntriesDetailed(entries, limit).entries;
 }
 
 export interface CompactRoundStoreOptions {
@@ -285,17 +270,17 @@ export class RoundStore {
       }
 
       verifyOrRepairHistory(round);
-      round.history = compactHistoryEntries(round.history);
+      const compaction = compactHistoryEntriesDetailed(round.history);
+      if (compaction.dropped.length) {
+        this.tryArchiveDroppedHistory(round.roundId, compaction.dropped, "routine-save");
+      }
+      round.history = compaction.entries;
       verifyOrRepairHistory(round);
       const committed: RoundRecord = {
         ...round,
         revision: baseRevision + 1,
         updatedAt: Date.now(),
       };
-      const historyLoss =
-        onDisk &&
-        historyOccurrenceCount(committed.history) < historyOccurrenceCount(onDisk.history);
-      if (historyLoss) this.backupBeforeHistoryLoss(round.roundId);
       if (idx >= 0) disk.rounds[idx] = committed;
       else disk.rounds.push(committed);
       disk.rounds.sort((a, b) => a.roundId - b.roundId);
@@ -321,12 +306,10 @@ export class RoundStore {
       last!.count = (last!.count ?? 1) + 1;
       last!.lastAt = now;
       last!.hash = historyHash(last!);
-      round.history = compactHistoryEntries(round.history);
       return;
     }
     const entry = sealHistoryEntry({ ts: now, event, detail, signature }, round.history.at(-1));
     round.history.push(entry);
-    round.history = compactHistoryEntries(round.history);
   }
 
   /** Append a history entry and persist. */
@@ -361,17 +344,17 @@ export class RoundStore {
         return;
       }
       verifyOrRepairHistory(working);
-      working.history = compactHistoryEntries(working.history);
+      const compaction = compactHistoryEntriesDetailed(working.history);
+      if (compaction.dropped.length) {
+        this.tryArchiveDroppedHistory(roundId, compaction.dropped, "atomic-update");
+      }
+      working.history = compaction.entries;
       verifyOrRepairHistory(working);
       const committed: RoundRecord = {
         ...working,
         revision: (current.revision ?? 0) + 1,
         updatedAt: Date.now(),
       };
-      const historyLoss =
-        committed.history.length < current.history.length ||
-        historyOccurrenceCount(committed.history) < historyOccurrenceCount(current.history);
-      if (historyLoss) this.backupBeforeHistoryLoss(roundId);
       disk.rounds[idx] = committed;
       disk.rounds.sort((a, b) => a.roundId - b.roundId);
       disk.updatedAt = committed.updatedAt;
@@ -398,7 +381,11 @@ export class RoundStore {
       const beforeBytes = fs.statSync(this.file).size;
       const disk = this.readValidFile();
       const compacted = structuredClone(disk) as RoundsFile;
-      const haltedRounds: number[] = [];
+      const haltedRounds: number[] = compacted.rounds
+        .filter(
+          (round) => round.status === "unresolvable" || round.oracleProofHaltedTs !== undefined,
+        )
+        .map((round) => round.roundId);
       let changedRounds = 0;
       let historyBefore = 0;
       let historyAfter = 0;
@@ -406,7 +393,6 @@ export class RoundStore {
       for (const round of compacted.rounds) {
         const beforeRound = JSON.stringify(round);
         historyBefore += round.history.length;
-        const proofFailures = oracleProofFailureCount(round.history);
         round.history = compactHistoryEntries(round.history, maxHistoryEntries);
 
         historyAfter += round.history.length;
@@ -452,13 +438,37 @@ export class RoundStore {
     return dryRun ? execute() : this.withLock(execute);
   }
 
-  private backupBeforeHistoryLoss(roundId: number): void {
-    if (!fs.existsSync(this.file)) return;
+  private tryArchiveDroppedHistory(roundId: number, entries: HistoryEntry[], reason: string): void {
+    try {
+      this.archiveDroppedHistory(roundId, entries, reason);
+    } catch (err) {
+      // Audit archival must not become a settlement availability dependency. The
+      // compacted live row still preserves count/lastAt for aggregated errors.
+      console.error(
+        `failed to archive dropped history for round ${roundId}:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  /** Archive the exact entries a destructive history compaction is about to drop. */
+  private archiveDroppedHistory(roundId: number, entries: HistoryEntry[], reason: string): void {
+    if (!entries.length) return;
+    const dir = `${this.file}.history-archive`;
+    fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const backup = `${this.file}.pre-history-loss-${stamp}-${process.pid}-${crypto.randomBytes(4).toString("hex")}-${roundId}.bak`;
-    const tmp = `${backup}.tmp`;
-    fs.copyFileSync(this.file, tmp);
-    fs.renameSync(tmp, backup);
+    const suffix = crypto.randomBytes(4).toString("hex");
+    const file = path.join(dir, `round-${roundId}-${stamp}-${process.pid}-${suffix}.json`);
+    const tmp = `${file}.tmp`;
+    const payload = {
+      schema: "oddsay-history-archive-v1",
+      roundId,
+      reason,
+      archivedAt: Date.now(),
+      entries,
+    };
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n");
+    fs.renameSync(tmp, file);
   }
 
   private readValidFile(): RoundsFile {

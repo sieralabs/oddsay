@@ -181,6 +181,16 @@ test("history is hard-capped while critical settlement events survive", () => {
     assert.equal(loaded.history[0].event, "history-truncated");
     assert.ok(loaded.history.some((h) => h.event === "open-price"));
     assert.ok(loaded.history.some((h) => h.detail === `value-${HISTORY_LIMIT + 39}`));
+
+    const archiveDir = path.join(dir, "rounds.json.history-archive");
+    const archives = fs.readdirSync(archiveDir).filter((name) => name.endsWith(".json"));
+    assert.equal(archives.length, 1);
+    const archived = JSON.parse(fs.readFileSync(path.join(archiveDir, archives[0]), "utf8"));
+    assert.equal(archived.schema, "oddsay-history-archive-v1");
+    assert.equal(archived.roundId, 42);
+    assert.equal(archived.reason, "routine-save");
+    assert.equal(archived.entries.length, 42);
+    assert.ok(archived.entries.some((h: { detail?: string }) => h.detail === "value-0"));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

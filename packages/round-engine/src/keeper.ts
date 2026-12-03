@@ -74,7 +74,12 @@ function oracleProofBackoffActive(rec: RoundRecord, now: number): boolean {
 
 function roundNeedsPromptWork(rec: RoundRecord, now: number, tradeMusdc: number): boolean {
   if (rec.status === "claimed") return false;
-  if (rec.status === "closed" && oracleProofBackoffActive(rec, now)) return false;
+  if (
+    (rec.status === "closed" || rec.status === "unresolvable") &&
+    oracleProofBackoffActive(rec, now)
+  ) {
+    return false;
+  }
   if (rec.status === "void") return Boolean(rec.voidRecoveryPending || rec.pendingTradeSide);
   if (rec.status === "pending") return now >= rec.T - 120;
   if (rec.status === "open") {
@@ -82,7 +87,7 @@ function roundNeedsPromptWork(rec: RoundRecord, now: number, tradeMusdc: number)
     const legs = rec.kind === "lab" ? 2 : 1;
     return tradeMusdc > 0 && rec.tradeSignatures.length < legs;
   }
-  return rec.status === "closed" || rec.status === "resolved";
+  return rec.status === "closed" || rec.status === "unresolvable" || rec.status === "resolved";
 }
 
 /** Healthy keeper cadence: 3s while actionable work exists, 15s when idle. */
@@ -288,6 +293,7 @@ export class Keeper {
     if (exhausted) {
       rec.oracleProofRetryAfterTs = now + ORACLE_PROOF_TTL_SECS;
       rec.oracleProofHaltedTs = now;
+      rec.status = "unresolvable";
       rec.oracleProofHaltReason =
         `automatic oracle proof retries halted after ${attempts} attempts or expiry ` +
         `of the ${ORACLE_PROOF_TTL_SECS}s retry TTL; manual advance may retry`;
@@ -388,6 +394,7 @@ export class Keeper {
         }
         return false;
       case "closed":
+      case "unresolvable":
         return this.stepResolve(rec, now);
       case "resolved":
         return this.stepClaim(rec);
