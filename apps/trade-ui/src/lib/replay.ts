@@ -51,6 +51,13 @@ export interface RoundsResponse {
   /** True when the records are illustrative fixtures, not operator output. */
   fixture: boolean;
   rounds: ReplayRound[];
+  /**
+   * Missing-close example kept outside `rounds` so fixture data is never mixed
+   * into the operator's newest-round list. Null only when no example is available.
+   */
+  missingExample: ReplayRound | null;
+  /** True when `missingExample` came from the labelled bundled fixture. */
+  missingExampleFixture: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;

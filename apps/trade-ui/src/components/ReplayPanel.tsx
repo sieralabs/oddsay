@@ -64,7 +64,22 @@ function winnerBadgeClass(winner: ReplayRound["winner"]): string {
 export default function ReplayPanel({ records, onChainResolved }: ReplayPanelProps) {
   const rounds = records?.rounds ?? [];
   const resolved = lastResolved(rounds);
-  const missing = missingDataExample(rounds);
+  const latestMissingExample = missingDataExample(rounds);
+  const missing = latestMissingExample ?? records?.missingExample ?? null;
+  const missingIsFixture =
+    missing !== null &&
+    ((latestMissingExample !== null && records?.fixture === true) ||
+      (latestMissingExample === null && records?.missingExampleFixture === true));
+  const missingIsOperatorHistory =
+    missing !== null && latestMissingExample === null && !missingIsFixture;
+  let missingExampleNote: string | null = null;
+  if (missingIsFixture) {
+    missingExampleNote = records?.fixture
+      ? "Illustrative fixture example; not live operator/oracle data."
+      : "Illustrative fixture example (no missing oracle event in the latest 20 operator rounds).";
+  } else if (missingIsOperatorHistory) {
+    missingExampleNote = "Historical operator example outside the latest 20 rounds.";
+  }
   const chainRound = onChainResolved[0] ?? null;
 
   return (
@@ -170,8 +185,10 @@ export default function ReplayPanel({ records, onChainResolved }: ReplayPanelPro
       <section className="card" aria-label="Missing-data replay example">
         <div className="card-title">
           Missing-data example <span className="badge replay">REPLAY</span>
+          {missingIsFixture ? <span className="badge net">FIXTURE EXAMPLE</span> : null}
         </div>
         <p className="fine">
+          {missingExampleNote ? `${missingExampleNote} ` : ""}
           Rounds missing close oracle evidence remain PENDING on the exact close timestamp — a later
           price is never substituted.
         </p>
