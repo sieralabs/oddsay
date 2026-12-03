@@ -2664,3 +2664,279 @@ button.sc-demo-trigger:hover .sc-play-badge {
   flex: 1;
   min-width: 0;
 }
+
+/* ---------- Connect Wallet navbar pill & picker ---------- */
+.topbar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cw-wrap {
+  position: relative;
+}
+
+.cw-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(94, 234, 212, 0.3);
+  background: rgba(94, 234, 212, 0.1);
+  color: var(--heading);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.cw-trigger:hover {
+  background: rgba(94, 234, 212, 0.16);
+  border-color: rgba(94, 234, 212, 0.48);
+  transform: translateY(-1px);
+}
+
+.cw-trigger.connected {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.cw-trigger.connected:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.cw-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+}
+
+.cw-avatar.lg {
+  width: 30px;
+  height: 30px;
+}
+
+.cw-label {
+  color: var(--text);
+}
+
+.cw-addr {
+  font-size: 0.74rem;
+  color: var(--mint);
+}
+
+.cw-caret {
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.cw-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(20, 20, 24, 0.96);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(20px);
+  z-index: 60;
+}
+
+.cw-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--heading);
+  margin-bottom: 10px;
+}
+
+.cw-active-box {
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.cw-active-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.cw-active-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cw-active-addr {
+  font-size: 0.78rem;
+  color: var(--heading);
+}
+
+.cw-active-bal {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.cw-active-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cw-active-actions .ghost {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 0.72rem;
+}
+
+.cw-section-label {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 6px;
+}
+
+.cw-wallet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cw-wallet-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.cw-wallet-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: var(--border-strong);
+}
+
+.cw-wallet-item.active {
+  border-color: rgba(94, 234, 212, 0.35);
+  background: rgba(94, 234, 212, 0.08);
+}
+
+.cw-wallet-item:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.cw-wallet-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.cw-sub {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.cw-wallet-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.cw-wallet-dot.burner {
+  background: linear-gradient(135deg, #5eead4, #d6adf2);
+}
+
+.cw-wallet-tag {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--mint);
+}
+
+.cw-install-box {
+  padding: 10px;
+  border-radius: 11px;
+  border: 1px dashed var(--border-strong);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.cw-install-note {
+  margin: 0 0 8px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.cw-install-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.cw-install-links a {
+  color: var(--mint);
+}
+
+.cw-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 10px 0;
+}
+
+.cw-err {
+  margin-top: 8px;
+  font-size: 0.74rem;
+}
+
+button.ghost.accent-pill {
+  border-color: rgba(94, 234, 212, 0.34);
+  background: rgba(94, 234, 212, 0.09);
+  color: var(--mint);
+}
+
+button.ghost.accent-pill:hover:not(:disabled) {
+  background: rgba(94, 234, 212, 0.16);
+  border-color: rgba(94, 234, 212, 0.5);
+}

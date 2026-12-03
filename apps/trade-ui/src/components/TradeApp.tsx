@@ -26,7 +26,8 @@ import { PmAmmClient, mapAnchorError } from "@pm-amm/sdk";
 import bs58 from "bs58";
 import { round6, TICKET_PAYOUT_MUSDC } from "@oddsay/perp-shield";
 import { isWalletStored, type SignedTransactionInfo } from "@/lib/kit/burner";
-import { useBurnerWallet } from "@/lib/kit/useBurnerWallet";
+import { useWalletSession } from "@/lib/kit/useWalletSession";
+import ConnectWalletMenu from "@/components/ConnectWalletMenu";
 import { fetchMarkets, marketState, minOutput, quoteSwap } from "@/lib/kit/pm-amm-helpers";
 import {
   BUILDER_WALLET,
@@ -589,8 +590,15 @@ export default function TradeApp() {
     setUncertainTx(updated);
   }, []);
 
-  const burner = useBurnerWallet({ storageKey: "oddsay-burner", rpc: RPC_URL, onSigned });
-  const { publicKey, client: walletClient, connection, status, refresh: refreshWallet } = burner;
+  const session = useWalletSession({ storageKey: "oddsay-burner", rpc: RPC_URL, onSigned });
+  const {
+    publicKey,
+    client: walletClient,
+    connection,
+    status,
+    refresh: refreshWallet,
+    burner,
+  } = session;
 
   const readClient = useMemo(
     () => PmAmmClient.readOnly(connection, PROGRAM_ID, MUSDC_MINT),
@@ -963,8 +971,8 @@ export default function TradeApp() {
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const guardForBuy = activeGuard;
       try {
-        if (!isCurrentWallet() || !isWalletStored(walletAtStart.toBase58(), "oddsay-burner")) {
-          setActionError("Burner wallet changed before submission; retry with the active wallet.");
+        if (!isCurrentWallet() || !session.isSubmissionValid(walletAtStart.toBase58())) {
+          setActionError("Active wallet changed before submission; retry with the active wallet.");
           return;
         }
         const existingUncertain = readUncertainTx(walletAtStart.toBase58());
@@ -1173,8 +1181,8 @@ export default function TradeApp() {
       let persistedIntent: UncertainTransaction | null = null;
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
-        if (!isCurrentWallet() || !isWalletStored(walletAtStart.toBase58(), "oddsay-burner")) {
-          setClaimError("Burner wallet changed before claim; retry with the active wallet.");
+        if (!isCurrentWallet() || !session.isSubmissionValid(walletAtStart.toBase58())) {
+          setClaimError("Active wallet changed before claim; retry with the active wallet.");
           return;
         }
         const existingUncertain = readUncertainTx(walletAtStart.toBase58());
@@ -1585,16 +1593,27 @@ export default function TradeApp() {
   );
 
   const resetWallet = useCallback(
-    () => runLockedWalletSwitch("replace the wallet", () => burner.reset()),
-    [runLockedWalletSwitch, burner],
+    () =>
+      runLockedWalletSwitch("replace the wallet", () => {
+        session.switchToBurner();
+        burner.reset();
+      }),
+    [runLockedWalletSwitch, burner, session],
   );
 
   const restoreArchivedWallet = useCallback(
     (address: string) =>
-      runLockedWalletSwitch("switch wallets", () => burner.restoreArchived(address), {
-        allowPositions: true,
-      }),
-    [runLockedWalletSwitch, burner],
+      runLockedWalletSwitch(
+        "switch wallets",
+        () => {
+          session.switchToBurner();
+          burner.restoreArchived(address);
+        },
+        {
+          allowPositions: true,
+        },
+      ),
+    [runLockedWalletSwitch, burner, session],
   );
 
   const onPrefill = useCallback(
@@ -1655,6 +1674,33 @@ export default function TradeApp() {
               <span className={`live-dot ${activeRound ? "" : "warn"}`} aria-hidden="true" />
               {formatCountdown(nextRoundHint)}
             </span>
+            <ConnectWalletMenu
+              mode={session.mode}
+              walletName={session.walletName}
+              address={publicKey ? publicKey.toBase58() : null}
+              burnerAddress={burner.publicKey ? burner.publicKey.toBase58() : null}
+              burnerUsdc={burner.balances?.usdc ?? null}
+              sol={session.balances?.sol ?? null}
+              usdc={session.balances?.usdc ?? null}
+              wallets={session.discoveredWallets}
+              connectingId={session.connectingId}
+              error={session.mode === "external" ? session.error : null}
+              open={session.pickerOpen}
+              disabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null
+              }
+              onOpenChange={session.setPickerOpen}
+              onBeforeOpen={session.refreshDiscovered}
+              onConnect={session.connectExternal}
+              onDisconnect={session.disconnectExternal}
+              onSwitchToBurner={session.switchToBurner}
+              onRefresh={session.refresh}
+              onDripFaucet={session.dripExternalFaucet}
+            />
           </div>
         </header>
 
@@ -1835,12 +1881,28 @@ export default function TradeApp() {
             )}
 
             <WalletBar
+              mode={session.mode}
+              walletName={session.walletName}
               status={status}
-              error={burner.error}
+              error={session.error}
               address={publicKey ? publicKey.toBase58() : null}
-              sol={burner.balances?.sol ?? null}
-              usdc={burner.balances?.usdc ?? null}
-              onRefresh={() => (status === "error" ? burner.retryFunding() : burner.refresh())}
+              sol={session.balances?.sol ?? null}
+              usdc={session.balances?.usdc ?? null}
+              onRefresh={session.retryOrDrip}
+              onOpenConnect={() => {
+                session.refreshDiscovered();
+                session.setPickerOpen(true);
+              }}
+              onDripFaucet={session.dripExternalFaucet}
+              onSwitchToBurner={session.switchToBurner}
+              onDisconnect={session.disconnectExternal}
+              modeSwitchDisabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null
+              }
               onReset={resetWallet}
               exportKey={burner.exportKey}
               archivedKeys={burner.archivedKeys}
