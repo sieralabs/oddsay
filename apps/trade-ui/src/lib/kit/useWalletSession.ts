@@ -13,6 +13,7 @@ import {
   fundBurner,
   getBalances,
   isWalletStored,
+  requestDevnetSol,
   type Balances,
   type SignedTransactionInfo,
 } from "./burner";
@@ -70,6 +71,8 @@ export function useWalletSession(opts: {
     status: burnerStatus,
     refresh: refreshBurner,
     retryFunding: retryBurnerFunding,
+    airdropSol: airdropBurnerSol,
+    importKey: importBurnerKey,
     reset: resetBurnerWallet,
     restoreArchived: restoreBurnerArchived,
   } = burner;
@@ -318,6 +321,29 @@ export function useWalletSession(opts: {
     return burnerStatus === "error" ? retryBurnerFunding() : refreshBurner();
   }, [mode, dripExternalFaucet, burnerStatus, retryBurnerFunding, refreshBurner]);
 
+  const airdropSol = useCallback(async () => {
+    if (mode !== "external") return airdropBurnerSol();
+    if (!extKey) return { ok: false, message: "No connected wallet." };
+    const owner = extKey;
+    const gen = connectGen.current;
+    const same = () => gen === connectGen.current && extKeyRef.current?.equals(owner) === true;
+    const res = await requestDevnetSol(connection, owner);
+    if (!same()) return { ok: false, message: "Wallet changed before airdrop completed." };
+    const latest = await readExternalBalances();
+    if (!same()) return { ok: false, message: "Wallet changed before airdrop completed." };
+    if (res.funded) {
+      setExtError(null);
+      setExtStatus("ready");
+      return {
+        ok: true,
+        message: `+${res.sol.toFixed(2)} devSOL airdropped (${res.signature.slice(0, 8)}…)`,
+      };
+    }
+    setExtError(res.reason);
+    setExtStatus(latest && latest.sol > 0 && latest.usdc > 0 ? "ready" : "error");
+    return { ok: false, message: res.reason };
+  }, [mode, airdropBurnerSol, extKey, connection, readExternalBalances]);
+
   const isSubmissionValid = useCallback(
     (address: string) => {
       if (mode === "external") return extKeyRef.current?.toBase58() === address;
@@ -339,6 +365,7 @@ export function useWalletSession(opts: {
     connectError: extError,
     refresh,
     retryOrDrip,
+    airdropSol,
     dripExternalFaucet,
     discoveredWallets: discovered,
     refreshDiscovered,
@@ -349,6 +376,7 @@ export function useWalletSession(opts: {
     pickerOpen,
     setPickerOpen,
     isSubmissionValid,
+    importBurnerKey,
     resetBurnerWallet,
     restoreBurnerArchived,
     burner,
