@@ -1,24 +1,31 @@
 "use client";
 /**
- * Wallet bar: the burner wallet's address and devnet balances, with status.
- * LIVE badge — this is the visitor's real devnet wallet, funded by the
- * pm-AMM faucet (1,000 mUSDC + 0.02 SOL per claim, once per wallet per hour).
+ * Wallet bar: shows either the connected Solana browser wallet (Solflare,
+ * Phantom, Backpack, OKX) OR the instant zero-install devnet Burner wallet.
  */
 import { useEffect, useRef, useState } from "react";
 import { addressFromSecret, type ArchivedBurner } from "@/lib/kit/burner";
+import type { WalletMode } from "@/lib/kit/useWalletSession";
 import { shortAddress } from "@/lib/rounds";
 
 export interface WalletBarProps {
+  mode?: WalletMode;
+  walletName?: string;
   status: "loading" | "funding" | "ready" | "error";
   error: string | null;
   address: string | null;
   sol: number | null;
   usdc: number | null;
   onRefresh?: () => void | Promise<unknown>;
+  onOpenConnect?: () => void;
+  onDripFaucet?: () => void | Promise<unknown>;
+  onSwitchToBurner?: () => void;
+  onDisconnect?: () => void | Promise<void>;
   onReset: () => void | Promise<void>;
   exportKey: () => string | null;
   resetDisabled: boolean;
   restoreDisabled: boolean;
+  modeSwitchDisabled?: boolean;
   archivedKeys: ArchivedBurner[];
   onRestoreArchived: (address: string) => void | Promise<void>;
   resetError?: string | null;
@@ -61,16 +68,23 @@ function downloadBurnerBackup(address: string, secretKey: string): boolean {
 }
 
 export default function WalletBar({
+  mode = "burner",
+  walletName = "Burner",
   status,
   error,
   address,
   sol,
   usdc,
   onRefresh,
+  onOpenConnect,
+  onDripFaucet,
+  onSwitchToBurner,
+  onDisconnect,
   onReset,
   exportKey,
   resetDisabled,
   restoreDisabled,
+  modeSwitchDisabled = false,
   archivedKeys,
   onRestoreArchived,
   resetError,
@@ -81,6 +95,7 @@ export default function WalletBar({
   const [backupSavedFor, setBackupSavedFor] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [dripping, setDripping] = useState(false);
   const [copiedLabel, setCopiedLabel] = useState<"addr" | "key" | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -107,6 +122,134 @@ export default function WalletBar({
       1_500,
     );
   };
+
+  if (mode === "external") {
+    return (
+      <section className="card wallet" aria-label="Connected wallet">
+        <div className="wallet-head">
+          <div>
+            <div className="card-title">
+              <span
+                className={`live-dot ${status === "error" ? "err" : status === "ready" ? "" : "warn"}`}
+                aria-hidden="true"
+              />
+              {walletName} wallet <span className="badge live">CONNECTED</span>
+              <span className="badge net">DEVNET</span>
+            </div>
+            <div className="wallet-status">
+              {status === "funding" && "Requesting devnet mUSDC + SOL from pm-AMM faucet…"}
+              {address && (
+                <>
+                  <span className="mono">{address}</span>
+                  <span className="muted">
+                    {sol !== null ? `${sol.toFixed(4)} SOL` : "—"} ·{" "}
+                    {usdc !== null ? `${usdc.toFixed(2)} mUSDC` : "—"}
+                  </span>
+                </>
+              )}
+              {status === "error" && error && <span className="error-text">{error}</span>}
+            </div>
+          </div>
+
+          <div className="wallet-actions">
+            {onRefresh && address && (
+              <button
+                type="button"
+                className="ghost"
+                disabled={refreshing || status === "funding"}
+                onClick={() => {
+                  setRefreshing(true);
+                  Promise.resolve(onRefresh())
+                    .catch(() => {})
+                    .finally(() => setRefreshing(false));
+                }}
+              >
+                {refreshing ? "Checking…" : "Refresh"}
+              </button>
+            )}
+            {onDripFaucet && address && (
+              <button
+                type="button"
+                className="ghost"
+                disabled={dripping || status === "funding" || modeSwitchDisabled}
+                onClick={() => {
+                  setDripping(true);
+                  Promise.resolve(onDripFaucet())
+                    .catch(() => {})
+                    .finally(() => setDripping(false));
+                }}
+                title="Request devnet mUSDC + SOL for transaction fees"
+              >
+                {dripping || status === "funding" ? "Dripping…" : "Claim mUSDC"}
+              </button>
+            )}
+            {address && (
+              <button
+                type="button"
+                className="ghost"
+                onClick={() =>
+                  navigator.clipboard
+                    ?.writeText(address)
+                    .then(() => markCopied("addr"))
+                    .catch(() => {})
+                }
+                title="Copy connected wallet address"
+              >
+                {copiedLabel === "addr" ? "Copied" : `Copy ${shortAddress(address)}`}
+              </button>
+            )}
+            {onOpenConnect && (
+              <button
+                type="button"
+                className="ghost"
+                disabled={modeSwitchDisabled}
+                onClick={onOpenConnect}
+              >
+                Switch wallet
+              </button>
+            )}
+            {onSwitchToBurner && (
+              <button
+                type="button"
+                className="ghost"
+                disabled={modeSwitchDisabled}
+                onClick={onSwitchToBurner}
+              >
+                Use Burner
+              </button>
+            )}
+            {onDisconnect && (
+              <button
+                type="button"
+                className="danger ghost"
+                disabled={modeSwitchDisabled}
+                onClick={() => void onDisconnect()}
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
+        </div>
+
+        {status === "ready" && ((sol !== null && sol < 0.001) || (usdc !== null && usdc < 1)) && (
+          <div className="wallet-foot">
+            <p className="wallet-note-pill">
+              Low devnet balance for trades — click Claim mUSDC (or drip devSOL at
+              faucet.solana.com) to fund this wallet on devnet.
+            </p>
+          </div>
+        )}
+
+        <div className="wallet-meta-row">
+          <span className="fine">
+            Connected via {walletName} · Switch {walletName} network to Devnet before signing
+            transactions.
+          </span>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="card wallet" aria-label="Burner wallet">
       <div className="wallet-head">
@@ -135,6 +278,17 @@ export default function WalletBar({
           </div>
         </div>
         <div className="wallet-actions">
+          {onOpenConnect && (
+            <button
+              type="button"
+              className="ghost accent-pill"
+              disabled={modeSwitchDisabled}
+              onClick={onOpenConnect}
+              title="Connect Solflare, Phantom, Backpack, or OKX Wallet"
+            >
+              Connect Wallet
+            </button>
+          )}
           {onRefresh && address && (
             <button
               type="button"
@@ -292,8 +446,8 @@ export default function WalletBar({
       )}
       <div className="wallet-meta-row">
         <span className="fine">
-          Browser burner (localStorage) · Devnet play money only · Back up key before replacing ·
-          Never reuse on mainnet.
+          Instant devnet burner (localStorage) · No extension needed · Or click Connect Wallet to
+          use Solflare / Phantom.
         </span>
       </div>
       {archivedKeys.length > 0 && (
@@ -318,17 +472,17 @@ export default function WalletBar({
                   <button
                     type="button"
                     className="ghost"
-                    onClick={() => downloadBurnerBackup(entry.address, entry.secretKey)}
-                  >
-                    Download
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost"
                     disabled={restoreDisabled}
                     onClick={() => void onRestoreArchived(entry.address)}
                   >
                     Restore
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => downloadBurnerBackup(entry.address, entry.secretKey)}
+                  >
+                    Download JSON
                   </button>
                 </span>
               </div>

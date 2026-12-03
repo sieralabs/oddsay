@@ -39,6 +39,9 @@ const {
   receiptFromDeltas,
   findUnsupportedClaims,
 } = require("@oddsay/perp-shield");
+const { discoverSolanaWallets, walletAvatarGradient } = await import(
+  join(root, "src/lib/kit/solana-wallets.ts")
+);
 
 const BUILDER = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
 
@@ -340,4 +343,37 @@ test("panel honesty copy contains no unsupported claims", () => {
     "A limited binary payout against simulated perp exposure — not liquidation protection, not a stop-loss, not a margin top-up.",
   ].join("\n");
   assert.deepEqual(findUnsupportedClaims(copy), []);
+});
+
+test("wallet discovery deduplicates mirrored providers cleanly", () => {
+  const shared = {
+    isSolflare: true,
+    connect: async () => ({}),
+    disconnect: async () => {},
+    signTransaction: async (t) => t,
+  };
+  const phantom = {
+    isPhantom: true,
+    connect: async () => ({}),
+    disconnect: async () => {},
+    signTransaction: async (t) => t,
+  };
+  const list = discoverSolanaWallets({
+    solflare: shared,
+    phantom: { solana: phantom },
+    solana: shared,
+  });
+  assert.deepEqual(
+    list.map((w) => w.id),
+    ["solflare", "phantom"],
+  );
+});
+
+test("walletAvatarGradient returns deterministic duotone gradient", () => {
+  const addr = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
+  assert.equal(walletAvatarGradient(addr), walletAvatarGradient(addr));
+  assert.match(
+    walletAvatarGradient(addr),
+    /^linear-gradient\(\d+deg, #[0-9a-f]{6}, #[0-9a-f]{6}\)$/i,
+  );
 });
