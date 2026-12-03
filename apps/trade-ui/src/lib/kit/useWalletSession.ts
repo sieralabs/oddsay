@@ -251,6 +251,11 @@ export function useWalletSession(opts: {
 
   const connectExternal = useCallback(
     async (walletId: SolanaWalletId) => {
+      // Replacing WalletConnect with another wallet must retire its relay
+      // session, same as switching to the burner does.
+      if (extWallet?.id === "walletconnect" && walletId !== "walletconnect") {
+        void extWallet.provider.disconnect().catch(() => {});
+      }
       if (walletId === "walletconnect") {
         if (!walletConnectConfigured()) {
           setExtError("WalletConnect is not configured on this site.");
@@ -315,7 +320,7 @@ export function useWalletSession(opts: {
         if (gen === connectGen.current) setConnectingId(null);
       }
     },
-    [refreshDiscovered],
+    [refreshDiscovered, extWallet],
   );
 
   const disconnectExternal = useCallback(async () => {
