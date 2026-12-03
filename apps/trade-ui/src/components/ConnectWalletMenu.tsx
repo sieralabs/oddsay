@@ -31,6 +31,7 @@ export interface ConnectWalletMenuProps {
   onOpenChange: (open: boolean) => void;
   onBeforeOpen?: () => void;
   onConnect: (id: SolanaWalletId) => Promise<boolean> | void;
+  walletConnectAvailable?: boolean;
   onDisconnect: () => Promise<void> | void;
   onSwitchToBurner: () => void;
   onRefresh: () => Promise<boolean> | void;
@@ -59,6 +60,7 @@ export default function ConnectWalletMenu({
   onOpenChange,
   onBeforeOpen,
   onConnect,
+  walletConnectAvailable = false,
   onDisconnect,
   onSwitchToBurner,
   onRefresh,
@@ -189,6 +191,28 @@ export default function ConnectWalletMenu({
           <div className="cw-section-label">
             {wallets.length > 0 ? "Detected browser wallets" : "No browser wallet detected"}
           </div>
+
+          {walletConnectAvailable ? (
+            <button
+              type="button"
+              className="cw-wallet-item"
+              disabled={disabled || connectingId !== null}
+              onClick={() => void onConnect("walletconnect")}
+              aria-label="Connect with WalletConnect QR or mobile wallet"
+            >
+              <span className="cw-wallet-left">
+                <span
+                  className="cw-wallet-dot"
+                  style={{ backgroundColor: "#3b99fc" }}
+                  aria-hidden="true"
+                />
+                <span>WalletConnect · QR / Mobile</span>
+              </span>
+              <span className="cw-wallet-tag">
+                {connectingId === "walletconnect" ? "Connecting…" : "Connect"}
+              </span>
+            </button>
+          ) : null}
 
           {wallets.length > 0 ? (
             <div className="cw-wallet-list">

@@ -42,6 +42,9 @@ const {
 const { discoverSolanaWallets, walletAvatarGradient } = await import(
   join(root, "src/lib/kit/solana-wallets.ts")
 );
+const { parseCaip10Account, walletConnectConfigured, SOLANA_DEVNET_CAIP2 } = await import(
+  join(root, "src/lib/kit/solana-walletconnect.ts")
+);
 
 const BUILDER = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
 
@@ -381,4 +384,31 @@ test("walletAvatarGradient returns deterministic duotone gradient", () => {
     walletAvatarGradient(addr),
     /^linear-gradient\(\d+deg, #[0-9a-f]{6}, #[0-9a-f]{6}\)$/i,
   );
+});
+
+test("parseCaip10Account parses solana devnet CAIP-10 accounts", () => {
+  const pubkey = "4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF";
+  const parsed = parseCaip10Account(
+    "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG:" + pubkey,
+  );
+  assert.equal(parsed?.toBase58(), pubkey);
+});
+
+test("parseCaip10Account rejects malformed or non-solana accounts", () => {
+  assert.equal(parseCaip10Account(""), null);
+  assert.equal(parseCaip10Account("solana"), null);
+  assert.equal(parseCaip10Account("eip155:1:0xabcdef"), null);
+  assert.equal(parseCaip10Account("solana:chainref:not-a-pubkey"), null);
+  assert.equal(parseCaip10Account("solana:chainref:" + "x".repeat(60)), null);
+});
+
+test("solana devnet CAIP-2 chain id uses the devnet genesis hash", () => {
+  assert.equal(SOLANA_DEVNET_CAIP2, "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG");
+});
+
+test("walletConnectConfigured is false when the project id env is empty", () => {
+  // The test harness never sets NEXT_PUBLIC_REOWN_PROJECT_ID, so the feature
+  // must report unconfigured instead of throwing or half-enabling.
+  assert.equal(process.env.NEXT_PUBLIC_REOWN_PROJECT_ID ?? "", "");
+  assert.equal(walletConnectConfigured(), false);
 });

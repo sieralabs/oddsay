@@ -1,0 +1,291 @@
+/**
+ * Solana WalletConnect (Reown) — for users whose wallet cannot inject itself
+ * into the page, above all mobile Chrome/Safari where no extension exists.
+ * A QR (desktop) or deep link (mobile) carries the session through the relay
+ * and signing happens inside the wallet app.
+ *
+ * LAZY-LOADED, and that is mandatory: @walletconnect/universal-provider is a
+ * large dependency tree, so nothing here is imported at module level. The
+ * `await import(...)` calls inside init() only run when a user actually picks
+ * WalletConnect, and the light `oddsay_wc_session` localStorage marker tells
+ * session restore whether loading the bundle is warranted at all.
+ *
+ * Empty project id is a valid state: without it the relay rejects every
+ * connection, so the feature stays fully hidden instead of offering a flow
+ * that is guaranteed to fail.
+ */
+import { PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
+import type { InjectedSolanaProvider } from "./solana-wallets";
+
+const PROJECT_ID = process.env.NEXT_PUBLIC_REOWN_PROJECT_ID || "";
+
+/** Solana devnet genesis hash — the CAIP-2 chain id suffix for devnet. */
+export const SOLANA_DEVNET_CAIP2 = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+const SOLANA_METHODS = [
+  "solana_signTransaction",
+  "solana_signAllTransactions",
+  "solana_signMessage",
+] as const;
+
+const MARKER = "oddsay_wc_session";
+
+export function walletConnectConfigured(): boolean {
+  return Boolean(PROJECT_ID);
+}
+
+export function walletConnectWasUsed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem(MARKER) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function clearMarker(): void {
+  try {
+    localStorage.removeItem(MARKER);
+  } catch {
+    // private mode may refuse; the session dies with the tab anyway
+  }
+}
+
+/** Parse a CAIP-10 account (`solana:<chainRef>:<base58Pubkey>`) into a PublicKey. */
+export function parseCaip10Account(account: string): PublicKey | null {
+  const parts = account.split(":");
+  if (parts.length !== 3 || parts[0] !== "solana") return null;
+  try {
+    return new PublicKey(parts[2]);
+  } catch {
+    return null;
+  }
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+let provider: any = null;
+let modal: any = null;
+let initPromise: Promise<any> | null = null;
+
+/** Init once per tab — one provider instance, one relay session at a time. */
+async function init(): Promise<any> {
+  if (provider) return provider;
+  if (!initPromise) {
+    initPromise = (async () => {
+      const [{ default: UniversalProvider }, { WalletConnectModal }] = await Promise.all([
+        import("@walletconnect/universal-provider"),
+        import("@walletconnect/modal"),
+      ]);
+      modal = new WalletConnectModal({ projectId: PROJECT_ID });
+      provider = await (UniversalProvider as any).init({
+        projectId: PROJECT_ID,
+        metadata: {
+          name: "ODDSAY",
+          description: "Devnet prediction markets with verifiable decision proofs.",
+          // Must be the real site domain: the Reown Verify API uses it to tell
+          // users whether the requesting domain is verified. A wrong value makes
+          // wallets show a domain-mismatch warning on every request.
+          url: "https://oddsay.sieralabs.com",
+          icons: ["https://oddsay.sieralabs.com/favicon.ico"],
+        },
+      });
+      provider.on("display_uri", (uri: string) => {
+        void modal?.openModal({ uri });
+      });
+      return provider;
+    })();
+  }
+  return initPromise;
+}
+
+function base64Encode(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function base64Decode(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+type SolanaSession = {
+  namespaces?: { solana?: { accounts?: string[] } };
+};
+
+function sessionAccount(session: SolanaSession | undefined): PublicKey | null {
+  const accounts = session?.namespaces?.solana?.accounts ?? [];
+  for (const account of accounts) {
+    const pk = parseCaip10Account(account);
+    if (pk) return pk;
+  }
+  return null;
+}
+
+function serializeForWallet(tx: Transaction | VersionedTransaction): string {
+  if (tx instanceof VersionedTransaction) {
+    return base64Encode(tx.serialize());
+  }
+  return base64Encode(tx.serialize({ requireAllSignatures: false, verifySignatures: false }));
+}
+
+function rebuildSigned<T extends Transaction | VersionedTransaction>(
+  original: T,
+  signedB64: string,
+): T {
+  const bytes = base64Decode(signedB64);
+  if (original instanceof VersionedTransaction) {
+    return VersionedTransaction.deserialize(bytes) as T;
+  }
+  return Transaction.from(bytes) as T;
+}
+
+/**
+ * Wrap the universal provider as an InjectedSolanaProvider-compatible adapter
+ * so useWalletSession can treat WalletConnect like any injected wallet.
+ */
+function makeAdapter(p: any, pubkey: PublicKey, onDisconnect: () => void): InjectedSolanaProvider {
+  const adapter: InjectedSolanaProvider = {
+    publicKey: {
+      toBase58: () => pubkey.toBase58(),
+    },
+    async connect() {
+      return { publicKey: pubkey };
+    },
+    async disconnect() {
+      clearMarker();
+      try {
+        await p.disconnect();
+      } catch {
+        // already gone relay-side; local cleanup happens regardless
+      }
+    },
+    async signTransaction<T extends Transaction | VersionedTransaction>(tx: T): Promise<T> {
+      const result = (await p.request(
+        {
+          method: "solana_signTransaction",
+          params: { transaction: serializeForWallet(tx) },
+        },
+        SOLANA_DEVNET_CAIP2,
+      )) as { signature?: string; transaction?: string } | string;
+      // Wallets diverge here: most return the signed transaction base64 in
+      // `transaction`; some return only `{ signature }`; a few return a bare
+      // base64 string. Only a full signed transaction can be reconstructed —
+      // a lone signature cannot be reinserted into a versioned message
+      // faithfully, so that shape is rejected loudly rather than guessed at.
+      if (typeof result === "string") {
+        return rebuildSigned(tx, result);
+      }
+      if (result && typeof result.transaction === "string") {
+        return rebuildSigned(tx, result.transaction);
+      }
+      throw new Error("wallet returned a signature-only response, which is not supported");
+    },
+    async signAllTransactions<T extends Transaction | VersionedTransaction>(
+      txs: T[],
+    ): Promise<T[]> {
+      const out: T[] = [];
+      for (const tx of txs) out.push(await adapter.signTransaction!(tx));
+      return out;
+    },
+    on(event, handler) {
+      if (event !== "disconnect") return;
+      disconnectHandlers.add(handler);
+    },
+    off(event, handler) {
+      if (event !== "disconnect") return;
+      disconnectHandlers.delete(handler);
+    },
+  };
+  const disconnectHandlers = new Set<(...args: unknown[]) => void>();
+  const handleSessionDelete = () => {
+    clearMarker();
+    for (const handler of disconnectHandlers) handler();
+    onDisconnect();
+  };
+  p.on("session_delete", handleSessionDelete);
+  p.on("session_update", (args: unknown) => {
+    const namespaces = (args as { params?: { namespaces?: SolanaSession["namespaces"] } })?.params
+      ?.namespaces;
+    if (!sessionAccount({ namespaces })) handleSessionDelete();
+  });
+  return adapter;
+}
+
+export type WalletConnectSession = {
+  provider: InjectedSolanaProvider;
+  publicKey: PublicKey;
+};
+
+/** Open the QR modal / deep link and resolve once the wallet approves. */
+export async function connectWalletConnect(): Promise<WalletConnectSession> {
+  if (!PROJECT_ID) throw new Error("WalletConnect is not configured on this site.");
+  const p = await init();
+  // Stale relay state would surface the old session instead of a fresh QR.
+  if (p.session) {
+    try {
+      await p.disconnect();
+    } catch {
+      // best effort; connect() below re-establishes either way
+    }
+  }
+  try {
+    const session = (await p.connect({
+      optionalNamespaces: {
+        solana: {
+          chains: [SOLANA_DEVNET_CAIP2],
+          methods: [...SOLANA_METHODS],
+          events: [],
+        },
+      },
+    })) as SolanaSession | undefined;
+    modal?.closeModal();
+    const pk = sessionAccount(session ?? p.session);
+    if (!pk) throw new Error("No Solana account was approved.");
+    try {
+      localStorage.setItem(MARKER, "1");
+    } catch {
+      // private mode may refuse; the session still lives for this tab
+    }
+    return { provider: makeAdapter(p, pk, () => {}), publicKey: pk };
+  } catch (e) {
+    modal?.closeModal();
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/user rejected|user declined|cancelled|canceled|rejected/i.test(msg)) {
+      throw new Error("Connection cancelled");
+    }
+    throw e;
+  }
+}
+
+/**
+ * Restore an existing session without opening the modal. Only called when the
+ * marker exists, so visitors who never used WalletConnect never download its
+ * bundle. Null means the session is gone — a normal state, not an error.
+ */
+export async function restoreWalletConnect(): Promise<WalletConnectSession | null> {
+  if (!PROJECT_ID || !walletConnectWasUsed()) return null;
+  try {
+    const p = await init();
+    const pk = sessionAccount(p.session as SolanaSession | undefined);
+    if (!p.session || !pk) {
+      clearMarker();
+      return null;
+    }
+    return { provider: makeAdapter(p, pk, () => {}), publicKey: pk };
+  } catch {
+    clearMarker();
+    return null;
+  }
+}
+
+export async function disconnectWalletConnect(): Promise<void> {
+  clearMarker();
+  if (!provider) return;
+  try {
+    await provider.disconnect();
+  } catch {
+    // already gone relay-side
+  }
+}

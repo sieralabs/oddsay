@@ -18,6 +18,7 @@ import {
   type SignedTransactionInfo,
 } from "./burner";
 import { type BurnerStatus, useBurnerWallet } from "./useBurnerWallet";
+import { walletConnectConfigured, walletConnectWasUsed } from "./solana-walletconnect";
 import {
   connectInjectedSolanaWallet,
   createExternalWalletClient,
@@ -110,7 +111,32 @@ export function useWalletSession(opts: {
   useEffect(() => {
     const list = refreshDiscovered();
     const saved = readSavedChoice();
-    if (saved) {
+    if (saved === "walletconnect") {
+      // Only visitors who actually used WalletConnect pay for its bundle:
+      // the marker check happens before any dynamic import is attempted.
+      if (walletConnectConfigured() && walletConnectWasUsed()) {
+        const gen = ++connectGen.current;
+        void import("./solana-walletconnect")
+          .then((m) => m.restoreWalletConnect())
+          .then((sess) => {
+            if (!sess || gen !== connectGen.current) return;
+            setExtWallet({
+              id: "walletconnect",
+              name: "WalletConnect",
+              tag: "QR / Mobile",
+              accent: "#3b99fc",
+              provider: sess.provider,
+            });
+            setExtKey(sess.publicKey);
+            setExtBalances(null);
+            setExtError(null);
+            setExtStatus("ready");
+          })
+          .catch(() => {
+            // Session expired or relay unreachable; stay cleanly on burner.
+          });
+      }
+    } else if (saved) {
       const target = list.find((w) => w.id === saved);
       if (target) {
         const gen = ++connectGen.current;
@@ -224,6 +250,41 @@ export function useWalletSession(opts: {
 
   const connectExternal = useCallback(
     async (walletId: SolanaWalletId) => {
+      if (walletId === "walletconnect") {
+        if (!walletConnectConfigured()) {
+          setExtError("WalletConnect is not configured on this site.");
+          return false;
+        }
+        const gen = ++connectGen.current;
+        setConnectingId(walletId);
+        setExtError(null);
+        try {
+          const m = await import("./solana-walletconnect");
+          const sess = await m.connectWalletConnect();
+          if (gen !== connectGen.current) return false;
+          extBalSeq.current += 1;
+          setExtBalances(null);
+          setExtWallet({
+            id: "walletconnect",
+            name: "WalletConnect",
+            tag: "QR / Mobile",
+            accent: "#3b99fc",
+            provider: sess.provider,
+          });
+          setExtKey(sess.publicKey);
+          setExtStatus("ready");
+          writeSavedChoice("walletconnect");
+          setPickerOpen(false);
+          return true;
+        } catch (e) {
+          if (gen === connectGen.current) {
+            setExtError(e instanceof Error ? e.message : String(e));
+          }
+          return false;
+        } finally {
+          if (gen === connectGen.current) setConnectingId(null);
+        }
+      }
       const list = refreshDiscovered();
       const target = list.find((w) => w.id === walletId);
       if (!target) {
@@ -379,6 +440,7 @@ export function useWalletSession(opts: {
     discoveredWallets: discovered,
     refreshDiscovered,
     connectExternal,
+    walletConnectAvailable: walletConnectConfigured(),
     disconnectExternal,
     switchToBurner,
     connectingId,

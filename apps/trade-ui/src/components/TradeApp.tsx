@@ -1826,6 +1826,7 @@ export default function TradeApp() {
               onOpenChange={session.setPickerOpen}
               onBeforeOpen={session.refreshDiscovered}
               onConnect={session.connectExternal}
+              walletConnectAvailable={session.walletConnectAvailable}
               onDisconnect={session.disconnectExternal}
               onSwitchToBurner={session.switchToBurner}
               onRefresh={session.refresh}
