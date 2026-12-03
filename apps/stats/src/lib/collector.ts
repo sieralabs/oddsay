@@ -303,7 +303,16 @@ class StatsCollector {
       // market. Only on a completed cycle: a failed fetch leaves the cursor
       // behind so the next cycle re-fetches (and retries) the failed one.
       for (const { pda, sigs } of sigLists) {
-        if (sigs.length > 0) this.newestProcessed.set(pda, sigs[0].signature);
+        if (sigs.length === 0) continue;
+        // The cursor may only advance to a signature whose whole older tail
+        // is already processed: `until` never returns anything older than
+        // the cursor, so advancing past an unresolved transaction (e.g. one
+        // whose getTransaction returned null this cycle and is still pending
+        // retry) would strand it permanently behind the cursor.
+        const doneSet = this.processed.get(pda) ?? new Set<string>();
+        let k = sigs.length;
+        while (k > 0 && doneSet.has(sigs[k - 1].signature)) k--;
+        if (k < sigs.length) this.newestProcessed.set(pda, sigs[k].signature);
       }
     }
     if (fetchFailures > 0) {
