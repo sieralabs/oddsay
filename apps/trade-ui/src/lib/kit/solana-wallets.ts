@@ -4,7 +4,8 @@ import { Connection, PublicKey, Transaction, VersionedTransaction } from "@solan
 import bs58 from "bs58";
 import { DEVNET, type SignedTransactionInfo } from "./burner";
 
-export type SolanaWalletId = "solflare" | "phantom" | "backpack" | "okx" | "solana";
+export type SolanaWalletId =
+  "solflare" | "phantom" | "backpack" | "okx" | "solana" | "walletconnect";
 
 export interface InjectedSolanaProvider {
   readonly isSolflare?: boolean;
