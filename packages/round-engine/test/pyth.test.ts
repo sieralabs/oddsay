@@ -288,6 +288,48 @@ test("verifyEvidenceWrite falls back when the scan has already passed the record
   assert.equal(result?.signature, "sig-block-write");
 });
 
+test("verifyEvidenceWriteDetailed separates unavailable history from a complete missing-proof lookup", async () => {
+  const unavailable = new PythDevnetSource(
+    {
+      async getSignaturesForAddress() {
+        return [];
+      },
+      async getParsedTransaction() {
+        return undefined;
+      },
+      async getParsedBlock() {
+        return null;
+      },
+    } as never,
+    new PublicKey(ORACLE_ACCOUNT),
+    FEED,
+  );
+  assert.equal(
+    (await unavailable.verifyEvidenceWriteDetailed(proofEvidence() as never)).state,
+    "inconclusive",
+  );
+
+  const complete = new PythDevnetSource(
+    {
+      async getSignaturesForAddress() {
+        return [];
+      },
+      async getParsedTransaction() {
+        return undefined;
+      },
+      async getParsedBlock() {
+        return { transactions: [] };
+      },
+    } as never,
+    new PublicKey(ORACLE_ACCOUNT),
+    FEED,
+  );
+  assert.equal(
+    (await complete.verifyEvidenceWriteDetailed(proofEvidence() as never)).state,
+    "missing",
+  );
+});
+
 test("decodePriceUpdate rejects non-Full verification before reading price fields", () => {
   const partial = update();
   partial.writeUInt8(0, 40);

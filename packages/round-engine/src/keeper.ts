@@ -1073,17 +1073,25 @@ export class Keeper {
       if (!evidence) throw new Error(`${label} evidence missing for round ${rec.roundId}`);
       let verified: { signature: string; slot: number } | undefined;
       try {
-        verified = await this.pyth.verifyEvidenceWrite(evidence);
+        const check = await this.pyth.verifyEvidenceWriteDetailed(evidence);
+        if (check.state === "inconclusive") {
+          throw new OracleWriteProofError(
+            `${label} oracle write proof is temporarily inconclusive; historical transaction or block data is unavailable`,
+            true,
+          );
+        }
+        if (check.state === "missing") {
+          throw new OracleWriteProofError(
+            `${label} oracle write proof is missing or invalid; refusing to sign resolution`,
+          );
+        }
+        verified = { signature: check.signature, slot: check.slot };
       } catch (err) {
+        if (err instanceof OracleWriteProofError) throw err;
         const msg = err instanceof Error ? err.message : String(err);
         throw new OracleWriteProofError(
           `${label} oracle write proof verification failed: ${msg}; refusing to sign resolution`,
           true,
-        );
-      }
-      if (!verified) {
-        throw new OracleWriteProofError(
-          `${label} oracle write proof is missing or invalid; refusing to sign resolution`,
         );
       }
       evidence.writeTxSignature = verified.signature;

@@ -64,6 +64,18 @@ class FakePyth {
     return this.close;
   }
   proofAvailable = true;
+  proofInconclusive = false;
+  async verifyEvidenceWriteDetailed(
+    evidence: PriceEvidence,
+  ): Promise<
+    | { state: "verified"; signature: string; slot: number }
+    | { state: "missing" }
+    | { state: "inconclusive" }
+  > {
+    const verified = await this.verifyEvidenceWrite(evidence);
+    if (verified) return { state: "verified", ...verified };
+    return { state: this.proofInconclusive ? "inconclusive" : "missing" };
+  }
   async verifyEvidenceWrite(
     evidence: PriceEvidence,
   ): Promise<{ signature: string; slot: number } | undefined> {
@@ -2433,6 +2445,36 @@ test("oracle proof failures backoff, deduplicate identical errors, and halt afte
     current = store.get(r.roundId)!;
     assert.equal(current.status, "resolved");
     assert.equal(current.winner, "yes");
+    assert.equal(ops.resolved.length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("inconclusive oracle proof lookups back off without consuming the terminal halt budget", async () => {
+  const { dir, store, pyth, ops, keeper } = fixture();
+  try {
+    const queued = keeper.queueLab(1_800_000_000)!;
+    const r = store.get(queued.roundId) as RoundRecord;
+    r.status = "closed";
+    r.market = PublicKey.default.toBase58();
+    r.open = ev("15000000000", r.T);
+    r.close = ev("15100000000", r.endTs + 1);
+    attestEvidenceForTest(r, "open", ops.payer);
+    attestEvidenceForTest(r, "close", ops.payer);
+    store.save(r);
+    ops.setOnchain(r.marketId, r.endTs, false, 0);
+    pyth.proofAvailable = false;
+    pyth.proofInconclusive = true;
+
+    const now = r.endTs + ORACLE_PROOF_TTL_SECS + 100;
+    const pass = await keeper.pass(now, r.roundId);
+    assert.match(pass.failures[r.roundId] ?? "", /temporarily inconclusive/);
+    const current = store.get(r.roundId)!;
+    assert.equal(current.status, "closed");
+    assert.equal(current.oracleProofAttempts, undefined);
+    assert.equal(current.oracleProofHaltedTs, undefined);
+    assert.equal(current.oracleProofRetryAfterTs, now + 30 * 60);
     assert.equal(ops.resolved.length, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
