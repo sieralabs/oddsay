@@ -741,6 +741,16 @@ export default function TradeApp() {
     setOverrideCleared(false);
   }, [rawOverride]);
 
+  const spotRequestSeq = useRef<Partial<Record<SupportedPair, number>>>({});
+  const beginSpotRequest = useCallback((pair: SupportedPair) => {
+    const next = (spotRequestSeq.current[pair] ?? 0) + 1;
+    spotRequestSeq.current[pair] = next;
+    return next;
+  }, []);
+  const isCurrentSpotRequest = useCallback((pair: SupportedPair, seq: number) => {
+    return spotRequestSeq.current[pair] === seq;
+  }, []);
+
   const [rounds, setRounds] = useState<RoundView[]>([]);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
@@ -793,6 +803,9 @@ export default function TradeApp() {
       status: ageSecs <= budget ? "live" : "stale",
     } satisfies PythSpot;
   }, [rawSpot, nowSecs, selectedPair]);
+
+  const oracleLive =
+    spot !== null && spot.status === "live" && spotStatusByPair[selectedPair] !== "unavailable";
 
   useEffect(() => {
     receiptsRef.current = receipts;
@@ -993,13 +1006,20 @@ export default function TradeApp() {
     let active = true;
     const loadSpot = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      const seq = beginSpotRequest(selectedPair);
       void fetch(`/api/spot?pair=${encodeURIComponent(selectedPair)}`, { cache: "no-store" })
         .then(async (r) => {
           const data = (await r.json().catch(() => null)) as
             | (PythSpot & { status?: "live" | "stale" | "unavailable" })
             | { error?: string; pair?: SupportedPair; status?: "unavailable" }
             | null;
-          if (!active || !data || data.pair !== selectedPair) return;
+          if (
+            !active ||
+            !isCurrentSpotRequest(selectedPair, seq) ||
+            !data ||
+            data.pair !== selectedPair
+          )
+            return;
           if ("price" in data && typeof data.price === "number") {
             setSpotsByPair((cur) => ({ ...cur, [selectedPair]: data as PythSpot }));
             setSpotStatusByPair((cur) => ({ ...cur, [selectedPair]: data.status ?? "live" }));
@@ -1020,7 +1040,7 @@ export default function TradeApp() {
       active = false;
       clearInterval(spotTimer);
     };
-  }, [selectedPair]);
+  }, [selectedPair, beginSpotRequest, isCurrentSpotRequest]);
 
   // A lower-frequency all-pair oracle read drives truthful market-selector
   // PENDING/OFF-HOURS labels without fabricating prices for inactive pairs.
@@ -1028,32 +1048,36 @@ export default function TradeApp() {
     let active = true;
     const loadAllSpots = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      const seqs = new Map(TRADE_PAIRS.map((cfg) => [cfg.pair, beginSpotRequest(cfg.pair)]));
       void fetch("/api/spot?pair=all", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (!active || !data || typeof data !== "object" || !data.spots) return;
-          setSpotsByPair((cur) => {
-            const next = { ...cur };
-            const statuses: Partial<
-              Record<SupportedPair, "live" | "stale" | "unavailable" | "unknown">
-            > = {};
-            for (const cfg of TRADE_PAIRS) {
-              const spot = data.spots[cfg.pair];
-              if (spot && typeof spot.price === "number" && spot.pair === cfg.pair) {
-                next[cfg.pair] = spot as PythSpot;
-              } else {
-                delete next[cfg.pair];
-              }
-              statuses[cfg.pair] =
-                spot?.status === "live" ||
-                spot?.status === "stale" ||
-                spot?.status === "unavailable"
-                  ? spot.status
-                  : "unavailable";
+          const updates: Partial<Record<SupportedPair, PythSpot>> = {};
+          const removals: SupportedPair[] = [];
+          const statuses: Partial<
+            Record<SupportedPair, "live" | "stale" | "unavailable" | "unknown">
+          > = {};
+          for (const cfg of TRADE_PAIRS) {
+            const seq = seqs.get(cfg.pair);
+            if (seq === undefined || !isCurrentSpotRequest(cfg.pair, seq)) continue;
+            const spot = data.spots[cfg.pair];
+            if (spot && typeof spot.price === "number" && spot.pair === cfg.pair) {
+              updates[cfg.pair] = spot as PythSpot;
+            } else {
+              removals.push(cfg.pair);
             }
-            setSpotStatusByPair((cur) => ({ ...cur, ...statuses }));
+            statuses[cfg.pair] =
+              spot?.status === "live" || spot?.status === "stale" || spot?.status === "unavailable"
+                ? spot.status
+                : "unavailable";
+          }
+          setSpotsByPair((cur) => {
+            const next = { ...cur, ...updates };
+            for (const pair of removals) delete next[pair];
             return next;
           });
+          setSpotStatusByPair((cur) => ({ ...cur, ...statuses }));
         })
         .catch(() => {});
     };
@@ -1063,7 +1087,7 @@ export default function TradeApp() {
       active = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [beginSpotRequest, isCurrentSpotRequest]);
 
   useEffect(() => {
     poll();
@@ -1084,9 +1108,33 @@ export default function TradeApp() {
     const live = rounds.filter(
       (v) => !v.state.resolved && v.state.secondsLeft > 0 && v.startTs <= nowSecs,
     );
-    if (overridePda) return live.find((v) => v.pda === overridePda) ?? null;
+    if (overridePda) {
+      const linked = live.find((v) => v.pda === overridePda) ?? null;
+      // Never expose a verified override under a mismatched pair label, even
+      // for the single render before the deep-link pair synchronization effect.
+      if (linked?.oddsayRound && linked.pair && linked.pair !== selectedPair) return null;
+      return linked;
+    }
     return live.find((v) => v.oddsayRound && v.pair === selectedPair) ?? null;
   }, [rounds, overridePda, nowSecs, selectedPair]);
+
+  useEffect(() => {
+    if (!overridePda) return;
+    const linked = rounds.find((v) => v.pda === overridePda);
+    if (!linked?.oddsayRound || !linked.pair || linked.pair === selectedPair) return;
+    setSelectedPair(linked.pair);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("pair", linked.pair);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${url.pathname}${url.search}${url.hash}`,
+      );
+    } catch {
+      // deep-link state is already correct locally even when URL sync is unavailable
+    }
+  }, [rounds, overridePda, selectedPair]);
 
   const activeRoundPda = activeRound?.pda ?? null;
 
@@ -1227,6 +1275,18 @@ export default function TradeApp() {
       if (!isCustomMarketConsentValid(activeRound, acceptedCustomMarket)) {
         setActionError(
           `Acknowledge unverified custom market ${activeRound.pda} (authority ${activeRound.account.authority.toBase58()}) before buying.`,
+        );
+        return;
+      }
+      if (activeRound.oddsayRound && activeRound.pair && activeRound.pair !== selectedPair) {
+        setActionError(
+          `Selected pair ${selectedPair} does not control verified ${activeRound.pair} market ${activeRound.pda}; pair synchronization is required before buying.`,
+        );
+        return;
+      }
+      if (!oracleLive) {
+        setActionError(
+          `${selectedPair} oracle is not live; trading is paused rather than substituting another price.`,
         );
         return;
       }
@@ -1435,6 +1495,8 @@ export default function TradeApp() {
       connection,
       refreshAll,
       uncertainTx,
+      oracleLive,
+      selectedPair,
     ],
   );
 
@@ -2285,6 +2347,7 @@ export default function TradeApp() {
                     strike={strike}
                     spot={spot}
                     spotUnavailable={spotStatusByPair[selectedPair] === "unavailable" && !spot}
+                    oracleLive={oracleLive}
                     amountStr={amountStr}
                     onAmountChange={onAmountChange}
                     minTokensGuard={activeGuard}
@@ -2311,6 +2374,7 @@ export default function TradeApp() {
                   <PerpShieldPanel
                     round={activeRound}
                     pair={selectedPair}
+                    oracleLive={oracleLive}
                     strike={strike}
                     loading={updatedAt === null && pollError === null}
                     onPrefill={onPrefill}

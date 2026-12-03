@@ -41,6 +41,7 @@ export interface ShieldPrefill {
 export interface PerpShieldPanelProps {
   round: RoundView | null;
   pair: SupportedPair;
+  oracleLive?: boolean;
   strike: string | null;
   loading?: boolean;
   onPrefill: (p: ShieldPrefill) => void;
@@ -49,6 +50,7 @@ export interface PerpShieldPanelProps {
 export default function PerpShieldPanel({
   round,
   pair,
+  oracleLive = true,
   strike,
   loading = false,
   onPrefill,
@@ -356,7 +358,7 @@ export default function PerpShieldPanel({
             <button
               type="button"
               className="primary"
-              disabled={shield.tickets <= 0}
+              disabled={shield.tickets <= 0 || !oracleLive}
               onClick={() => {
                 if (!round) return;
                 onPrefill({
@@ -371,8 +373,9 @@ export default function PerpShieldPanel({
             </button>
             <div className="cockpit-fine-dock">
               <p className="fine">
-                Prefills the trade panel with the exact gross input and a {shield.tickets}-token
-                minimum-output guard — it never silently under-delivers.
+                {oracleLive
+                  ? `Prefills the trade panel with the exact gross input and a ${shield.tickets}-token minimum-output guard — it never silently under-delivers.`
+                  : "Oracle is not live; executable prefill is paused while the simulation remains available."}
               </p>
               <p className="fine">
                 Simulated: {HONESTY.simulated.join(", ")}. Excluded: {HONESTY.excluded.join(", ")}.

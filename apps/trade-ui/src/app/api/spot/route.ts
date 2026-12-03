@@ -117,15 +117,20 @@ async function rpcAccountInfo(account: string): Promise<string> {
   return encoded;
 }
 
+function runtimePairConfig(cfg: TradePairConfig): TradePairConfig {
+  const override = process.env[cfg.pythAccountEnv]?.trim();
+  return override ? { ...cfg, pythAccount: override } : cfg;
+}
+
 async function fetchSpot(cfg: TradePairConfig): Promise<SpotResponse> {
   if (!cfg.available) throw new Error(`${cfg.pair} oracle unavailable on devnet`);
   const hit = cachedSpot.get(cfg.pair);
   if (hit && hit.expiresAt > Date.now()) return hit.data;
   let promise = inflightSpot.get(cfg.pair);
   if (!promise) {
-    promise = rpcAccountInfo(cfg.pythAccount)
+    promise = rpcAccountInfo(runtimePairConfig(cfg).pythAccount)
       .then((encoded) => {
-        const data = decodePythAccount(encoded, cfg);
+        const data = decodePythAccount(encoded, runtimePairConfig(cfg));
         cachedSpot.set(cfg.pair, { expiresAt: Date.now() + CACHE_MS, data });
         return data;
       })

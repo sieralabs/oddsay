@@ -25,6 +25,8 @@ export interface LiveRoundProps {
   spot?: PythSpot | null;
   /** True when the canonical pair oracle is unavailable rather than merely syncing. */
   spotUnavailable?: boolean;
+  /** False while the canonical oracle is syncing, stale, or unavailable; quotes and buys pause. */
+  oracleLive: boolean;
   amountStr: string;
   onAmountChange: (v: string) => void;
   /** Exact token guard set by Perp Shield; null = default 1% slippage bound. */
@@ -44,6 +46,7 @@ export default function LiveRound({
   strike,
   spot = null,
   spotUnavailable = false,
+  oracleLive,
   amountStr,
   onAmountChange,
   minTokensGuard,
@@ -55,13 +58,13 @@ export default function LiveRound({
 }: LiveRoundProps) {
   const amountMicro = Math.round((Number(amountStr) || 0) * Number(MICROS));
   const quotes = useMemo(() => {
-    if (!round || !Number.isFinite(amountMicro) || amountMicro <= 0) return null;
+    if (!round || !oracleLive || !Number.isFinite(amountMicro) || amountMicro <= 0) return null;
     try {
       return quoteBothSides(round.account, amountMicro);
     } catch {
       return null;
     }
-  }, [round, amountMicro]);
+  }, [round, amountMicro, oracleLive]);
 
   const secondsLeft = (round ? round.endTs : roundWindow.endTs) - nowSecs;
   const expired = secondsLeft <= 0;
@@ -270,7 +273,13 @@ export default function LiveRound({
                   : expired
                     ? "Window closed — waiting for the next 15m round at the UTC quarter-hour boundary."
                     : `Keeper opening this 15m ${pair} market on devnet — quotes unlock automatically once initialized.`
-            : "Enter an amount above 0 mUSDC to calculate exact token quotes.";
+            : !oracleLive
+              ? spotUnavailable
+                ? `${pair} has no usable devnet Pyth Receiver oracle yet — quotes stay disabled rather than substituting another price.`
+                : spot?.status === "stale"
+                  ? `${pair} Pyth oracle is stale/off-hours — quotes stay disabled rather than substituting another price.`
+                  : `Syncing the canonical ${pair} Pyth oracle before enabling quotes.`
+              : "Enter an amount above 0 mUSDC to calculate exact token quotes.";
           return (
             <div
               className="quote-table quote-table-standby"

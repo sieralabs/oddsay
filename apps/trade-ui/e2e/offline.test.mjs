@@ -392,11 +392,28 @@ test("multi-asset UI invalidates stale pair state and custom-market deep links",
   const claimPanel = await readFile(join(root, "src/components/ClaimPanel.tsx"), "utf8");
   assert.match(tradeApp, /url\.searchParams\.delete\("market"\)/);
   assert.match(tradeApp, /delete next\[selectedPair\]/);
-  assert.match(tradeApp, /delete next\[cfg\.pair\]/);
+  assert.match(tradeApp, /removals\.push\(cfg\.pair\)/);
   assert.match(tradeApp, /body\.pair === selectedPair/);
   assert.match(replayPanel, /records\?\.pair === pair \? records : null/);
   assert.match(aiBrief, /body\.facts\.pair\.pair !== requestPair/);
   assert.match(claimPanel, /pairPositionLabel\(p\.pair\)/);
+});
+
+test("oracle pause, direct-link pair binding, and shared rounds loading are enforced", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const tradeApp = await readFile(join(root, "src/components/TradeApp.tsx"), "utf8");
+  const liveRound = await readFile(join(root, "src/components/LiveRound.tsx"), "utf8");
+  const roundsRoute = await readFile(join(root, "src/app/api/rounds/route.ts"), "utf8");
+  const spotRoute = await readFile(join(root, "src/app/api/spot/route.ts"), "utf8");
+  assert.match(tradeApp, /beginSpotRequest/);
+  assert.match(tradeApp, /isCurrentSpotRequest\(cfg\.pair, seq\)/);
+  assert.match(tradeApp, /activeRound\.pair !== selectedPair/);
+  assert.match(tradeApp, /oracle is not live; trading is paused/);
+  assert.match(liveRound, /!round \|\| !oracleLive/);
+  assert.match(roundsRoute, /allNormalized: normalizedRounds\(value\.raw\)/);
+  assert.match(spotRoute, /process\.env\[cfg\.pythAccountEnv\]/);
+  assert.equal(pairConfig("SOL/USD").pythAccountEnv, "ODDSAY_PYTH_SOL_USD_ACCOUNT");
+  assert.equal(pairConfig("BTC/USD").pythAccountEnv, "ODDSAY_PYTH_BTC_USD_ACCOUNT");
 });
 
 test("strict replay settlement rejects close evidence from another pair feed", () => {

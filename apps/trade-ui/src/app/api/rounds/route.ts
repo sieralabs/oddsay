@@ -36,6 +36,14 @@ const SHARED_CACHE_MS = 5_000;
 
 const sharedCache = new Map<SupportedPair, { expiresAt: number; body: RoundsResponse }>();
 const sharedInflight = new Map<SupportedPair, Promise<RoundsResponse>>();
+interface SharedRoundsSource {
+  source: string;
+  fixture: boolean;
+  allNormalized: ReplayRound[];
+}
+
+let rawCache: { expiresAt: number; value: SharedRoundsSource } | null = null;
+let rawInflight: Promise<SharedRoundsSource> | null = null;
 
 function parseJsonText(text: string, maxBytes = MAX_UPSTREAM_BYTES): unknown {
   if (new TextEncoder().encode(text).byteLength > maxBytes) {
@@ -155,14 +163,35 @@ function pairStatuses(allNormalized: RoundsResponse["rounds"], nowSecs: number) 
   });
 }
 
+async function loadSharedRaw(): Promise<SharedRoundsSource> {
+  if (rawCache && rawCache.expiresAt > Date.now()) return rawCache.value;
+  if (!rawInflight) {
+    rawInflight = loadRaw()
+      .then((value) => {
+        // Read, JSON parse, and normalization are shared across all supported
+        // pairs; pair fan-out only filters this one normalized snapshot.
+        const shared = {
+          source: value.source,
+          fixture: value.fixture,
+          allNormalized: normalizedRounds(value.raw),
+        };
+        rawCache = { expiresAt: Date.now() + SHARED_CACHE_MS, value: shared };
+        return shared;
+      })
+      .finally(() => {
+        rawInflight = null;
+      });
+  }
+  return rawInflight;
+}
+
 async function loadSharedRounds(pair: SupportedPair): Promise<RoundsResponse> {
   const hit = sharedCache.get(pair);
   if (hit && hit.expiresAt > Date.now()) return hit.body;
   let promise = sharedInflight.get(pair);
   if (!promise) {
     promise = (async () => {
-      const { source, fixture, raw } = await loadRaw();
-      const allNormalized = normalizedRounds(raw);
+      const { source, fixture, allNormalized } = await loadSharedRaw();
       const pairRows = rowsForPair(allNormalized, pair);
       const rounds = pairRows.slice(0, MAX_ROUNDS);
       const nowSecs = Math.floor(Date.now() / 1000);

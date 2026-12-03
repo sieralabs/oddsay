@@ -24,6 +24,8 @@ export interface TradePairConfig {
   /** After this age the UI must label the oracle paused/stale rather than live. */
   staleAfterSecs: number;
   assetClass: "crypto" | "metal" | "fx";
+  /** Server-side env escape hatch matching the round-engine registry. */
+  pythAccountEnv: string;
   /** False when no usable devnet Pyth Receiver account exists; never fabricate a price. */
   available: boolean;
 }
@@ -36,6 +38,7 @@ export const TRADE_PAIRS: readonly TradePairConfig[] = [
     slot: 0,
     feedId: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
     pythAccount: "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+    pythAccountEnv: "ODDSAY_PYTH_SOL_USD_ACCOUNT",
     staleAfterSecs: 300,
     assetClass: "crypto",
     available: true,
@@ -47,6 +50,7 @@ export const TRADE_PAIRS: readonly TradePairConfig[] = [
     slot: 1,
     feedId: "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
     pythAccount: "3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N",
+    pythAccountEnv: "ODDSAY_PYTH_BTC_USD_ACCOUNT",
     staleAfterSecs: 300,
     assetClass: "crypto",
     available: true,
@@ -58,6 +62,7 @@ export const TRADE_PAIRS: readonly TradePairConfig[] = [
     slot: 2,
     feedId: "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
     pythAccount: "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC",
+    pythAccountEnv: "ODDSAY_PYTH_ETH_USD_ACCOUNT",
     staleAfterSecs: 300,
     assetClass: "crypto",
     available: true,
@@ -69,6 +74,7 @@ export const TRADE_PAIRS: readonly TradePairConfig[] = [
     slot: 3,
     feedId: "765d2ba906dbc32ca17cc11f5310a89e9ee1f6420508c63861f2f8ba4ee34bb2",
     pythAccount: "5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6",
+    pythAccountEnv: "ODDSAY_PYTH_XAU_USD_ACCOUNT",
     staleAfterSecs: 2_700,
     assetClass: "metal",
     available: true,
@@ -80,6 +86,7 @@ export const TRADE_PAIRS: readonly TradePairConfig[] = [
     slot: 4,
     feedId: "a995d00bb36a63cef7fd2c287dc105fc8f3d93779f062c0951b0afd3cd9ed498",
     pythAccount: "11111111111111111111111111111111",
+    pythAccountEnv: "ODDSAY_PYTH_EUR_USD_ACCOUNT",
     staleAfterSecs: 2_700,
     assetClass: "fx",
     // Scan-verified in the round engine: there is no EUR/USD devnet Receiver
