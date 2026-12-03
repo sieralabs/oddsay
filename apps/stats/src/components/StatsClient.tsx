@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { ASSET_PAIRS, type AssetPair } from "@/lib/pairs";
 import type { CohortStats, PairStats, RoundView, Snapshot } from "@/lib/types";
 
+type ClientSnapshot = Snapshot & { pairBreakdownUnavailable?: boolean };
+
 const SOLSCAN_TX = (signature: string) => `https://solscan.io/tx/${signature}?cluster=devnet`;
 const SOLSCAN_ACCOUNT = (address: string) => `https://solscan.io/account/${address}?cluster=devnet`;
 
@@ -24,14 +26,18 @@ function emptyPairTotals(): Record<AssetPair, PairStats> {
   ) as Record<AssetPair, PairStats>;
 }
 
-/** Tolerate a briefly rolled-back API that still serves the pre-multi-asset shape. */
-function normalizeSnapshot(snapshot: Snapshot): Snapshot {
+/** Tolerate a briefly rolled-back API without inventing pair attribution it does not carry. */
+function normalizeSnapshot(snapshot: Snapshot): ClientSnapshot {
+  const pairBreakdownUnavailable = snapshot.pairs == null;
   return {
     ...snapshot,
     pairs: snapshot.pairs ?? emptyPairTotals(),
-    rounds: snapshot.rounds.map((round) => ({ ...round, pair: round.pair ?? "SOL/USD" })),
-    recentSwaps: snapshot.recentSwaps.map((swap) => ({ ...swap, pair: swap.pair ?? "SOL/USD" })),
+    pairBreakdownUnavailable,
   };
+}
+
+function pairLabel(pair: AssetPair | undefined): string {
+  return pair ?? "legacy";
 }
 
 function fmt(value: number, digits = 2): string {
@@ -159,7 +165,7 @@ function RoundTable({ rounds }: { rounds: RoundView[] }) {
               <td className="left" title={round.name}>
                 {round.roundId}
               </td>
-              <td className="left">{round.pair}</td>
+              <td className="left">{pairLabel(round.pair)}</td>
               <td className="left">
                 <StatusChip status={round.status} />
               </td>
@@ -278,7 +284,7 @@ function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
                 </a>
               </td>
               <td className="left">{swap.cohort}</td>
-              <td className="left">{swap.pair}</td>
+              <td className="left">{pairLabel(swap.pair)}</td>
               <td className="left">{directionLabel(swap.direction)}</td>
               <td>{fmt(Number(swap.amountInRaw) / 1_000_000)}</td>
               <td>{fmt(Number(swap.volumeRaw) / 1_000_000)}</td>
@@ -293,7 +299,7 @@ function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
 }
 
 export default function StatsClient({ initial }: { initial: Snapshot }) {
-  const [snapshot, setSnapshot] = useState<Snapshot>(() => normalizeSnapshot(initial));
+  const [snapshot, setSnapshot] = useState<ClientSnapshot>(() => normalizeSnapshot(initial));
 
   useEffect(() => {
     let stop = false;
@@ -382,7 +388,14 @@ export default function StatsClient({ initial }: { initial: Snapshot }) {
       <CohortTable cohorts={cohorts} />
 
       <h2>By pair (all figures devnet)</h2>
-      <PairTable pairs={snapshot.pairs} />
+      {snapshot.pairBreakdownUnavailable ? (
+        <p className="note">
+          Pair breakdown is unavailable while this browser session is receiving a legacy
+          pre-multi-asset API snapshot; aggregate totals above remain unchanged.
+        </p>
+      ) : (
+        <PairTable pairs={snapshot.pairs} />
+      )}
 
       <h2>Rounds</h2>
       <p className="note">

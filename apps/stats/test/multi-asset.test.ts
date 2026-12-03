@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   ASSET_PAIRS,
   normalizeAssetPair,
+  pairContractConflict,
   pairForMarket,
   pairFromMarketId,
   pairFromPythFeedId,
@@ -38,6 +39,12 @@ test("question beats market id and legacy rows default to SOL/USD", () => {
   assert.equal(pairForMarket("legacy ODDSAY round", "0"), "SOL/USD");
   // Legacy lab ids live outside the production 100m slots but are still SOL-only rows.
   assert.equal(pairForMarket("ODDSAY SOL/USD 6m lab x", "10005987285"), "SOL/USD");
+  assert.equal(
+    pairContractConflict("ODDSAY BTC/USD 15m x", String(100_000_000 + 2_000_000)),
+    false,
+  );
+  assert.equal(pairContractConflict("ODDSAY BTC/USD 15m x", String(2_000_000)), true);
+  assert.equal(pairContractConflict("ODDSAY SOL/USD 6m lab x", "10005987285"), false);
 });
 
 test("common proof pair spellings normalize only to the supported contract", () => {
@@ -108,6 +115,22 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
         proofRecord({ roundId, feedId: 2, closeAtUs, price: "300000000000" }),
         proofRecord({ roundId, pair: "Metal.XAU/USD", closeAtUs, price: "420000000000" }),
         proofRecord({ roundId, pair: "FX.EUR/USD", closeAtUs, price: "110000000" }),
+        // Conflicting pair/feed metadata must be ignored rather than overwriting the valid row.
+        proofRecord({
+          roundId: `BTC/USD:${roundId}`,
+          pair: "BTC/USD",
+          feedId: 2,
+          closeAtUs,
+          price: "1",
+        }),
+        // Unsupported feed ids are not evidence for a supported pair even if labels claim one.
+        proofRecord({
+          roundId: `BTC/USD:${roundId}`,
+          pair: "BTC/USD",
+          feedId: 999,
+          closeAtUs,
+          price: "2",
+        }),
       ]),
     );
     process.env.ODDSAY_PROOF_STORE = file;

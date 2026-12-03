@@ -43,6 +43,16 @@ export function pairFromMarketId(marketId: string | number | bigint): AssetPair 
 }
 
 /**
+ * True when both canonical pair signals exist but disagree. Lab ids outside the
+ * production namespace do not count as conflicts because they have no valid slot.
+ */
+export function pairContractConflict(name: string, marketId: string | number | bigint): boolean {
+  const questionPair = pairFromQuestion(name);
+  const slotPair = pairFromMarketId(marketId);
+  return questionPair !== undefined && slotPair !== undefined && questionPair !== slotPair;
+}
+
+/**
  * Canonical pair for a market. The question string wins because it is the
  * human-readable contract and also covers lab ids outside the production
  * namespace; legacy rows without either signal are SOL/USD by definition.

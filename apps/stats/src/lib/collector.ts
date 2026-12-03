@@ -39,7 +39,7 @@ import type {
   SwapRecord,
 } from "./types";
 import { loadProofs, lookupProof, type ProofIndex } from "./proofStore";
-import { ASSET_PAIRS, pairForMarket, type AssetPair } from "./pairs";
+import { ASSET_PAIRS, pairContractConflict, pairForMarket, type AssetPair } from "./pairs";
 
 const CACHE_FILENAME = "oddsay-stats-cache.json";
 const SIGNATURES_PER_PAGE = 1000;
@@ -206,11 +206,13 @@ class StatsCollector {
       if (!isOddsay) continue;
       const pda = publicKey.toBase58();
       eligiblePdas.add(pda);
-      const pair = pairForMarket(name, account.marketId.toString());
+      const marketId = account.marketId.toString();
+      const pair = pairForMarket(name, marketId);
       const market: RoundMarket = {
         pair,
+        pairConflict: pairContractConflict(name, marketId),
         marketPda: pda,
-        marketId: account.marketId.toString(),
+        marketId,
         authority,
         name,
         startTs: Number(account.startTs.toString()),
@@ -502,6 +504,16 @@ class StatsCollector {
       pairAgg[pair]._wallets.add(deposit.wallet);
     }
 
+    // A proof record does not carry the market PDA in the legacy schema. If two
+    // tracked markets share the same pair, round id and close window, no proof
+    // can be honestly attributed to either one of them.
+    const proofKeyCounts = new Map<string, number>();
+    for (const market of this.markets.values()) {
+      if (market.pairConflict) continue;
+      const key = `${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`;
+      proofKeyCounts.set(key, (proofKeyCounts.get(key) ?? 0) + 1);
+    }
+
     for (const market of this.markets.values()) {
       const resolve = this.resolves.get(market.marketPda) ?? null;
       const claim = this.claims.get(market.marketPda) ?? null;
@@ -549,12 +561,17 @@ class StatsCollector {
         volumeMusdc: toMusdc(volume),
         feesMusdc: toMusdc(fees),
         wallets: roundWallets.size,
-        pyth: lookupProof(
-          this.proofIndex,
-          market.pair,
-          roundIdOf(market),
-          market.endTs * 1_000_000,
-        ),
+        pyth:
+          market.pairConflict ||
+          (proofKeyCounts.get(`${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`) ??
+            0) !== 1
+            ? null
+            : lookupProof(
+                this.proofIndex,
+                market.pair,
+                roundIdOf(market),
+                market.endTs * 1_000_000,
+              ),
       });
     }
     rounds.sort((a, b) => b.endTs - a.endTs);
@@ -630,6 +647,7 @@ class StatsCollector {
           const migrated = {
             ...market,
             pair: market.pair ?? pairForMarket(market.name, market.marketId),
+            pairConflict: market.pairConflict ?? pairContractConflict(market.name, market.marketId),
           };
           return [migrated.marketPda, migrated];
         }),

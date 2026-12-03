@@ -104,26 +104,47 @@ function usToIso(us: string | undefined): string | null {
   return new Date(Number(us) / 1000).toISOString();
 }
 
-function pairOfProof(record: ProofRecordLike): AssetPair {
-  const explicit = [
+function pairOfProof(record: ProofRecordLike): AssetPair | undefined {
+  const declared = new Set<AssetPair>();
+  for (const value of [
     record.pair,
     record.assetPair,
     record.rule?.pair,
     record.rule?.assetPair,
     record.market?.pair,
     record.market?.assetPair,
-  ]
-    .map((value) => normalizeAssetPair(value))
-    .find((pair): pair is AssetPair => pair !== undefined);
-  if (explicit) return explicit;
-  const qualified = splitPairRoundId(record.roundId);
-  if (qualified.pair) return qualified.pair;
-  return (
-    pairFromPythFeedId(record.rule?.feedId) ??
-    pairFromPythFeedId(record.evidence?.close?.feedId) ??
-    pairFromPythFeedId(record.evidence?.open?.feedId) ??
-    "SOL/USD"
-  );
+  ]) {
+    const pair = normalizeAssetPair(value);
+    if (pair) declared.add(pair);
+  }
+  const qualified = splitPairRoundId(record.roundId).pair;
+  if (qualified) declared.add(qualified);
+
+  const feedIds = [
+    record.rule?.feedId,
+    record.evidence?.close?.feedId,
+    record.evidence?.open?.feedId,
+  ];
+  const presentFeedIds = feedIds.filter((feedId) => feedId !== undefined && feedId !== null);
+  const feedPairs = new Set<AssetPair>();
+  for (const feedId of presentFeedIds) {
+    const pair = pairFromPythFeedId(feedId);
+    if (!pair) return undefined;
+    feedPairs.add(pair);
+  }
+
+  // Conflicting or unsupported metadata is malformed evidence: display nothing
+  // rather than attributing one asset's proof to another asset's market.
+  if (declared.size > 1 || feedPairs.size > 1) return undefined;
+  const declaredPair = [...declared][0];
+  const feedPair = [...feedPairs][0];
+  if (declaredPair && feedPair && declaredPair !== feedPair) return undefined;
+  if (declaredPair) return declaredPair;
+  if (feedPair) return feedPair;
+
+  // Only truly legacy records with no feed/pair metadata at all default to SOL/USD.
+  if (presentFeedIds.length > 0) return undefined;
+  return "SOL/USD";
 }
 
 /** Lookup pair-aware proof evidence, with the legacy SOL timestamp map as a fallback. */
@@ -167,6 +188,7 @@ export async function loadProofs(): Promise<ProofIndex> {
       if (!closeAtUs || !/^\d+$/u.test(closeAtUs)) continue;
       const closeTs = Number(closeAtUs);
       const pair = pairOfProof(record);
+      if (!pair) continue;
       const open = record.evidence?.open ?? null;
       const close = record.evidence?.close ?? null;
       const view: PythView = {

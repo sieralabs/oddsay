@@ -48,6 +48,8 @@ export interface ClaimRecord {
 /** Chain-side view of one ODDSAY round (one pm-AMM market). */
 export interface RoundMarket {
   pair: AssetPair;
+  /** True when the canonical question pair and production market-id slot disagree. */
+  pairConflict?: boolean;
   marketPda: string;
   marketId: string;
   authority: string;
