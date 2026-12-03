@@ -220,11 +220,14 @@ class StatsCollector {
       // creator set, are retained in cache/cursors but hidden from the five-pair
       // statistics. Retaining them makes a code rollback non-destructive while
       // preventing a copycat question from gaining asset-specific authority.
+      const pairConflict = pairContractConflict(name, marketId);
       const excludedPair =
-        hasUnsupportedPairQuestion(name) || (!creator && hasExplicitPairQuestion(name));
+        pairConflict ||
+        hasUnsupportedPairQuestion(name) ||
+        (!creator && (hasExplicitPairQuestion(name) || pair !== "SOL/USD"));
       const market: RoundMarket = {
         pair,
-        pairConflict: pairContractConflict(name, marketId),
+        pairConflict,
         excludedPair,
         marketPda: pda,
         marketId,
@@ -483,7 +486,9 @@ class StatsCollector {
       },
     };
 
-    const visibleMarkets = [...this.markets.values()].filter((market) => !market.excludedPair);
+    const visibleMarkets = [...this.markets.values()].filter(
+      (market) => !market.excludedPair && !market.pairConflict,
+    );
     const visibleMarketPdas = new Set(visibleMarkets.map((market) => market.marketPda));
     const marketVisible = (marketPda: string) => visibleMarketPdas.has(marketPda);
 
@@ -491,6 +496,7 @@ class StatsCollector {
       ASSET_PAIRS.map((pair) => [pair, emptyPairAggregate()]),
     ) as Record<AssetPair, PairAggregate>;
 
+    let visibleSwapCount = 0;
     let totalVolume = 0n;
     let totalFees = 0n;
     let totalProtocolFees = 0n;
@@ -498,6 +504,7 @@ class StatsCollector {
     const allWallets = new Set<string>();
     for (const swap of this.swaps) {
       if (!marketVisible(swap.marketPda)) continue;
+      visibleSwapCount += 1;
       totalVolume += BigInt(swap.volumeRaw);
       totalFees += BigInt(swap.feeRaw);
       totalProtocolFees += BigInt(swap.protocolFeeRaw);
@@ -530,10 +537,13 @@ class StatsCollector {
     // tracked markets share the same pair, round id and close window, no proof
     // can be honestly attributed to either one of them.
     const proofKeyCounts = new Map<string, number>();
+    const proofCloseCounts = new Map<string, number>();
     for (const market of visibleMarkets) {
       if (market.pairConflict) continue;
       const key = `${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`;
+      const closeKey = `${market.pair}:${market.endTs * 1_000_000}`;
       proofKeyCounts.set(key, (proofKeyCounts.get(key) ?? 0) + 1);
+      proofCloseCounts.set(closeKey, (proofCloseCounts.get(closeKey) ?? 0) + 1);
     }
 
     for (const market of visibleMarkets) {
@@ -587,7 +597,8 @@ class StatsCollector {
           market.pairConflict ||
           (market.resolved && !resolve?.signature) ||
           (proofKeyCounts.get(`${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`) ??
-            0) !== 1
+            0) !== 1 ||
+          (proofCloseCounts.get(`${market.pair}:${market.endTs * 1_000_000}`) ?? 0) !== 1
             ? null
             : lookupProof(
                 this.proofIndex,
@@ -603,7 +614,7 @@ class StatsCollector {
         b.endTs - a.endTs || a.pair.localeCompare(b.pair) || a.marketPda.localeCompare(b.marketPda),
     );
 
-    totals.swaps = this.swaps.length;
+    totals.swaps = visibleSwapCount;
     totals.wallets = allWallets.size;
     totals.volumeMusdc = toMusdc(totalVolume);
     totals.feesMusdc = toMusdc(totalFees);
@@ -677,10 +688,11 @@ class StatsCollector {
             pair: market.pair ?? pairForMarket(market.name, market.marketId),
             pairConflict: market.pairConflict ?? pairContractConflict(market.name, market.marketId),
             excludedPair:
-              market.excludedPair ??
-              (hasUnsupportedPairQuestion(market.name) ||
-                (!getCohortConfig().creatorWallets.includes(market.authority) &&
-                  hasExplicitPairQuestion(market.name))),
+              pairContractConflict(market.name, market.marketId) ||
+              hasUnsupportedPairQuestion(market.name) ||
+              (!getCohortConfig().creatorWallets.includes(market.authority) &&
+                (hasExplicitPairQuestion(market.name) ||
+                  pairForMarket(market.name, market.marketId) !== "SOL/USD")),
           };
           return [migrated.marketPda, migrated];
         }),
