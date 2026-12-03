@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { RoundRecord } from "../src/rounds";
-import { RoundStore, cloneRound } from "../src/store";
+import { HISTORY_LIMIT, RoundStore, cloneRound } from "../src/store";
+import { ORACLE_PROOF_TTL_SECS } from "../src/oracle-retry";
 
 function rec(roundId: number): RoundRecord {
   return {
@@ -137,6 +139,117 @@ test("round history is hash-chained and tampering is rejected", () => {
     history[0].detail = "tampered";
     fs.writeFileSync(file, JSON.stringify(parsed, null, 2) + "\n");
     assert.throws(() => new RoundStore(dir).load(), /invalid round history chain/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("consecutive identical errors are deduplicated with count and lastAt", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oddsay-store-"));
+  try {
+    const store = new RoundStore(dir);
+    const r = rec(41);
+    store.save(r);
+    const msg = "open oracle write proof is missing or invalid; refusing to sign resolution";
+    store.log(r, "error", msg);
+    store.log(r, "error", msg);
+    store.log(r, "error", msg);
+
+    const loaded = new RoundStore(dir).get(41)!;
+    assert.equal(loaded.history.length, 1);
+    assert.equal(loaded.history[0].count, 3);
+    assert.ok(loaded.history[0].lastAt !== undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("history is hard-capped while critical settlement events survive", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oddsay-store-"));
+  try {
+    const store = new RoundStore(dir);
+    const r = rec(42);
+    store.save(r);
+    store.appendHistory(r, "open-price", "150.00000000 @ 1800000000");
+    for (let i = 0; i < HISTORY_LIMIT + 40; i++) {
+      store.appendHistory(r, "tick", `value-${i}`);
+    }
+    store.save(r);
+
+    const loaded = new RoundStore(dir).get(42)!;
+    assert.equal(loaded.history.length, HISTORY_LIMIT);
+    assert.equal(loaded.history[0].event, "history-truncated");
+    assert.ok(loaded.history.some((h) => h.event === "open-price"));
+    assert.ok(loaded.history.some((h) => h.detail === `value-${HISTORY_LIMIT + 39}`));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function legacySealedError(ts: number, detail: string, previous?: { hash?: string }) {
+  const entry = {
+    ts,
+    event: "error",
+    detail,
+    prevHash: previous?.hash ?? "",
+  };
+  const payload = JSON.stringify([entry.ts, entry.event, entry.detail, null, entry.prevHash]);
+  return { ...entry, hash: crypto.createHash("sha256").update(payload).digest("hex") };
+}
+
+test("compact dry-run is read-only and actual compaction halts expired proof loops", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oddsay-store-"));
+  try {
+    const store = new RoundStore(dir);
+    const r = rec(43);
+    r.status = "closed";
+    r.winner = undefined;
+    r.resolveSignature = undefined;
+    r.claimSignature = undefined;
+    r.reason = "open oracle write proof is missing or invalid; refusing to sign resolution";
+    let previous;
+    for (let i = 0; i < 130; i++) {
+      const entry = legacySealedError(
+        1_800_000_000_000 + i * 1000,
+        "open oracle write proof is missing or invalid; refusing to sign resolution",
+        previous,
+      );
+      r.history.push(entry);
+      previous = entry;
+    }
+    const file = path.join(dir, "rounds.json");
+    // Write the pre-upgrade legacy shape directly: this test is specifically
+    // exercising migration of rows created before live history compaction existed.
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ version: 2, updatedAt: 0, rounds: [r] }, null, 2) + "\n",
+    );
+    const beforeBytes = fs.statSync(file).size;
+    const nowTs = r.endTs + ORACLE_PROOF_TTL_SECS;
+
+    const dry = store.compact({ dryRun: true, nowTs });
+    assert.equal(dry.changed, true);
+    assert.deepEqual(dry.haltedRounds, [43]);
+    assert.equal(fs.statSync(file).size, beforeBytes, "dry-run must not rewrite the file");
+
+    const actual = new RoundStore(dir).compact({ nowTs });
+    assert.equal(actual.changed, true);
+    assert.deepEqual(actual.haltedRounds, [43]);
+    assert.ok(actual.backupPath?.endsWith(".bak"));
+    assert.ok(fs.existsSync(actual.backupPath!));
+    assert.ok(fs.statSync(file).size < beforeBytes);
+
+    const compacted = new RoundStore(dir).get(43)!;
+    assert.equal(compacted.roundId, 43);
+    assert.equal(compacted.market, r.market);
+    assert.equal(compacted.status, "closed");
+    assert.equal(compacted.oracleProofHaltedTs, nowTs);
+    assert.equal(compacted.oracleProofAttempts, 130);
+    assert.ok(compacted.history.length <= HISTORY_LIMIT);
+    const errors = compacted.history.filter((h) => h.event === "error");
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].count, 130);
+    assert.ok(compacted.history.some((h) => h.event === "oracle-proof-halted"));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
