@@ -57,10 +57,19 @@ function clearMarker(): void {
   }
 }
 
-/** Parse a CAIP-10 account (`solana:<chainRef>:<base58Pubkey>`) into a PublicKey. */
+const DEVNET_GENESIS_REF = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+const DEVNET_GENESIS_REF_SHORT = "EtWTRABZaYq6iMfeYKouRu166VU2xq";
+
+/**
+ * Parse a CAIP-10 account (`solana:<chainRef>:<base58Pubkey>`) into a PublicKey.
+ * Only devnet chain references (either the full genesis hash or the canonical
+ * 32-char prefix) are accepted: the app must never treat an identity as
+ * authorized for devnet when the session granted it on another chain.
+ */
 export function parseCaip10Account(account: string): PublicKey | null {
   const parts = account.split(":");
   if (parts.length !== 3 || parts[0] !== "solana") return null;
+  if (parts[1] !== DEVNET_GENESIS_REF && parts[1] !== DEVNET_GENESIS_REF_SHORT) return null;
   try {
     return new PublicKey(parts[2]);
   } catch {

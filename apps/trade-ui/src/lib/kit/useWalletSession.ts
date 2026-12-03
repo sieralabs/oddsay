@@ -41,7 +41,8 @@ function readSavedChoice(): SolanaWalletId | null {
       raw === "phantom" ||
       raw === "backpack" ||
       raw === "okx" ||
-      raw === "solana"
+      raw === "solana" ||
+      raw === "walletconnect"
     ) {
       return raw;
     }
@@ -334,6 +335,11 @@ export function useWalletSession(opts: {
   }, [extWallet]);
 
   const switchToBurner = useCallback(() => {
+    // Extensions stay connected for a later pick, but a WalletConnect relay
+    // session costs the relay and the wallet's approval list — retire it.
+    if (extWallet?.id === "walletconnect") {
+      void extWallet.provider.disconnect().catch(() => {});
+    }
     connectGen.current += 1;
     fundingGen.current += 1;
     extBalSeq.current += 1;
@@ -345,7 +351,7 @@ export function useWalletSession(opts: {
     setExtError(null);
     setExtStatus("ready");
     setPickerOpen(false);
-  }, []);
+  }, [extWallet]);
 
   const dripExternalFaucet = useCallback(async () => {
     if (!extKey) return false;
