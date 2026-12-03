@@ -157,12 +157,11 @@ function proofMatchesMarketWindow(
   expectedResolveTx: string | null,
 ): boolean {
   if (indexed.closeTsUs !== closeTsUs) return false;
-  // Legacy proof rows may predate resolve-tx recording. When a signature is
-  // present, however, it must agree with the resolve transaction independently
-  // indexed from the market; otherwise the evidence belongs to another market.
-  if (indexed.resolveTxSignature && indexed.resolveTxSignature !== expectedResolveTx) {
-    return false;
-  }
+  // A resolved market accepts only the proof row whose recorded resolve
+  // transaction matches the transaction independently indexed from chain. An
+  // unresolved market may show pre-resolution evidence only while that evidence
+  // has not been bound to another resolve transaction.
+  if ((indexed.resolveTxSignature ?? null) !== expectedResolveTx) return false;
   return true;
 }
 

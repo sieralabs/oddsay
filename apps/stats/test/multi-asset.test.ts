@@ -187,6 +187,9 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
       "200.00000000",
     );
     assert.equal(lookupProof(index, "SOL/USD", roundId, closeTs, "wrong-market-resolve"), null);
+    // Resolved markets do not fall back to unbound evidence merely because pair,
+    // round id and close timestamp match.
+    assert.equal(lookupProof(index, "BTC/USD", roundId, closeTs, "resolve-btc"), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
