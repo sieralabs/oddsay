@@ -19,18 +19,23 @@ import {
 } from "./pairs";
 import type { PythView } from "./types";
 
+interface IndexedPythView {
+  view: PythView;
+  closeTsUs: number;
+}
+
 export interface ProofIndex {
   configured: boolean;
   rounds: number;
   note: string;
   /** Legacy SOL/USD rows keyed by close stamp in microseconds (market.endTs * 1e6). */
-  byCloseTs: Map<number, PythView>;
+  byCloseTs: Map<number, IndexedPythView>;
   /** Legacy SOL/USD rows keyed by unqualified round id. */
-  byRoundId: Map<string, PythView>;
+  byRoundId: Map<string, IndexedPythView>;
   /** All rows keyed as `${pair}:${roundId}`. */
-  byPairRoundId: Map<string, PythView>;
+  byPairRoundId: Map<string, IndexedPythView>;
   /** All rows keyed as `${pair}:${closeTsInMicroseconds}`. */
-  byPairCloseTs: Map<string, PythView>;
+  byPairCloseTs: Map<string, IndexedPythView>;
 }
 
 interface DecimalPrice {
@@ -130,11 +135,15 @@ export function lookupProof(
 ): PythView | null {
   if (!index) return null;
   const canonicalRoundId = splitPairRoundId(roundId).roundId || roundId;
-  return (
+  const roundMatch =
     index.byPairRoundId.get(pairKey(pair, canonicalRoundId)) ??
-    (pair === "SOL/USD" ? (index.byRoundId.get(canonicalRoundId) ?? null) : null) ??
-    index.byPairCloseTs.get(pairKey(pair, closeTsUs)) ??
-    (pair === "SOL/USD" ? (index.byCloseTs.get(closeTsUs) ?? null) : null)
+    (pair === "SOL/USD" ? index.byRoundId.get(canonicalRoundId) : undefined);
+  if (roundMatch) {
+    return roundMatch.closeTsUs === closeTsUs ? roundMatch.view : null;
+  }
+  return (
+    index.byPairCloseTs.get(pairKey(pair, closeTsUs))?.view ??
+    (pair === "SOL/USD" ? (index.byCloseTs.get(closeTsUs)?.view ?? null) : null)
   );
 }
 
@@ -149,10 +158,10 @@ export async function loadProofs(): Promise<ProofIndex> {
     if (cache && cache.mtimeMs === stats.mtimeMs) return cache.index;
     const raw = JSON.parse(await readFile(PROOF_STORE_PATH, "utf8")) as ProofRecordLike[];
     if (!Array.isArray(raw)) throw new Error("proof store is not a JSON array");
-    const byCloseTs = new Map<number, PythView>();
-    const byRoundId = new Map<string, PythView>();
-    const byPairRoundId = new Map<string, PythView>();
-    const byPairCloseTs = new Map<string, PythView>();
+    const byCloseTs = new Map<number, IndexedPythView>();
+    const byRoundId = new Map<string, IndexedPythView>();
+    const byPairRoundId = new Map<string, IndexedPythView>();
+    const byPairCloseTs = new Map<string, IndexedPythView>();
     for (const record of raw) {
       const closeAtUs = record.rule?.closeAtUs;
       if (!closeAtUs || !/^\d+$/u.test(closeAtUs)) continue;
@@ -170,13 +179,14 @@ export async function loadProofs(): Promise<ProofIndex> {
         proofStatus: record.status ?? null,
         proofHash: record.proofHash ?? null,
       };
+      const indexed: IndexedPythView = { view, closeTsUs: closeTs };
       const canonicalRoundId = splitPairRoundId(record.roundId).roundId;
       if (canonicalRoundId) {
-        byPairRoundId.set(pairKey(pair, canonicalRoundId), view);
-        if (pair === "SOL/USD") byRoundId.set(canonicalRoundId, view);
+        byPairRoundId.set(pairKey(pair, canonicalRoundId), indexed);
+        if (pair === "SOL/USD") byRoundId.set(canonicalRoundId, indexed);
       }
-      byPairCloseTs.set(pairKey(pair, closeTs), view);
-      if (pair === "SOL/USD") byCloseTs.set(closeTs, view);
+      byPairCloseTs.set(pairKey(pair, closeTs), indexed);
+      if (pair === "SOL/USD") byCloseTs.set(closeTs, indexed);
     }
     const index: ProofIndex = {
       configured: true,

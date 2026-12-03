@@ -7,6 +7,33 @@ import type { CohortStats, PairStats, RoundView, Snapshot } from "@/lib/types";
 const SOLSCAN_TX = (signature: string) => `https://solscan.io/tx/${signature}?cluster=devnet`;
 const SOLSCAN_ACCOUNT = (address: string) => `https://solscan.io/account/${address}?cluster=devnet`;
 
+function emptyPairTotals(): Record<AssetPair, PairStats> {
+  return Object.fromEntries(
+    ASSET_PAIRS.map((pair) => [
+      pair,
+      {
+        rounds: 0,
+        swaps: 0,
+        wallets: 0,
+        volumeMusdc: 0,
+        feesMusdc: 0,
+        protocolFeesMusdc: 0,
+        creatorFeesMusdc: 0,
+      },
+    ]),
+  ) as Record<AssetPair, PairStats>;
+}
+
+/** Tolerate a briefly rolled-back API that still serves the pre-multi-asset shape. */
+function normalizeSnapshot(snapshot: Snapshot): Snapshot {
+  return {
+    ...snapshot,
+    pairs: snapshot.pairs ?? emptyPairTotals(),
+    rounds: snapshot.rounds.map((round) => ({ ...round, pair: round.pair ?? "SOL/USD" })),
+    recentSwaps: snapshot.recentSwaps.map((swap) => ({ ...swap, pair: swap.pair ?? "SOL/USD" })),
+  };
+}
+
 function fmt(value: number, digits = 2): string {
   return value.toLocaleString("en-US", {
     minimumFractionDigits: digits,
@@ -266,7 +293,7 @@ function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
 }
 
 export default function StatsClient({ initial }: { initial: Snapshot }) {
-  const [snapshot, setSnapshot] = useState<Snapshot>(initial);
+  const [snapshot, setSnapshot] = useState<Snapshot>(() => normalizeSnapshot(initial));
 
   useEffect(() => {
     let stop = false;
@@ -280,7 +307,7 @@ export default function StatsClient({ initial }: { initial: Snapshot }) {
         if (response.ok) {
           const data = (await response.json()) as Snapshot;
           if (!stop) {
-            setSnapshot(data);
+            setSnapshot(normalizeSnapshot(data));
             status = data.collector.syncStatus;
           }
         }
