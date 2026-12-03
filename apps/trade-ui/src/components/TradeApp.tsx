@@ -861,7 +861,17 @@ export default function TradeApp() {
     };
   }, [poll]);
 
-  // Operator round records (REPLAY + strike evidence).
+  const activeRound = useMemo(() => {
+    const live = rounds.filter(
+      (v) => !v.state.resolved && v.state.secondsLeft > 0 && v.startTs <= nowSecs,
+    );
+    if (overridePda) return live.find((v) => v.pda === overridePda) ?? null;
+    return live.find((v) => v.oddsayRound) ?? null;
+  }, [rounds, overridePda, nowSecs]);
+
+  const activeRoundPda = activeRound?.pda ?? null;
+
+  // Operator round records (REPLAY + strike evidence). Refresh every 15s and on round transition.
   useEffect(() => {
     let stop = false;
     const load = async () => {
@@ -873,22 +883,12 @@ export default function TradeApp() {
       }
     };
     load();
-    const id = setInterval(load, 60_000);
+    const id = setInterval(load, 15_000);
     return () => {
       stop = true;
       clearInterval(id);
     };
-  }, []);
-
-  const activeRound = useMemo(() => {
-    const live = rounds.filter(
-      (v) => !v.state.resolved && v.state.secondsLeft > 0 && v.startTs <= nowSecs,
-    );
-    if (overridePda) return live.find((v) => v.pda === overridePda) ?? null;
-    return live.find((v) => v.oddsayRound) ?? null;
-  }, [rounds, overridePda, nowSecs]);
-
-  const activeRoundPda = activeRound?.pda ?? null;
+  }, [activeRoundPda]);
   const activeRoundAuthority = activeRound?.account.authority.toBase58() ?? null;
   const previousRoundPdaRef = useRef<string | null>(null);
   useEffect(() => {

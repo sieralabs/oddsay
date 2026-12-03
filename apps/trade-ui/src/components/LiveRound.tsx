@@ -145,13 +145,7 @@ export default function LiveRound({
         </div>
       </div>
 
-      {!round ? (
-        <div className="notice">
-          {expired
-            ? "This window has closed. The next round opens at the next 15-minute UTC boundary."
-            : "The round market is not on chain yet — the keeper opens rounds on the UTC quarter-hour boundary (:00 / :15 / :30 / :45). Buy buttons unlock automatically once initialized."}
-        </div>
-      ) : quotes ? (
+      {round && quotes ? (
         <div className="quote-table" role="table" aria-label="Exact quotes, 2% fee included">
           <div className="quote-row" role="row">
             <span role="rowheader" />
@@ -202,7 +196,61 @@ export default function LiveRound({
           </div>
         </div>
       ) : (
-        <div className="notice">Enter an amount to see exact quotes (fee included).</div>
+        (() => {
+          const estimatedFee =
+            Number.isFinite(amountMicro) && amountMicro > 0
+              ? ((amountMicro * 0.02) / 1e6).toFixed(2)
+              : "—";
+          const statusNote = !round
+            ? updatedAt === null
+              ? "Syncing active 15m market from Solana devnet…"
+              : expired
+                ? "Window closed — waiting for the next 15m round at the UTC quarter-hour boundary."
+                : "Keeper opening this 15m market on devnet — quotes unlock automatically once initialized."
+            : "Enter an amount above 0 mUSDC to calculate exact token quotes.";
+          return (
+            <div
+              className="quote-table quote-table-standby"
+              role="table"
+              aria-label="Quote preview (awaiting live round or amount)"
+            >
+              <div className="quote-row-standby" role="row">
+                <span role="rowheader" />
+                <span role="columnheader">UP</span>
+                <span role="columnheader">DOWN</span>
+              </div>
+              <div className="quote-row-standby" role="row">
+                <span className="label" role="rowheader">
+                  Expected tokens
+                </span>
+                <span role="cell">—</span>
+                <span role="cell">—</span>
+              </div>
+              <div className="quote-row-standby" role="row">
+                <span className="label" role="rowheader">
+                  Minimum accepted
+                </span>
+                <span role="cell">— (1% slippage)</span>
+                <span role="cell">— (1% slippage)</span>
+              </div>
+              <div className="quote-row-standby" role="row">
+                <span className="label" role="rowheader">
+                  2% fee (USDC leg)
+                </span>
+                <span role="cell">{estimatedFee}</span>
+                <span role="cell">{estimatedFee}</span>
+              </div>
+              <div className="quote-row-standby" role="row">
+                <span className="label" role="rowheader">
+                  Avg cost / token
+                </span>
+                <span role="cell">—</span>
+                <span role="cell">—</span>
+              </div>
+              <div className="quote-standby-status">{statusNote}</div>
+            </div>
+          );
+        })()
       )}
 
       <div className="cockpit-cta-dock">
