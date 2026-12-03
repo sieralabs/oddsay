@@ -158,6 +158,10 @@ function appendCompactedHistory(
   resealHistory(round.history);
 }
 
+function historyOccurrenceCount(entries: HistoryEntry[]): number {
+  return entries.reduce((total, entry) => total + (entry.count ?? 1), 0);
+}
+
 function oracleProofFailureCount(entries: HistoryEntry[]): number {
   return entries.reduce(
     (total, entry) =>
@@ -291,9 +295,7 @@ export class RoundStore {
       };
       const historyLoss =
         onDisk &&
-        (committed.history.length < onDisk.history.length ||
-          (!onDisk.history.some((h) => h.event === "history-truncated") &&
-            committed.history.some((h) => h.event === "history-truncated")));
+        historyOccurrenceCount(committed.history) < historyOccurrenceCount(onDisk.history);
       if (historyLoss) this.backupBeforeHistoryLoss(round.roundId);
       if (idx >= 0) disk.rounds[idx] = committed;
       else disk.rounds.push(committed);
@@ -369,9 +371,7 @@ export class RoundStore {
         updatedAt: Date.now(),
       };
       const historyLoss =
-        committed.history.length < current.history.length ||
-        (!current.history.some((h) => h.event === "history-truncated") &&
-          committed.history.some((h) => h.event === "history-truncated"));
+        historyOccurrenceCount(committed.history) < historyOccurrenceCount(current.history);
       if (historyLoss) this.backupBeforeHistoryLoss(roundId);
       disk.rounds[idx] = committed;
       disk.rounds.sort((a, b) => a.roundId - b.roundId);
@@ -464,7 +464,7 @@ export class RoundStore {
   private backupBeforeHistoryLoss(roundId: number): void {
     if (!fs.existsSync(this.file)) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const backup = `${this.file}.pre-history-loss-${stamp}-${process.pid}-${roundId}.bak`;
+    const backup = `${this.file}.pre-history-loss-${stamp}-${process.pid}-${crypto.randomBytes(4).toString("hex")}-${roundId}.bak`;
     const tmp = `${backup}.tmp`;
     fs.copyFileSync(this.file, tmp);
     fs.renameSync(tmp, backup);
