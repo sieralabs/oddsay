@@ -284,7 +284,6 @@ export class RoundStore {
         );
       }
 
-      this.backupPreCompactionSnapshot();
       verifyOrRepairHistory(round);
       round.history = compactHistoryEntries(round.history);
       verifyOrRepairHistory(round);
@@ -361,7 +360,6 @@ export class RoundStore {
         this.cache = disk;
         return;
       }
-      this.backupPreCompactionSnapshot();
       verifyOrRepairHistory(working);
       working.history = compactHistoryEntries(working.history);
       verifyOrRepairHistory(working);
@@ -371,6 +369,7 @@ export class RoundStore {
         updatedAt: Date.now(),
       };
       const historyLoss =
+        committed.history.length < current.history.length ||
         historyOccurrenceCount(committed.history) < historyOccurrenceCount(current.history);
       if (historyLoss) this.backupBeforeHistoryLoss(roundId);
       disk.rounds[idx] = committed;
@@ -451,14 +450,6 @@ export class RoundStore {
     };
 
     return dryRun ? execute() : this.withLock(execute);
-  }
-
-  private backupPreCompactionSnapshot(): void {
-    const backup = `${this.file}.pre-history-compaction.bak`;
-    if (!fs.existsSync(this.file) || fs.existsSync(backup)) return;
-    const tmp = `${backup}.tmp-${process.pid}`;
-    fs.copyFileSync(this.file, tmp);
-    fs.renameSync(tmp, backup);
   }
 
   private backupBeforeHistoryLoss(roundId: number): void {
