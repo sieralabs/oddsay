@@ -11,7 +11,7 @@ export interface ClaimPanelProps {
   positions: ClaimablePosition[];
   heldPositions?: HeldPosition[];
   spotPrice?: number | null;
-  activeStrike?: number | null;
+  strikeByMarket?: Record<string, number>;
   /** idle = wallet/devnet read pending, scanning = read in flight, ok = done */
   scanState: "idle" | "scanning" | "ok";
   busyPda: string | null;
@@ -25,7 +25,7 @@ export default function ClaimPanel({
   positions,
   heldPositions = [],
   spotPrice = null,
-  activeStrike = null,
+  strikeByMarket = {},
   scanState,
   busyPda,
   disabled = false,
@@ -94,11 +94,12 @@ export default function ClaimPanel({
           {heldPositions.length > 0 && (
             <ul className="held-list" aria-label="Active open tickets">
               {heldPositions.map((h) => {
+                const roundStrike = strikeByMarket[h.pda];
                 const itm =
-                  spotPrice !== null && activeStrike !== null && Number.isFinite(activeStrike)
+                  spotPrice !== null && roundStrike !== undefined && Number.isFinite(roundStrike)
                     ? h.side === "UP"
-                      ? spotPrice >= activeStrike
-                      : spotPrice < activeStrike
+                      ? spotPrice >= roundStrike
+                      : spotPrice < roundStrike
                     : null;
                 return (
                   <li key={`${h.pda}-${h.side}`} className="claim-row held-row">

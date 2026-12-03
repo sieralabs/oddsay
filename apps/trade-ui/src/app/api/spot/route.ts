@@ -4,12 +4,12 @@
  * oracle account used at round open & settlement.
  */
 import { NextResponse } from "next/server";
+import { PUBLIC_DEVNET_RPC, serverRpcTarget } from "@/lib/server-rpc";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
-const HELIUS_DEVNET_RPC = "https://devnet.helius-rpc.com";
+const MAX_SPOT_AGE_SECS = 120;
 const PYTH_SOL_USD_ACCOUNT =
   process.env.ODDSAY_PYTH_SOL_USD_ACCOUNT?.trim() || "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE";
 const PYTH_SOL_USD_FEED_ID = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
@@ -27,18 +27,6 @@ export interface SpotResponse {
 
 let cachedSpot: { expiresAt: number; data: SpotResponse } | null = null;
 let inflightSpot: Promise<SpotResponse> | null = null;
-
-function rpcEndpoint(): string {
-  const explicit = process.env.ODDSAY_DEVNET_RPC?.trim();
-  if (explicit) return explicit;
-  const helius = process.env.HELIUS_API_KEY?.trim();
-  if (helius) {
-    const u = new URL(HELIUS_DEVNET_RPC);
-    u.searchParams.set("api-key", helius);
-    return u.toString();
-  }
-  return PUBLIC_DEVNET_RPC;
-}
 
 function formatScaled(raw: bigint, expo: number): string {
   const neg = raw < 0n;
@@ -93,15 +81,15 @@ async function fetchSpot(): Promise<SpotResponse> {
       method: "getAccountInfo",
       params: [PYTH_SOL_USD_ACCOUNT, { encoding: "base64", commitment: "processed" }],
     });
-    const url = rpcEndpoint();
+    const { url, headers, isPublicFallback } = serverRpcTarget();
     let res = await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...headers },
       body: payload,
       cache: "no-store",
       signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
     });
-    if (!res.ok && url !== PUBLIC_DEVNET_RPC) {
+    if (!res.ok && !isPublicFallback) {
       res = await fetch(PUBLIC_DEVNET_RPC, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -115,6 +103,9 @@ async function fetchSpot(): Promise<SpotResponse> {
     const encoded = body.result?.value?.data?.[0];
     if (!encoded) throw new Error("Pyth account empty");
     const data = decodePythAccount(encoded);
+    if (Math.floor(Date.now() / 1000) - data.publishTime > MAX_SPOT_AGE_SECS) {
+      throw new Error(`Pyth spot stale (publishTime=${data.publishTime})`);
+    }
     cachedSpot = { expiresAt: Date.now() + CACHE_MS, data };
     return data;
   })().finally(() => {

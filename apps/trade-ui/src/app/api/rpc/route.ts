@@ -6,15 +6,20 @@
  * rate limits during 15 s round polling, balance checks, and swaps.
  */
 import { NextResponse } from "next/server";
+import { PUBLIC_DEVNET_RPC, redactSecrets, serverRpcTarget } from "@/lib/server-rpc";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
-const HELIUS_DEVNET_RPC = "https://devnet.helius-rpc.com";
 const MAX_BODY_BYTES = 262_144;
 const MAX_BATCH_ITEMS = 16;
 const UPSTREAM_TIMEOUT_MS = 10_000;
+const HISTORY_METHODS = new Set([
+  "getSignaturesForAddress",
+  "getTransaction",
+  "getFirstAvailableBlock",
+  "getBlockTime",
+]);
 
 const ALLOWED_METHODS = new Set([
   "getAccountInfo",
@@ -38,18 +43,6 @@ const ALLOWED_METHODS = new Set([
   "simulateTransaction",
   "sendTransaction",
 ]);
-
-function upstreamRpcUrl(): { url: string; secret?: string } {
-  const explicit = process.env.ODDSAY_DEVNET_RPC?.trim();
-  if (explicit) return { url: explicit };
-  const heliusKey = process.env.HELIUS_API_KEY?.trim();
-  if (heliusKey) {
-    const u = new URL(HELIUS_DEVNET_RPC);
-    u.searchParams.set("api-key", heliusKey);
-    return { url: u.toString(), secret: heliusKey };
-  }
-  return { url: PUBLIC_DEVNET_RPC };
-}
 
 function isAllowedRpcCall(item: unknown): boolean {
   if (!item || typeof item !== "object" || Array.isArray(item)) return false;
@@ -89,7 +82,6 @@ async function readBodyWithinLimit(req: Request, maxBytes: number): Promise<stri
 }
 
 export async function POST(req: Request) {
-  const { url, secret } = upstreamRpcUrl();
   try {
     const raw = await readBodyWithinLimit(req, MAX_BODY_BYTES);
     if (raw === null) {
@@ -103,6 +95,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid JSON-RPC payload" }, { status: 400 });
     }
 
+    const items = Array.isArray(parsed) ? parsed : [parsed];
     if (Array.isArray(parsed)) {
       if (
         parsed.length === 0 ||
@@ -118,15 +111,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "JSON-RPC method not allowed" }, { status: 400 });
     }
 
+    const needsHistory = items.some((it) =>
+      HISTORY_METHODS.has(String((it as { method?: unknown }).method ?? "")),
+    );
+    const { url, headers, secrets, isPublicFallback } = serverRpcTarget({ needsHistory });
+
     let res = await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...headers },
       body: raw,
       cache: "no-store",
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
 
-    if ((res.status === 429 || res.status >= 500) && url !== PUBLIC_DEVNET_RPC) {
+    let bodyText = await res.text();
+    const shouldFallback =
+      !isPublicFallback && (res.status === 429 || res.status >= 500 || bodyText.includes("-32011"));
+    if (shouldFallback) {
       res = await fetch(PUBLIC_DEVNET_RPC, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -134,10 +135,10 @@ export async function POST(req: Request) {
         cache: "no-store",
         signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
+      bodyText = await res.text();
     }
 
-    const bodyText = await res.text();
-    const safeText = secret ? bodyText.split(secret).join("[redacted]") : bodyText;
+    const safeText = redactSecrets(bodyText, secrets);
     return new NextResponse(safeText, {
       status: res.status,
       headers: {
@@ -147,7 +148,7 @@ export async function POST(req: Request) {
     });
   } catch (e) {
     const rawMsg = e instanceof Error ? e.message : String(e);
-    const safeMsg = secret ? rawMsg.split(secret).join("[redacted]") : rawMsg;
+    const safeMsg = redactSecrets(rawMsg, serverRpcTarget().secrets);
     return NextResponse.json(
       { jsonrpc: "2.0", error: { code: -32000, message: safeMsg }, id: null },
       { status: 502, headers: { "cache-control": "no-store" } },

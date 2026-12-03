@@ -344,8 +344,10 @@ export default function PerpShieldPanel({
               {shield.exactGrossMicro > 0
                 ? `+${(((shield.maxPayout - shield.exactGrossMicro / 1e6) / (shield.exactGrossMicro / 1e6)) * 100).toFixed(0)}%`
                 : "0%"}{" "}
-              max) if SOL {side === "DOWN" ? "<" : "≥"} $
-              {(strikeNum ?? (Number(entry) || 0)).toFixed(2)}
+              max){" "}
+              {strikeNum !== null
+                ? `if SOL ${side === "DOWN" ? "<" : "≥"} $${strikeNum.toFixed(2)}`
+                : "while opening strike is pending"}
             </div>
             <button
               type="button"

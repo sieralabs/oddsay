@@ -22,12 +22,11 @@ import {
 } from "@solana/web3.js";
 import bs58 from "bs58";
 import { readFileSync } from "node:fs";
+import { redactSecrets, serverRpcTarget } from "@/lib/server-rpc";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com";
-const HELIUS_DEVNET_RPC = "https://devnet.helius-rpc.com";
 /** Solana devnet genesis hash — the only cluster this endpoint may sign on. */
 const DEVNET_GENESIS_HASH = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const MAX_BODY_BYTES = 4 * 1024;
@@ -46,26 +45,6 @@ const DAILY_CAP_LAMPORTS = Math.round(0.5 * LAMPORTS_PER_SOL);
 const walletGrants = new Map<string, number>();
 const ipGrants = new Map<string, number[]>();
 const dailySpent = new Map<string, number>();
-
-function upstreamRpcUrl(): { url: string; secret?: string } {
-  const explicit = process.env.ODDSAY_DEVNET_RPC?.trim();
-  if (explicit) return { url: explicit };
-  const heliusKey = process.env.HELIUS_API_KEY?.trim();
-  if (heliusKey) {
-    const u = new URL(HELIUS_DEVNET_RPC);
-    u.searchParams.set("api-key", heliusKey);
-    return { url: u.toString(), secret: heliusKey };
-  }
-  return { url: PUBLIC_DEVNET_RPC };
-}
-
-function redact(text: string, secrets: (string | undefined)[]): string {
-  let out = text;
-  for (const secret of secrets) {
-    if (secret) out = out.split(secret).join("[redacted]");
-  }
-  return out;
-}
 
 function utcDay(now: number): string {
   return new Date(now).toISOString().slice(0, 10);
@@ -209,7 +188,7 @@ async function isDevnetCluster(connection: Connection): Promise<boolean> {
 }
 
 export async function POST(req: Request) {
-  const { url, secret } = upstreamRpcUrl();
+  const { url, headers, secrets } = serverRpcTarget();
   const sponsor = loadSponsorKeypair();
   if (!sponsor) {
     return NextResponse.json({ error: "starter sol sponsor not configured" }, { status: 503 });
@@ -257,7 +236,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const connection = new Connection(url, "confirmed");
+    const connection = new Connection(url, { commitment: "confirmed", httpHeaders: headers });
 
     // Pre-send phase: a failure here proves no transfer was attempted, so it
     // surfaces as a fallback-safe 503 rather than the unresolved-outcome 502.
@@ -282,10 +261,10 @@ export async function POST(req: Request) {
 
       balance = await connection.getBalance(target);
     } catch (rpcError) {
-      const detail = redact(rpcError instanceof Error ? rpcError.message : String(rpcError), [
-        secret,
-        secretKeyB58,
-      ]);
+      const detail = redactSecrets(
+        rpcError instanceof Error ? rpcError.message : String(rpcError),
+        [...secrets, secretKeyB58],
+      );
       return NextResponse.json(
         { error: `starter sol rpc unavailable (${detail.slice(0, 120)})` },
         { status: 503, headers: { "Retry-After": "60" } },
@@ -321,7 +300,10 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ funded: true, signature, amountSol: STARTER_SOL });
   } catch (e) {
-    const msg = redact(e instanceof Error ? e.message : String(e), [secret, secretKeyB58]);
+    const msg = redactSecrets(e instanceof Error ? e.message : String(e), [
+      ...secrets,
+      secretKeyB58,
+    ]);
     return NextResponse.json({ error: msg.slice(0, 200) }, { status: 502 });
   }
 }

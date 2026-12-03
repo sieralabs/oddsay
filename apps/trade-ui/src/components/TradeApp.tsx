@@ -932,7 +932,9 @@ export default function TradeApp() {
       void fetch("/api/spot", { cache: "no-store" })
         .then((r) => (r.ok ? (r.json() as Promise<PythSpot>) : null))
         .then((data) => {
-          if (active && data && typeof data.price === "number") setSpot(data);
+          if (!active) return;
+          if (data && typeof data.price === "number") setSpot(data);
+          else setSpot((cur) => (cur && Date.now() / 1000 - cur.publishTime > 120 ? null : cur));
         })
         .catch(() => {});
     };
@@ -2160,7 +2162,15 @@ export default function TradeApp() {
                 positions={claimable}
                 heldPositions={heldPositions}
                 spotPrice={spot?.price ?? null}
-                activeStrike={strike ? Number(strike) : null}
+                strikeByMarket={Object.fromEntries(
+                  rounds
+                    .map((r) => {
+                      const s = trustedOpenEvidenceFor(records?.rounds ?? [], r.startTs, r.pda);
+                      const n = s ? Number(s) : NaN;
+                      return Number.isFinite(n) ? ([r.pda, n] as const) : null;
+                    })
+                    .filter((entry): entry is readonly [string, number] => entry !== null),
+                )}
                 scanState={claimScanState}
                 busyPda={claimBusy}
                 disabled={
