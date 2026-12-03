@@ -157,6 +157,14 @@ function isCustomMarketConsentValid(
   );
 }
 
+function spotSnapshotLive(snapshot: PythSpot, pair: SupportedPair, nowSecs: number): boolean {
+  // A server-classified stale snapshot cannot become fresh again for the same
+  // publishTime; live snapshots still age out locally between oracle polls.
+  if (snapshot.status === "stale") return false;
+  const budget = snapshot.staleAfterSecs ?? pairConfig(pair).staleAfterSecs;
+  return nowSecs - snapshot.publishTime <= budget;
+}
+
 function matchesDiscriminator(bytes: Uint8Array, expected: readonly number[]): boolean {
   if (bytes.length < expected.length) return false;
   for (let i = 0; i < expected.length; i++) {
@@ -797,12 +805,11 @@ export default function TradeApp() {
   const rawSpot = spotsByPair[selectedPair] ?? null;
   const spot = useMemo(() => {
     if (!rawSpot) return null;
-    const budget = rawSpot.staleAfterSecs ?? pairConfig(selectedPair).staleAfterSecs;
     const ageSecs = Math.max(0, nowSecs - rawSpot.publishTime);
     return {
       ...rawSpot,
       ageSecs,
-      status: ageSecs <= budget ? "live" : "stale",
+      status: spotSnapshotLive(rawSpot, selectedPair, nowSecs) ? "live" : "stale",
     } satisfies PythSpot;
   }, [rawSpot, nowSecs, selectedPair]);
 
@@ -817,8 +824,7 @@ export default function TradeApp() {
     const snapshot = spotsByPairRef.current[pair];
     if (!snapshot) return false;
     if (spotStatusByPairRef.current[pair] === "unavailable") return false;
-    const budget = snapshot.staleAfterSecs ?? pairConfig(pair).staleAfterSecs;
-    return Math.floor(Date.now() / 1000) - snapshot.publishTime <= budget;
+    return spotSnapshotLive(snapshot, pair, Math.floor(Date.now() / 1000));
   }, []);
 
   useEffect(() => {
@@ -1280,8 +1286,7 @@ export default function TradeApp() {
         spotStatus: (() => {
           const snapshot = spotsByPair[cfg.pair];
           if (snapshot) {
-            const budget = snapshot.staleAfterSecs ?? cfg.staleAfterSecs;
-            return nowSecs - snapshot.publishTime <= budget ? "live" : "stale";
+            return spotSnapshotLive(snapshot, cfg.pair, nowSecs) ? "live" : "stale";
           }
           return spotStatusByPair[cfg.pair] ?? "unknown";
         })(),

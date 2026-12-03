@@ -94,7 +94,9 @@ export default function LiveRound({
       <div className="card-title market-title-row">
         <span className="market-title-left">
           <span className="live-dot" aria-hidden="true" />
-          {customMarket ? "Custom market · unverified outcome" : `${pair} · Will close ≥ open`}{" "}
+          {customMarket
+            ? "Custom market · unverified outcome"
+            : `${pair} · Will close ≥ open?`}{" "}
           <span className={`badge ${round ? "live" : "net"}`}>{round ? "LIVE" : "PENDING"}</span>
         </span>
         <span className="market-rule-chip">
