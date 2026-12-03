@@ -456,7 +456,6 @@ export class RoundStore {
     if (!entries.length) return;
     const dir = `${this.file}.history-archive`;
     fs.mkdirSync(dir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const suffix = crypto.randomBytes(4).toString("hex");
     const payload = {
       schema: "oddsay-history-archive-v1",
@@ -469,8 +468,14 @@ export class RoundStore {
     // Content-addressed archive names make an interrupted write idempotent: a
     // retry of the same eviction replaces the same object rather than adding
     // redundant copies. The timestamped prefix remains useful for operators.
-    const digest = crypto.createHash("sha256").update(serialized).digest("hex").slice(0, 16);
-    const file = path.join(dir, `round-${roundId}-${stamp}-${digest}.json`);
+    // Identify the eviction by its immutable round/content, not by the retry
+    // timestamp or archivedAt clock, so an interrupted write is idempotent.
+    const digest = crypto
+      .createHash("sha256")
+      .update(JSON.stringify({ roundId, entries }))
+      .digest("hex")
+      .slice(0, 16);
+    const file = path.join(dir, `round-${roundId}-${digest}.json`);
     if (!fs.existsSync(file)) {
       const tmp = `${file}.tmp-${process.pid}-${suffix}`;
       try {
