@@ -712,6 +712,8 @@ export default function TradeApp() {
   const [spotStatusByPair, setSpotStatusByPair] = useState<
     Partial<Record<SupportedPair, "live" | "stale" | "unavailable" | "unknown">>
   >({});
+  const spotsByPairRef = useRef(spotsByPair);
+  const spotStatusByPairRef = useRef(spotStatusByPair);
 
   useEffect(() => {
     const next = normalizePairParam(params.get("pair"));
@@ -806,6 +808,18 @@ export default function TradeApp() {
 
   const oracleLive =
     spot !== null && spot.status === "live" && spotStatusByPair[selectedPair] !== "unavailable";
+
+  // A buy transaction can remain in progress across oracle polls. This
+  // callback reads the newest accepted snapshots rather than the value captured
+  // when the button was clicked. The refs are updated synchronously by the poll
+  // handlers, before React state is committed.
+  const oracleLiveNow = useCallback((pair: SupportedPair) => {
+    const snapshot = spotsByPairRef.current[pair];
+    if (!snapshot) return false;
+    if (spotStatusByPairRef.current[pair] === "unavailable") return false;
+    const budget = snapshot.staleAfterSecs ?? pairConfig(pair).staleAfterSecs;
+    return Math.floor(Date.now() / 1000) - snapshot.publishTime <= budget;
+  }, []);
 
   useEffect(() => {
     receiptsRef.current = receipts;
@@ -1013,23 +1027,39 @@ export default function TradeApp() {
             | (PythSpot & { status?: "live" | "stale" | "unavailable" })
             | { error?: string; pair?: SupportedPair; status?: "unavailable" }
             | null;
-          if (
-            !active ||
-            !isCurrentSpotRequest(selectedPair, seq) ||
-            !data ||
-            data.pair !== selectedPair
-          )
+          if (!active || !isCurrentSpotRequest(selectedPair, seq)) return;
+          const invalidateSpot = () => {
+            // A current unavailable/error response invalidates the pair snapshot
+            // immediately in both render state and the running-transaction ref.
+            const nextSpots = { ...spotsByPairRef.current };
+            delete nextSpots[selectedPair];
+            spotsByPairRef.current = nextSpots;
+            spotStatusByPairRef.current = {
+              ...spotStatusByPairRef.current,
+              [selectedPair]: "unavailable",
+            };
+            setSpotsByPair(nextSpots);
+            setSpotStatusByPair(spotStatusByPairRef.current);
+          };
+          if (!r.ok) {
+            invalidateSpot();
             return;
+          }
+          const legacySolResponse = selectedPair === "SOL/USD" && data?.pair === undefined;
+          if (!data || (!legacySolResponse && data.pair !== selectedPair)) return;
           if ("price" in data && typeof data.price === "number") {
-            setSpotsByPair((cur) => ({ ...cur, [selectedPair]: data as PythSpot }));
-            setSpotStatusByPair((cur) => ({ ...cur, [selectedPair]: data.status ?? "live" }));
-          } else if (!r.ok || data.status === "unavailable" || "error" in data) {
-            setSpotsByPair((cur) => {
-              const next = { ...cur };
-              delete next[selectedPair];
-              return next;
-            });
-            setSpotStatusByPair((cur) => ({ ...cur, [selectedPair]: "unavailable" }));
+            spotsByPairRef.current = {
+              ...spotsByPairRef.current,
+              [selectedPair]: data as PythSpot,
+            };
+            spotStatusByPairRef.current = {
+              ...spotStatusByPairRef.current,
+              [selectedPair]: data.status ?? "live",
+            };
+            setSpotsByPair(spotsByPairRef.current);
+            setSpotStatusByPair(spotStatusByPairRef.current);
+          } else if (data.status === "unavailable" || "error" in data) {
+            invalidateSpot();
           }
         })
         .catch(() => {});
@@ -1072,12 +1102,12 @@ export default function TradeApp() {
                 ? spot.status
                 : "unavailable";
           }
-          setSpotsByPair((cur) => {
-            const next = { ...cur, ...updates };
-            for (const pair of removals) delete next[pair];
-            return next;
-          });
-          setSpotStatusByPair((cur) => ({ ...cur, ...statuses }));
+          const nextSpots = { ...spotsByPairRef.current, ...updates };
+          for (const pair of removals) delete nextSpots[pair];
+          spotsByPairRef.current = nextSpots;
+          spotStatusByPairRef.current = { ...spotStatusByPairRef.current, ...statuses };
+          setSpotsByPair(nextSpots);
+          setSpotStatusByPair(spotStatusByPairRef.current);
         })
         .catch(() => {});
     };
@@ -1284,9 +1314,10 @@ export default function TradeApp() {
         );
         return;
       }
-      if (!oracleLive) {
+      const oraclePair = activeRound.pair ?? selectedPair;
+      if (activeRound.oddsayRound && !oracleLive) {
         setActionError(
-          `${selectedPair} oracle is not live; trading is paused rather than substituting another price.`,
+          `${oraclePair} oracle is not live; trading is paused rather than substituting another price.`,
         );
         return;
       }
@@ -1349,6 +1380,13 @@ export default function TradeApp() {
           }
         } catch {
           // baseline metadata is best-effort
+        }
+
+        if (activeRound.oddsayRound && !oracleLiveNow(oraclePair)) {
+          setActionError(
+            `${oraclePair} oracle is not live; trading is paused rather than substituting another price.`,
+          );
+          return;
         }
 
         // Persist the intended market before submission so a reload during the
@@ -1496,6 +1534,7 @@ export default function TradeApp() {
       refreshAll,
       uncertainTx,
       oracleLive,
+      oracleLiveNow,
       selectedPair,
     ],
   );
@@ -2371,14 +2410,24 @@ export default function TradeApp() {
 
               <div className="cockpit-side">
                 <div id="perp-shield">
-                  <PerpShieldPanel
-                    round={activeRound}
-                    pair={selectedPair}
-                    oracleLive={oracleLive}
-                    strike={strike}
-                    loading={updatedAt === null && pollError === null}
-                    onPrefill={onPrefill}
-                  />
+                  {!activeRound || activeRound.oddsayRound ? (
+                    <PerpShieldPanel
+                      round={activeRound}
+                      pair={selectedPair}
+                      oracleLive={oracleLive}
+                      strike={strike}
+                      loading={updatedAt === null && pollError === null}
+                      onPrefill={onPrefill}
+                    />
+                  ) : (
+                    <section className="card" aria-label="Perp Shield unavailable">
+                      <div className="card-title">Perp Shield</div>
+                      <div className="fine">
+                        Unavailable for this unverified custom market because no canonical asset
+                        pair, strike, or oracle relationship can be verified.
+                      </div>
+                    </section>
+                  )}
                 </div>
               </div>
             </div>

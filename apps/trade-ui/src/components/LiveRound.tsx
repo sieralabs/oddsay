@@ -56,15 +56,17 @@ export default function LiveRound({
   error,
   updatedAt,
 }: LiveRoundProps) {
+  const customMarket = round !== null && !round.oddsayRound;
+  const quotesEnabled = customMarket || oracleLive;
   const amountMicro = Math.round((Number(amountStr) || 0) * Number(MICROS));
   const quotes = useMemo(() => {
-    if (!round || !oracleLive || !Number.isFinite(amountMicro) || amountMicro <= 0) return null;
+    if (!round || !quotesEnabled || !Number.isFinite(amountMicro) || amountMicro <= 0) return null;
     try {
       return quoteBothSides(round.account, amountMicro);
     } catch {
       return null;
     }
-  }, [round, amountMicro, oracleLive]);
+  }, [round, amountMicro, quotesEnabled]);
 
   const secondsLeft = (round ? round.endTs : roundWindow.endTs) - nowSecs;
   const expired = secondsLeft <= 0;
@@ -92,7 +94,7 @@ export default function LiveRound({
       <div className="card-title market-title-row">
         <span className="market-title-left">
           <span className="live-dot" aria-hidden="true" />
-          {pair} · Will close &ge; open?{" "}
+          {customMarket ? "Custom market · unverified outcome" : `${pair} · Will close ≥ open`}{" "}
           <span className={`badge ${round ? "live" : "net"}`}>{round ? "LIVE" : "PENDING"}</span>
         </span>
         <span className="market-rule-chip">
@@ -108,10 +110,15 @@ export default function LiveRound({
               : roundWindowLabel(roundWindow.T, roundWindow.endTs)}
           </div>
         </div>
-        <div className="stat-tile" title={strike ? `Exact Pyth open: $${strike}` : undefined}>
-          <div className="label">Strike (Pyth open)</div>
+        <div
+          className="stat-tile"
+          title={!customMarket && strike ? `Exact Pyth open: $${strike}` : undefined}
+        >
+          <div className="label">{customMarket ? "Strike (unverified)" : "Strike (Pyth open)"}</div>
           <div className="value">
-            {strikeNum !== null && Number.isFinite(strikeNum) ? (
+            {customMarket ? (
+              <span className="pending">not verified</span>
+            ) : strikeNum !== null && Number.isFinite(strikeNum) ? (
               formatPrice(strikeNum)
             ) : strike ? (
               `$${strike}`
@@ -123,19 +130,25 @@ export default function LiveRound({
         <div
           className="stat-tile"
           title={
-            spot ? `On-chain Pyth spot: $${spot.priceStr} (±$${spot.conf.toFixed(4)})` : undefined
+            !customMarket && spot
+              ? `On-chain Pyth spot: $${spot.priceStr} (±$${spot.conf.toFixed(4)})`
+              : undefined
           }
         >
           <div className="label">
-            Pyth spot{" "}
-            {spot?.status === "stale"
-              ? "(off-hours)"
-              : spotUnavailable
-                ? "(unavailable)"
-                : "(live)"}
+            {customMarket ? "Pair oracle" : "Pyth spot"}{" "}
+            {customMarket
+              ? "(not applicable)"
+              : spot?.status === "stale"
+                ? "(off-hours)"
+                : spotUnavailable
+                  ? "(unavailable)"
+                  : "(live)"}
           </div>
           <div className="value">
-            {spot ? (
+            {customMarket ? (
+              <span className="pending">no canonical pair</span>
+            ) : spot ? (
               <>
                 <span>{formatPrice(spot.price)}</span>
                 {spot.status === "stale" && <span className="spot-delta down">STALE</span>}
@@ -273,13 +286,15 @@ export default function LiveRound({
                   : expired
                     ? "Window closed — waiting for the next 15m round at the UTC quarter-hour boundary."
                     : `Keeper opening this 15m ${pair} market on devnet — quotes unlock automatically once initialized.`
-            : !oracleLive
-              ? spotUnavailable
-                ? `${pair} has no usable devnet Pyth Receiver oracle yet — quotes stay disabled rather than substituting another price.`
-                : spot?.status === "stale"
-                  ? `${pair} Pyth oracle is stale/off-hours — quotes stay disabled rather than substituting another price.`
-                  : `Syncing the canonical ${pair} Pyth oracle before enabling quotes.`
-              : "Enter an amount above 0 mUSDC to calculate exact token quotes.";
+            : customMarket
+              ? "Enter an amount above 0 mUSDC to calculate exact AMM quotes for this unverified custom market."
+              : !oracleLive
+                ? spotUnavailable
+                  ? `${pair} has no usable devnet Pyth Receiver oracle yet — quotes stay disabled rather than substituting another price.`
+                  : spot?.status === "stale"
+                    ? `${pair} Pyth oracle is stale/off-hours — quotes stay disabled rather than substituting another price.`
+                    : `Syncing the canonical ${pair} Pyth oracle before enabling quotes.`
+                : "Enter an amount above 0 mUSDC to calculate exact token quotes.";
           return (
             <div
               className="quote-table quote-table-standby"

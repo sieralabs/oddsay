@@ -176,6 +176,16 @@ export async function GET(req: Request) {
   }
   try {
     const spot = await fetchSpot(pairConfig(pair));
+    // Legacy clients call /api/spot without a pair/version parameter and treat
+    // any numeric price in a successful response as live. Preserve live SOL
+    // compatibility for them, but never encode a stale snapshot as a successful
+    // legacy price; pair-aware clients receive the full structured stale state.
+    if (pairParam === null && spot.status !== "live") {
+      return NextResponse.json(
+        { error: "spot stale", status: "stale" },
+        { status: 503, headers: { "cache-control": "no-store" } },
+      );
+    }
     return NextResponse.json(spot, { headers: { "cache-control": "no-store" } });
   } catch (e) {
     console.error(`GET /api/spot failed for ${pair}:`, e);
