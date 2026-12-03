@@ -9,13 +9,20 @@
  *      marked as a fixture in the response so the UI labels it.
  *
  * Records are normalized (see src/lib/replay.ts) and capped to the newest 20.
- * This route never fabricates evidence: whatever is absent stays absent and is
- * rendered PENDING by the UI.
+ * A missing-close example may be supplied separately from operator history or
+ * the labelled fixture; it is never mixed into the operator round list. This
+ * route never fabricates evidence as live/operator evidence.
  */
 import { readFile, stat } from "node:fs/promises";
 import { NextResponse } from "next/server";
-import fixture from "../../../../replay/rounds-fixture.json";
-import { normalizeRound, sortRounds, type RoundsResponse } from "@/lib/replay";
+import bundledFixture from "../../../../replay/rounds-fixture.json";
+import {
+  missingDataExample,
+  normalizeRound,
+  sortRounds,
+  type ReplayRound,
+  type RoundsResponse,
+} from "@/lib/replay";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -105,19 +112,31 @@ async function loadRaw(): Promise<{ source: string; fixture: boolean; raw: unkno
   return {
     source: "bundled replay fixture (illustrative, not live oracle data)",
     fixture: true,
-    raw: fixture,
+    raw: bundledFixture,
   };
+}
+
+function normalizedRounds(raw: unknown): ReplayRound[] {
+  const list = isRecordWithRounds(raw) ? raw.rounds : Array.isArray(raw) ? raw : [];
+  return sortRounds(list.map(normalizeRound).filter((r): r is NonNullable<typeof r> => r !== null));
 }
 
 async function loadSharedRounds(): Promise<RoundsResponse> {
   if (sharedCache && sharedCache.expiresAt > Date.now()) return sharedCache.body;
   sharedInflight ??= (async () => {
     const { source, fixture, raw } = await loadRaw();
-    const list = isRecordWithRounds(raw) ? raw.rounds : Array.isArray(raw) ? raw : [];
-    const rounds = sortRounds(
-      list.map(normalizeRound).filter((r): r is NonNullable<typeof r> => r !== null),
-    ).slice(0, MAX_ROUNDS);
-    const body: RoundsResponse = { source, fixture, rounds };
+    const allNormalized = normalizedRounds(raw);
+    const rounds = allNormalized.slice(0, MAX_ROUNDS);
+
+    // Prefer a real operator example even when it is older than the displayed
+    // newest-20 window. Only when operator records have no missing-close example
+    // do we expose the bundled fixture as separate, explicitly-labelled metadata.
+    const operatorMissingExample = fixture ? null : missingDataExample(allNormalized);
+    const missingExample =
+      operatorMissingExample ?? missingDataExample(normalizedRounds(bundledFixture));
+    const missingExampleFixture =
+      missingExample !== null && (fixture || operatorMissingExample === null);
+    const body: RoundsResponse = { source, fixture, rounds, missingExample, missingExampleFixture };
     sharedCache = { expiresAt: Date.now() + SHARED_CACHE_MS, body };
     return body;
   })().finally(() => {
@@ -133,7 +152,13 @@ export async function GET() {
   } catch (e) {
     console.error("GET /api/rounds failed:", e);
     return NextResponse.json(
-      { source: "unavailable", fixture: false, rounds: [] } satisfies RoundsResponse,
+      {
+        source: "unavailable",
+        fixture: false,
+        rounds: [],
+        missingExample: null,
+        missingExampleFixture: false,
+      } satisfies RoundsResponse,
       {
         status: 200,
       },
