@@ -977,13 +977,13 @@ export default function TradeApp() {
         .then(async (r) => {
           const data = (await r.json().catch(() => null)) as
             | (PythSpot & { status?: "live" | "stale" | "unavailable" })
-            | { error?: string; pair?: SupportedPair }
+            | { error?: string; pair?: SupportedPair; status?: "unavailable" }
             | null;
           if (!active || !data || data.pair !== selectedPair) return;
           if ("price" in data && typeof data.price === "number") {
             setSpotsByPair((cur) => ({ ...cur, [selectedPair]: data as PythSpot }));
             setSpotStatusByPair((cur) => ({ ...cur, [selectedPair]: data.status ?? "live" }));
-          } else if (!r.ok) {
+          } else if (!r.ok || data.status === "unavailable" || "error" in data) {
             setSpotStatusByPair((cur) => ({ ...cur, [selectedPair]: "unavailable" }));
           }
         })

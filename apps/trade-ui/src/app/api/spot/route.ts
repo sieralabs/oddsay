@@ -174,9 +174,12 @@ export async function GET(req: Request) {
     return NextResponse.json(spot, { headers: { "cache-control": "no-store" } });
   } catch (e) {
     console.error(`GET /api/spot failed for ${pair}:`, e);
+    // A missing/stale oracle is a truthful state of the requested pair, not a
+    // client failure. Return a structured 200 so the terminal can render the
+    // paused state without browser network-error noise.
     return NextResponse.json(
-      { error: "spot unavailable", pair },
-      { status: 503, headers: { "cache-control": "no-store" } },
+      { error: "spot unavailable", pair, status: "unavailable" },
+      { status: 200, headers: { "cache-control": "no-store" } },
     );
   }
 }
