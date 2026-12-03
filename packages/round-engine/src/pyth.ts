@@ -182,6 +182,13 @@ export class PythReadTimeoutError extends Error {}
 /** Bound on one account read so a stalled RPC cannot eat an evidence window. */
 const PYTH_READ_TIMEOUT_MS = 4_000;
 
+export type EvidenceWriteCheck =
+  | { state: "verified"; signature: string; slot: number }
+  /** A complete exact-slot lookup succeeded and contains no matching write. */
+  | { state: "missing" }
+  /** Historical transaction or block data needed for the decision is unavailable. */
+  | { state: "inconclusive" };
+
 export class PythDevnetSource {
   constructor(
     private connection: Connection,
@@ -235,26 +242,19 @@ export class PythDevnetSource {
   }
 
   private async parsedTransaction(signature: string): Promise<WriteProofTransaction | undefined> {
-    try {
-      const tx = await this.connection.getParsedTransaction(signature, {
-        commitment: "confirmed",
-        maxSupportedTransactionVersion: 1,
-      });
-      return tx ? normalizeWriteProofTransaction(tx as unknown as ParsedTxLike) : undefined;
-    } catch {
-      return undefined;
-    }
+    const tx = await this.connection.getParsedTransaction(signature, {
+      commitment: "confirmed",
+      maxSupportedTransactionVersion: 1,
+    });
+    return tx ? normalizeWriteProofTransaction(tx as unknown as ParsedTxLike) : undefined;
   }
 
   /**
    * Verify stored evidence against the exact receiver write transaction. A
-   * stored write signature is re-fetched first; if it is absent or does not
-   * verify, scan backwards only until the evidence postedSlot. Returning
-   * undefined means unproven, not merely unaudited.
+   * complete exact-slot lookup with no matching write is `missing`; unavailable
+   * historical transaction/block data is `inconclusive` rather than definitive.
    */
-  async verifyEvidenceWrite(
-    evidence: PriceEvidence,
-  ): Promise<{ signature: string; slot: number } | undefined> {
+  async verifyEvidenceWriteDetailed(evidence: PriceEvidence): Promise<EvidenceWriteCheck> {
     if (
       evidence.account !== this.account.toBase58() ||
       evidence.postedSlot === undefined ||
@@ -262,19 +262,20 @@ export class PythDevnetSource {
       evidence.emaPriceRaw === undefined ||
       evidence.emaConfRaw === undefined
     ) {
-      return undefined;
+      return { state: "missing" };
     }
-    const verifyTx = async (signature: string) => {
+    const verifyTx = async (
+      signature: string,
+    ): Promise<{ signature: string; slot: number } | "invalid" | "inconclusive"> => {
       const tx = await this.parsedTransaction(signature);
-      if (tx && verifyPythWriteTransaction(tx, evidence).ok) {
-        return { signature, slot: tx.slot };
-      }
-      return undefined;
+      if (!tx) return "inconclusive";
+      if (verifyPythWriteTransaction(tx, evidence).ok) return { signature, slot: tx.slot };
+      return "invalid";
     };
     try {
       if (evidence.writeTxSignature) {
         const direct = await verifyTx(evidence.writeTxSignature);
-        if (direct) return direct;
+        if (typeof direct === "object") return { state: "verified", ...direct };
       }
       let before: string | undefined;
       for (let batch = 0; batch < 10; batch++) {
@@ -285,36 +286,49 @@ export class PythDevnetSource {
         if (sigs.length === 0) break;
         for (const candidate of sigs.filter((x) => x.slot === evidence.postedSlot && !x.err)) {
           const verified = await verifyTx(candidate.signature);
-          if (verified) return verified;
+          if (typeof verified === "object") return { state: "verified", ...verified };
         }
         const oldest = sigs.at(-1);
         if (!oldest || oldest.slot < evidence.postedSlot) break;
         before = oldest.signature;
       }
-      // Archival fallback: when newest-first account history has advanced past
-      // the scan bound, inspect the exact recorded slot locally. This adds no
-      // trust assumption; every candidate still goes through exact write proof.
-      const block = await this.connection.getParsedBlock(evidence.postedSlot, {
-        commitment: "confirmed",
-        maxSupportedTransactionVersion: 1,
-      });
-      for (const entry of block?.transactions ?? []) {
-        const shaped = entry as unknown as ParsedTxLike & {
-          transaction: ParsedTxLike["transaction"] & { signatures?: string[] };
-        };
-        const normalized = normalizeWriteProofTransaction({
-          ...shaped,
-          slot: evidence.postedSlot,
-        });
-        if (verifyPythWriteTransaction(normalized, evidence).ok) {
-          const signature = shaped.transaction.signatures?.[0];
-          if (signature) return { signature, slot: evidence.postedSlot };
-        }
-      }
     } catch {
-      return undefined;
+      // Account-history lookups are only an optimization; the exact-slot block
+      // fallback below can still provide a complete verification result.
     }
-    return undefined;
+
+    // Archival fallback: when newest-first account history has advanced past
+    // the scan bound, inspect the exact recorded slot locally. A null block is
+    // an availability gap, not proof that the write never existed.
+    const block = await this.connection.getParsedBlock(evidence.postedSlot, {
+      commitment: "confirmed",
+      maxSupportedTransactionVersion: 1,
+    });
+    if (!block || !Array.isArray(block.transactions)) return { state: "inconclusive" };
+    for (const entry of block.transactions) {
+      const shaped = entry as unknown as ParsedTxLike & {
+        transaction: ParsedTxLike["transaction"] & { signatures?: string[] };
+      };
+      const normalized = normalizeWriteProofTransaction({
+        ...shaped,
+        slot: evidence.postedSlot,
+      });
+      if (verifyPythWriteTransaction(normalized, evidence).ok) {
+        const signature = shaped.transaction.signatures?.[0];
+        if (signature) return { state: "verified", signature, slot: evidence.postedSlot };
+      }
+    }
+    return { state: "missing" };
+  }
+
+  /** Compatibility wrapper for callers that only need the verified write. */
+  async verifyEvidenceWrite(
+    evidence: PriceEvidence,
+  ): Promise<{ signature: string; slot: number } | undefined> {
+    const result = await this.verifyEvidenceWriteDetailed(evidence);
+    return result.state === "verified"
+      ? { signature: result.signature, slot: result.slot }
+      : undefined;
   }
 
   /** Find the exact receiver write transaction at the snapshot's postedSlot. */

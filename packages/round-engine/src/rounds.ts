@@ -25,6 +25,7 @@ export type Side = "yes" | "no";
 export type RoundStatus =
   | "open" // market created + seeded, trading live
   | "closed" // endTs passed, close evidence captured
+  | "unresolvable" // oracle proof exhausted; sparse rescue/adoption only
   | "resolved" // resolve tx confirmed
   | "claimed" // claim tx confirmed (or nothing to claim)
   | "pending" // missing data, retrying the SAME timestamp
@@ -92,6 +93,10 @@ export interface HistoryEntry {
   event: string;
   detail?: string;
   signature?: string;
+  /** Number of consecutive identical occurrences represented by this entry. */
+  count?: number;
+  /** Unix milliseconds of the latest occurrence when `count` is greater than one. */
+  lastAt?: number;
   /** Hash of the preceding entry (empty for the first entry). */
   prevHash?: string;
   /** sha256 of this entry's canonical audit payload plus prevHash. */
@@ -174,6 +179,13 @@ export interface RoundRecord {
   /** Void is terminal for settlement, but collateral recovery may still need retries. */
   voidRecoveryPending?: boolean;
   voidRecoveryError?: string;
+  /** Number of failed oracle write-proof verification attempts before resolution. */
+  oracleProofAttempts?: number;
+  /** Unix seconds before which oracle write-proof verification must not be retried. */
+  oracleProofRetryAfterTs?: number;
+  /** Unix seconds when automatic oracle proof retries stopped; manual advance may retry. */
+  oracleProofHaltedTs?: number;
+  oracleProofHaltReason?: string;
   createdAt: number;
   updatedAt: number;
   /** Monotonic store revision used for cross-process conflict detection. */

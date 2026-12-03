@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { executeManualTrade, parseCommandArgs, reconcileManualTrades } from "../src/cli";
-import { Keeper } from "../src/keeper";
+import { Keeper, keeperLoopDelayMs } from "../src/keeper";
 import type { KeeperOptions } from "../src/keeper";
 import { MarketOps } from "../src/market";
 import { PythDevnetSource } from "../src/pyth";
@@ -18,6 +18,7 @@ import {
   parseSeedRaw,
 } from "../src/config";
 import { signEvidence } from "../src/evidence-attestation";
+import { ORACLE_PROOF_TTL_SECS } from "../src/oracle-retry";
 
 function ev(priceRaw: string, publishTime: number): PriceEvidence {
   return {
@@ -63,6 +64,18 @@ class FakePyth {
     return this.close;
   }
   proofAvailable = true;
+  proofInconclusive = false;
+  async verifyEvidenceWriteDetailed(
+    evidence: PriceEvidence,
+  ): Promise<
+    | { state: "verified"; signature: string; slot: number }
+    | { state: "missing" }
+    | { state: "inconclusive" }
+  > {
+    const verified = await this.verifyEvidenceWrite(evidence);
+    if (verified) return { state: "verified", ...verified };
+    return { state: this.proofInconclusive ? "inconclusive" : "missing" };
+  }
   async verifyEvidenceWrite(
     evidence: PriceEvidence,
   ): Promise<{ signature: string; slot: number } | undefined> {
@@ -111,6 +124,7 @@ class FakeOps {
   slots: Record<string, number | undefined> = {};
   createRoundError?: string;
   tradeError?: string;
+  resolveError?: string;
   residualReturnsNone = false;
   recoverVoidError?: string;
   recoverVoidCalls: {
@@ -180,6 +194,7 @@ class FakeOps {
     onSignature?: (signature: string, lastValidBlockHeight: number) => void,
   ): Promise<string> {
     onSignature?.("sig-resolve", 100);
+    if (this.resolveError) throw new Error(this.resolveError);
     this.resolved.push(winner);
     if (this.onchain) {
       this.onchain.resolved = true;
@@ -2368,6 +2383,199 @@ test("resolution is not signed when oracle write proof cannot be verified", asyn
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("oracle proof failures backoff, deduplicate identical errors, and halt after TTL", async () => {
+  const { dir, store, pyth, ops, keeper } = fixture();
+  try {
+    const queued = keeper.queueLab(1_800_000_000)!;
+    const r = store.get(queued.roundId) as RoundRecord;
+    r.status = "closed";
+    r.market = PublicKey.default.toBase58();
+    r.open = ev("15000000000", r.T);
+    r.close = ev("15100000000", r.endTs + 1);
+    attestEvidenceForTest(r, "open", ops.payer);
+    attestEvidenceForTest(r, "close", ops.payer);
+    store.save(r);
+    ops.setOnchain(r.marketId, r.endTs, false, 0);
+    pyth.proofAvailable = false;
+
+    const first = await keeper.pass(r.endTs + 2, r.roundId);
+    assert.match(first.failures[r.roundId] ?? "", /oracle write proof is missing or invalid/);
+    let current = store.get(r.roundId)!;
+    assert.equal(current.oracleProofAttempts, 1);
+    assert.equal(current.oracleProofRetryAfterTs, r.endTs + 2 + 60);
+
+    const quiet = await keeper.pass(r.endTs + 10, r.roundId);
+    assert.equal(quiet.failures[r.roundId], undefined);
+    current = store.get(r.roundId)!;
+    assert.equal(current.oracleProofAttempts, 1);
+    assert.equal(current.history.filter((h) => h.event === "error").length, 1);
+
+    const second = await keeper.pass(r.endTs + 63, r.roundId);
+    assert.match(second.failures[r.roundId] ?? "", /oracle write proof is missing or invalid/);
+    current = store.get(r.roundId)!;
+    assert.equal(current.oracleProofAttempts, 2);
+    assert.equal(current.oracleProofRetryAfterTs, r.endTs + 63 + 120);
+    const errors = current.history.filter((h) => h.event === "error");
+    assert.equal(errors.length, 1, "identical consecutive errors must be compacted");
+    assert.equal(errors[0].count, 2);
+    assert.ok(errors[0].lastAt !== undefined);
+
+    const haltNow = r.endTs + ORACLE_PROOF_TTL_SECS;
+    const halted = await keeper.pass(haltNow, r.roundId);
+    assert.match(halted.failures[r.roundId] ?? "", /oracle write proof is missing or invalid/);
+    current = store.get(r.roundId)!;
+    assert.equal(current.status, "unresolvable");
+    assert.equal(current.oracleProofHaltedTs, haltNow);
+    assert.equal(current.oracleProofRetryAfterTs, haltNow + ORACLE_PROOF_TTL_SECS);
+    assert.match(current.oracleProofHaltReason ?? "", /manual advance may retry/);
+    assert.ok(current.history.some((h) => h.event === "oracle-proof-halted"));
+    const historyLength = current.history.length;
+
+    const terminal = await keeper.pass(haltNow + 100, r.roundId);
+    assert.equal(terminal.failures[r.roundId], undefined);
+    assert.equal(store.get(r.roundId)!.status, "unresolvable");
+    assert.equal(store.get(r.roundId)!.history.length, historyLength);
+    assert.equal(ops.resolved.length, 0);
+
+    // Halt blocks only a new keeper-signed resolution. If the market is later
+    // resolved on-chain, the keeper must still adopt that outcome for claims.
+    ops.onchain!.resolved = true;
+    ops.onchain!.winningSide = 1;
+    await keeper.pass(haltNow + 200, r.roundId);
+    current = store.get(r.roundId)!;
+    assert.equal(current.status, "resolved");
+    assert.equal(current.winner, "yes");
+    assert.equal(ops.resolved.length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("inconclusive oracle proof lookups back off without consuming the terminal halt budget", async () => {
+  const { dir, store, pyth, ops, keeper } = fixture();
+  try {
+    const queued = keeper.queueLab(1_800_000_000)!;
+    const r = store.get(queued.roundId) as RoundRecord;
+    r.status = "closed";
+    r.market = PublicKey.default.toBase58();
+    r.open = ev("15000000000", r.T);
+    r.close = ev("15100000000", r.endTs + 1);
+    attestEvidenceForTest(r, "open", ops.payer);
+    attestEvidenceForTest(r, "close", ops.payer);
+    store.save(r);
+    ops.setOnchain(r.marketId, r.endTs, false, 0);
+    pyth.proofAvailable = false;
+    pyth.proofInconclusive = true;
+
+    const now = r.endTs + ORACLE_PROOF_TTL_SECS + 100;
+    const pass = await keeper.pass(now, r.roundId);
+    assert.match(pass.failures[r.roundId] ?? "", /temporarily inconclusive/);
+    const current = store.get(r.roundId)!;
+    assert.equal(current.status, "closed");
+    assert.equal(current.oracleProofAttempts, undefined);
+    assert.equal(current.oracleProofHaltedTs, undefined);
+    assert.equal(current.oracleProofRetryAfterTs, now + 30 * 60);
+    assert.equal(ops.resolved.length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unresolvable round resolves on a sparse rescue after oracle proof recovery", async () => {
+  const { dir, store, pyth, ops, keeper } = fixture();
+  try {
+    const queued = keeper.queueLab(1_800_000_000)!;
+    const r = store.get(queued.roundId) as RoundRecord;
+    r.status = "closed";
+    r.market = PublicKey.default.toBase58();
+    r.open = ev("15000000000", r.T);
+    r.close = ev("15100000000", r.endTs + 1);
+    attestEvidenceForTest(r, "open", ops.payer);
+    attestEvidenceForTest(r, "close", ops.payer);
+    store.save(r);
+    ops.setOnchain(r.marketId, r.endTs, false, 0);
+    pyth.proofAvailable = false;
+
+    const haltNow = r.endTs + ORACLE_PROOF_TTL_SECS;
+    await keeper.pass(haltNow, r.roundId);
+    assert.equal(store.get(r.roundId)!.status, "unresolvable");
+
+    pyth.proofAvailable = true;
+    const early = await keeper.pass(haltNow + 100, r.roundId);
+    assert.equal(ops.resolved.length, 0);
+    assert.equal(early.failures[r.roundId], undefined);
+
+    await keeper.pass(haltNow + ORACLE_PROOF_TTL_SECS + 1, r.roundId);
+    const current = store.get(r.roundId)!;
+    assert.equal(current.status, "resolved");
+    assert.equal(current.winner, "yes");
+    assert.deepEqual(ops.resolved, ["yes"]);
+    assert.equal(current.oracleProofHaltedTs, undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed rescue broadcast restores the retryable closed status", async () => {
+  const { dir, store, pyth, ops, keeper } = fixture();
+  try {
+    const queued = keeper.queueLab(1_800_000_000)!;
+    const r = store.get(queued.roundId) as RoundRecord;
+    r.status = "closed";
+    r.market = PublicKey.default.toBase58();
+    r.open = ev("15000000000", r.T);
+    r.close = ev("15100000000", r.endTs + 1);
+    attestEvidenceForTest(r, "open", ops.payer);
+    attestEvidenceForTest(r, "close", ops.payer);
+    store.save(r);
+    ops.setOnchain(r.marketId, r.endTs, false, 0);
+    pyth.proofAvailable = false;
+
+    const haltNow = r.endTs + ORACLE_PROOF_TTL_SECS;
+    await keeper.pass(haltNow, r.roundId);
+    assert.equal(store.get(r.roundId)!.status, "unresolvable");
+
+    pyth.proofAvailable = true;
+    ops.resolveError = "broadcast unavailable";
+    const pass = await keeper.pass(haltNow + ORACLE_PROOF_TTL_SECS + 1, r.roundId);
+    assert.match(pass.failures[r.roundId] ?? "", /broadcast unavailable/);
+    const current = store.get(r.roundId)!;
+    assert.equal(current.status, "closed");
+    assert.equal(current.pendingResolveSignature, "sig-resolve");
+    assert.equal(current.oracleProofHaltedTs, undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("keeper loop delay is idle for halted rounds and prompt for actionable rounds", () => {
+  const now = 1_800_000_000;
+  const base: RoundRecord = {
+    roundId: 1,
+    kind: "round",
+    T: now,
+    endTs: now + 900,
+    marketId: 1,
+    market: "11111111111111111111111111111111",
+    name: "round",
+    status: "closed",
+    tradeSignatures: [],
+    createdAt: 0,
+    updatedAt: 0,
+    history: [],
+  };
+  assert.equal(keeperLoopDelayMs([], now), 15_000);
+  assert.equal(keeperLoopDelayMs([{ ...base, oracleProofHaltedTs: now }], now), 15_000);
+  assert.equal(keeperLoopDelayMs([base], now), 3_000);
+  assert.equal(
+    keeperLoopDelayMs(
+      [{ ...base, status: "open", tradeSignatures: ["sig"], endTs: now + 3_600 }],
+      now,
+    ),
+    15_000,
+  );
 });
 
 test("oracle evidence substitution after capture is rejected by the builder attestation", async () => {

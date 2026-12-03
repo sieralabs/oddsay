@@ -7,6 +7,7 @@
  *   node dist/src/cli.js lab          # queue + run a 5m lab round now
  *   node dist/src/cli.js advance <roundId>
  *   node dist/src/cli.js recover-void <roundId>
+ *   node dist/src/cli.js compact [--dry-run]  # compact rounds.json history safely
  *   node dist/src/cli.js keeper       # long-running keeper
  */
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -89,6 +90,7 @@ function validateInvocationFlags(
   const allowed = new Set(["--state", "--keypair"]);
   if (cmd === "trade") allowed.add("--request-id");
   if (cmd === "recompute") allowed.add("--verify-onchain");
+  if (cmd === "compact") allowed.add("--dry-run");
   return [...flags.keys()].find((flag) => !allowed.has(flag));
 }
 
@@ -609,6 +611,12 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === "compact") {
+    const result = store.compact({ dryRun: invocation.flags.has("--dry-run") });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+
   if (cmd === "trade") {
     if (invocation.positionals.length < 1 || invocation.positionals.length > 3) {
       console.error("usage: trade <roundId> [yes|no] [musdc] --request-id <id>");
@@ -688,7 +696,7 @@ async function main(): Promise<void> {
         if (pass.touched.length) console.log(`[${cmd}] ${pass.touched.join(", ")}`);
       });
       const cur = store.get(rec.roundId);
-      if (cur && (cur.status === "claimed" || cur.status === "void")) break;
+      if (cur && ["claimed", "void", "unresolvable"].includes(cur.status)) break;
       if (nowSec > rec.endTs + 900) {
         timedOut = true;
         break;
@@ -699,6 +707,10 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(done ? recompute(done) : null, null, 2));
     if (timedOut) {
       console.error(`[${cmd}] deadline expired before a terminal state`);
+      process.exitCode = 1;
+    }
+    if (done?.status === "unresolvable") {
+      console.error(`[${cmd}] oracle proof verification exhausted; manual advance may retry`);
       process.exitCode = 1;
     }
     if (done?.status === "void" && (done.voidRecoveryPending || done.pendingTradeSide)) {
@@ -795,6 +807,13 @@ async function main(): Promise<void> {
       console.error(`round ${roundId} not found`);
       process.exitCode = 2;
       return;
+    }
+    if (rec.oracleProofHaltedTs !== undefined || rec.oracleProofRetryAfterTs !== undefined) {
+      rec.oracleProofAttempts = undefined;
+      rec.oracleProofRetryAfterTs = undefined;
+      rec.oracleProofHaltedTs = undefined;
+      rec.oracleProofHaltReason = undefined;
+      store.save(rec);
     }
     const pass = await keeper.pass(undefined, roundId);
     if (pass.failures[roundId] || pass.conflicts.includes(roundId)) {
@@ -899,6 +918,7 @@ async function status(store: RoundStore): Promise<void> {
     const s = recompute(r);
     console.log(
       `#${r.roundId} ${roundLabel(r.T)} ${r.status}${s.winner ? ` winner=${s.winner}` : ""}` +
+        `${r.oracleProofHaltedTs ? " oracle-proof=halted" : ""}` +
         ` open=${s.open?.price ?? "-"} close=${s.close?.price ?? "-"}${onchain}`,
     );
   }

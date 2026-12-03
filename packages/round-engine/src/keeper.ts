@@ -28,6 +28,11 @@ import {
   winnerFrom,
 } from "./rounds";
 import { signEvidence, verifyEvidenceAttestation } from "./evidence-attestation";
+import {
+  ORACLE_PROOF_MAX_ATTEMPTS,
+  ORACLE_PROOF_TTL_SECS,
+  oracleProofRetryDelaySecs,
+} from "./oracle-retry";
 import { RoundStore } from "./store";
 import { PythDevnetSource, normalizeFeedId } from "./pyth";
 import { MarketOps, classifyTrackedTransactionStatus, decodeWinningSide } from "./market";
@@ -49,6 +54,50 @@ import {
 } from "./config";
 
 class PendingManualTradeError extends Error {}
+
+class OracleWriteProofError extends Error {
+  constructor(
+    message: string,
+    readonly transient = false,
+  ) {
+    super(message);
+  }
+}
+
+function oracleProofBackoffActive(rec: RoundRecord, now: number): boolean {
+  if (rec.oracleProofRetryAfterTs !== undefined && now < rec.oracleProofRetryAfterTs) return true;
+  // A halted round is not hot-looped, but may receive one very sparse rescue
+  // probe when its long retryAfterTs has elapsed. This lets shared RPC outages
+  // recover without reintroducing per-second verification work.
+  return rec.oracleProofHaltedTs !== undefined && rec.oracleProofRetryAfterTs === undefined;
+}
+
+function roundNeedsPromptWork(rec: RoundRecord, now: number, tradeMusdc: number): boolean {
+  if (rec.status === "claimed") return false;
+  if (
+    (rec.status === "closed" || rec.status === "unresolvable") &&
+    oracleProofBackoffActive(rec, now)
+  ) {
+    return false;
+  }
+  if (rec.status === "void") return Boolean(rec.voidRecoveryPending || rec.pendingTradeSide);
+  if (rec.status === "pending") return now >= rec.T - 120;
+  if (rec.status === "open") {
+    if (now >= rec.endTs - 120) return true;
+    const legs = rec.kind === "lab" ? 2 : 1;
+    return tradeMusdc > 0 && rec.tradeSignatures.length < legs;
+  }
+  return rec.status === "closed" || rec.status === "unresolvable" || rec.status === "resolved";
+}
+
+/** Healthy keeper cadence: 3s while actionable work exists, 15s when idle. */
+export function keeperLoopDelayMs(
+  records: RoundRecord[],
+  now: number,
+  tradeMusdc = TRADE_MUSDC,
+): number {
+  return records.some((rec) => roundNeedsPromptWork(rec, now, tradeMusdc)) ? 3_000 : 15_000;
+}
 
 export interface KeeperOptions {
   /** Also maintain lab rounds on the 5-minute grid (marketId = labId + offset). */
@@ -132,7 +181,12 @@ export class Keeper {
           try {
             if (await this.runCloseLane(rec, decisionNow)) result.touched.push(rec.name);
           } catch (err) {
-            this.recordPassFailure(rec, err, result);
+            this.recordPassFailure(
+              rec,
+              err,
+              result,
+              frozenNow ? decisionNow : Math.floor(Date.now() / 1000),
+            );
           }
         }
         return;
@@ -162,7 +216,12 @@ export class Keeper {
           result.touched.push(rec.name);
         }
       } catch (err) {
-        this.recordPassFailure(rec, err, result);
+        this.recordPassFailure(
+          rec,
+          err,
+          result,
+          frozenNow ? decisionNow : Math.floor(Date.now() / 1000),
+        );
       } finally {
         this.inFlightRounds.delete(rec.roundId);
       }
@@ -184,7 +243,12 @@ export class Keeper {
     return result;
   }
 
-  private recordPassFailure(rec: RoundRecord, err: unknown, result: PassResult): void {
+  private recordPassFailure(
+    rec: RoundRecord,
+    err: unknown,
+    result: PassResult,
+    now = Math.floor(Date.now() / 1000),
+  ): void {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`[keeper] error on #${rec.roundId}: ${msg}`);
     if (msg.includes("round store conflict")) {
@@ -195,14 +259,52 @@ export class Keeper {
     }
     result.failures[rec.roundId] = msg;
     try {
-      if ((rec.status as RoundRecord["status"]) === "void") rec.voidRecoveryError = msg;
-      else rec.reason = msg;
-      this.store.log(rec, "error", msg);
+      if (err instanceof OracleWriteProofError) {
+        this.noteOracleProofFailure(rec, msg, now, err.transient);
+      } else {
+        if ((rec.status as RoundRecord["status"]) === "void") rec.voidRecoveryError = msg;
+        else rec.reason = msg;
+        this.store.log(rec, "error", msg);
+      }
     } catch (saveErr) {
       const saveMsg = saveErr instanceof Error ? saveErr.message : String(saveErr);
       if (saveMsg.includes("round store conflict")) result.conflicts.push(rec.roundId);
       else throw saveErr;
     }
+  }
+
+  private noteOracleProofFailure(
+    rec: RoundRecord,
+    msg: string,
+    now: number,
+    transient = false,
+  ): void {
+    if (transient) {
+      rec.oracleProofRetryAfterTs =
+        now + (rec.oracleProofHaltedTs !== undefined ? ORACLE_PROOF_TTL_SECS : 30 * 60);
+      rec.reason = msg;
+      this.store.log(rec, "error", msg);
+      return;
+    }
+    const attempts = (rec.oracleProofAttempts ?? 0) + 1;
+    rec.oracleProofAttempts = attempts;
+    const exhausted =
+      attempts >= ORACLE_PROOF_MAX_ATTEMPTS || now - rec.endTs >= ORACLE_PROOF_TTL_SECS;
+    if (exhausted) {
+      rec.oracleProofRetryAfterTs = now + ORACLE_PROOF_TTL_SECS;
+      rec.oracleProofHaltedTs = now;
+      rec.status = "unresolvable";
+      rec.oracleProofHaltReason =
+        `automatic oracle proof retries halted after ${attempts} attempts or expiry ` +
+        `of the ${ORACLE_PROOF_TTL_SECS}s retry TTL; manual advance may retry`;
+      rec.reason = rec.oracleProofHaltReason;
+      this.store.log(rec, "oracle-proof-halted", `${msg}; ${rec.oracleProofHaltReason}`);
+      return;
+    }
+    const delaySecs = oracleProofRetryDelaySecs(attempts);
+    rec.oracleProofRetryAfterTs = now + delaySecs;
+    rec.reason = msg;
+    this.store.log(rec, "error", msg);
   }
 
   /**
@@ -292,7 +394,8 @@ export class Keeper {
         }
         return false;
       case "closed":
-        return this.stepResolve(rec);
+      case "unresolvable":
+        return this.stepResolve(rec, now);
       case "resolved":
         return this.stepClaim(rec);
       default:
@@ -968,20 +1071,41 @@ export class Keeper {
       ["close", rec.close],
     ] as const) {
       if (!evidence) throw new Error(`${label} evidence missing for round ${rec.roundId}`);
-      const verified = await this.pyth.verifyEvidenceWrite(evidence);
-      if (!verified) {
-        throw new Error(
-          `${label} oracle write proof is missing or invalid; refusing to sign resolution`,
+      let verified: { signature: string; slot: number } | undefined;
+      try {
+        const check = await this.pyth.verifyEvidenceWriteDetailed(evidence);
+        if (check.state === "inconclusive") {
+          throw new OracleWriteProofError(
+            `${label} oracle write proof is temporarily inconclusive; historical transaction or block data is unavailable`,
+            true,
+          );
+        }
+        if (check.state === "missing") {
+          throw new OracleWriteProofError(
+            `${label} oracle write proof is missing or invalid; refusing to sign resolution`,
+          );
+        }
+        verified = { signature: check.signature, slot: check.slot };
+      } catch (err) {
+        if (err instanceof OracleWriteProofError) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new OracleWriteProofError(
+          `${label} oracle write proof verification failed: ${msg}; refusing to sign resolution`,
+          true,
         );
       }
       evidence.writeTxSignature = verified.signature;
       evidence.writeTxSlot = verified.slot;
       evidence.writeVerification = "push-post-update-v1";
     }
+    rec.oracleProofAttempts = undefined;
+    rec.oracleProofRetryAfterTs = undefined;
+    rec.oracleProofHaltedTs = undefined;
+    rec.oracleProofHaltReason = undefined;
   }
 
   /** Deterministic settlement: winner = UP iff close >= open. */
-  private async stepResolve(rec: RoundRecord): Promise<boolean> {
+  private async stepResolve(rec: RoundRecord, now: number): Promise<boolean> {
     const { market, m: onchain } = await this.fetchCheckedMarket(rec);
     let resolveConfirmedAwaitingVisibility = false;
     if (rec.pendingResolveSignature) {
@@ -1032,8 +1156,15 @@ export class Keeper {
     }
     if (resolveConfirmedAwaitingVisibility || rec.resolveSignature) return false;
     if (!rec.open || !rec.close) return false;
+    // Adoption/reconciliation above still runs while backoff is active; only a
+    // keeper-signed new resolution is deferred or halted.
+    if (oracleProofBackoffActive(rec, now)) return false;
     this.validateSettlementEvidence(rec);
     await this.assertOracleWriteProofs(rec);
+    // Once proof verification succeeds, the halt is over even if broadcasting
+    // the resolution fails. Restore the ordinary retryable settlement status
+    // before the pre-broadcast callback can persist pendingResolveSignature.
+    if (rec.status === "unresolvable") rec.status = "closed";
     const winner = winnerFrom(rec.open, rec.close);
     const signature = await this.ops.resolve(market, winner, (signed, lastValidBlockHeight) => {
       rec.pendingResolveSignature = signed;
@@ -1378,7 +1509,7 @@ export class Keeper {
         lastLabBoundary = labBoundary;
       }
       this.dispatchPass();
-      await sleep(3000);
+      await sleep(keeperLoopDelayMs(this.store.all(), now, this.opts.tradeMusdc ?? TRADE_MUSDC));
     }
     throw new Error("keeper stopped");
   }
