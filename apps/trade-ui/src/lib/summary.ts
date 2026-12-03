@@ -195,6 +195,29 @@ function statsTotals(v: unknown): SummaryFactView["onChainStats"] {
   };
 }
 
+async function fetchLocalApiJson(
+  fetchImpl: FetchLike,
+  origin: string,
+  path: "/api/rounds" | "/api/spot",
+  timeoutMs: number,
+): Promise<unknown> {
+  try {
+    return await fetchJson(fetchImpl, `${origin}${path}`, timeoutMs);
+  } catch (primaryErr) {
+    // In production Next is bound explicitly to 0.0.0.0:3104. Depending on the
+    // proxy-supplied Host (and localhost resolving to ::1), a self-fetch through
+    // the request origin can fail even though the IPv4 loopback listener is
+    // healthy. Keep the request origin first for dev/test portability, then use
+    // the production loopback as a same-server fallback.
+    const port = process.env.ODDSAY_TRADE_UI_PORT?.trim() || "3104";
+    try {
+      return await fetchJson(fetchImpl, `http://127.0.0.1:${port}${path}`, timeoutMs);
+    } catch {
+      throw primaryErr;
+    }
+  }
+}
+
 async function loadStats(fetchImpl: FetchLike, env: Env): Promise<unknown | null> {
   const urls = [
     env.ODDSAY_STATS_API_URL?.trim(),
@@ -219,8 +242,8 @@ async function collectFacts(
   const now = options.now ?? Date.now();
   const origin = options.origin.replace(/\/$/, "");
   const [roundsResult, spotResult, statsResult] = await Promise.allSettled([
-    fetchJson(fetchImpl, `${origin}/api/rounds`, LOCAL_TIMEOUT_MS),
-    fetchJson(fetchImpl, `${origin}/api/spot`, SPOT_TIMEOUT_MS),
+    fetchLocalApiJson(fetchImpl, origin, "/api/rounds", LOCAL_TIMEOUT_MS),
+    fetchLocalApiJson(fetchImpl, origin, "/api/spot", SPOT_TIMEOUT_MS),
     loadStats(fetchImpl, env),
   ]);
 
