@@ -288,6 +288,60 @@ test("verifyEvidenceWrite falls back when the scan has already passed the record
   assert.equal(result?.signature, "sig-block-write");
 });
 
+test("exact-slot fallback verifies a version-1 transaction via the raw rpc transport", async () => {
+  const v1Tx = { ...proofTxFixture(), version: 1 };
+  const conn = {
+    async getSignaturesForAddress() {
+      return [];
+    },
+    async getParsedTransaction() {
+      return undefined;
+    },
+    async _rpcRequest(method: string, args: unknown[]) {
+      assert.equal(method, "getBlock");
+      const params = args[1] as { maxSupportedTransactionVersion?: number };
+      assert.equal(params.maxSupportedTransactionVersion, 1);
+      return { result: { transactions: [v1Tx] } };
+    },
+    async getParsedBlock() {
+      throw new Error(
+        "web3.js struct validation rejects version-1 transactions; the raw transport must be used instead",
+      );
+    },
+  };
+  const source = new PythDevnetSource(conn as never, new PublicKey(ORACLE_ACCOUNT), FEED);
+  const result = await source.verifyEvidenceWriteDetailed(proofEvidence() as never);
+  assert.equal(result.state, "verified");
+  if (result.state === "verified") {
+    assert.equal(result.signature, "sig-block-write");
+    assert.equal(result.slot, 42);
+  }
+});
+
+test("exact-slot fallback is inconclusive when the raw rpc block is unavailable", async () => {
+  for (const body of [
+    { error: { code: -32007, message: "Slot not available" } },
+    { result: null },
+  ]) {
+    const conn = {
+      async getSignaturesForAddress() {
+        return [];
+      },
+      async getParsedTransaction() {
+        return undefined;
+      },
+      async _rpcRequest() {
+        return body;
+      },
+    };
+    const source = new PythDevnetSource(conn as never, new PublicKey(ORACLE_ACCOUNT), FEED);
+    assert.equal(
+      (await source.verifyEvidenceWriteDetailed(proofEvidence() as never)).state,
+      "inconclusive",
+    );
+  }
+});
+
 test("verifyEvidenceWriteDetailed separates unavailable history from a complete missing-proof lookup", async () => {
   const unavailable = new PythDevnetSource(
     {
