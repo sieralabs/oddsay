@@ -1,6 +1,9 @@
 {
   "$comment": "ODDSAY stats cohort wallets. builderWallets: wallets controlled by the ODDSAY builders (market creator / keeper / lab wallets). agentWallets: agent-lane bot wallets - job8 (agent-lane) MUST add its wallet list here instead of hardcoding it anywhere else. creatorWallets: market authorities whose pm-AMM markets count as ODDSAY rounds (plus any market whose name starts with ODDSAY). Every wallet that is not in builderWallets or agentWallets is reported as the external-tester cohort.",
   "builderWallets": ["4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF"],
-  "agentWallets": [],
+  "agentWallets": [
+    "6Kxo7j2aZAe1vCL6meqcQMSLn7BjjDQ3YdKahDHTUtXf",
+    "5YJmmX5u2N2rmEJNf76v4SFL18Y32XroSaw7YD3tTFhM"
+  ],
   "creatorWallets": ["4P27XqtyGqDNiXG4Ca9ag7iDrQ5VXQzsL9FJaqX55dEF"]
 }

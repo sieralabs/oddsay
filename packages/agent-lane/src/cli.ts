@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { FundingRequiredError, runRound } from "./round/engine";
 import { verifyRound } from "./verify";
+import { runDaemon, DAEMON_DEFAULTS } from "./daemon";
 import { round2, round6 } from "./util";
 
 function usage() {
@@ -50,6 +51,20 @@ async function main() {
       }
       throw err;
     }
+    return;
+  }
+  if (cmd === "daemon") {
+    const env = process.env;
+    await runDaemon({
+      roundsFile: env.ODDSAY_ROUNDS_FILE ?? "/var/lib/oddsay/round-engine/rounds.json",
+      keysDir: env.ODDSAY_AGENT_LANE_KEYS_DIR ?? ".keys",
+      stateDir: env.ODDSAY_AGENT_LANE_STATE_DIR ?? "state-daemon",
+      receiptsDir: env.ODDSAY_AGENT_LANE_RECEIPTS_DIR ?? "receipts",
+      sizeUsdc: Number(env.ODDSAY_AGENT_LANE_SIZE_USDC ?? DAEMON_DEFAULTS.sizeUsdc),
+      edgeFloor: Number(env.ODDSAY_AGENT_LANE_EDGE_FLOOR ?? DAEMON_DEFAULTS.edgeFloor),
+      maxPricePaid: Number(env.ODDSAY_AGENT_LANE_MAX_PRICE ?? DAEMON_DEFAULTS.maxPricePaid),
+      pollSecs: Number(env.ODDSAY_AGENT_LANE_POLL_SECS ?? DAEMON_DEFAULTS.pollSecs),
+    });
     return;
   }
   if (cmd === "report") {
