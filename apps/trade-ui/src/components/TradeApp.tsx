@@ -693,7 +693,7 @@ export default function TradeApp() {
   );
 
   const params = useSearchParams();
-  const override = useMemo(() => {
+  const rawOverride = useMemo(() => {
     const raw = params.get("market");
     if (!raw) return null;
     try {
@@ -702,6 +702,8 @@ export default function TradeApp() {
       return null;
     }
   }, [params]);
+  const [overrideCleared, setOverrideCleared] = useState(false);
+  const override = overrideCleared ? null : rawOverride;
   const overridePda = override?.toBase58() ?? null;
   const [selectedPair, setSelectedPair] = useState<SupportedPair>(() =>
     normalizePairParam(params.get("pair")),
@@ -718,9 +720,13 @@ export default function TradeApp() {
 
   const selectPair = useCallback((pair: SupportedPair) => {
     setSelectedPair(pair);
+    // Pair selection is an explicit exit from direct-market deep-link mode;
+    // otherwise a verified SOL override could still receive a BTC-labelled buy.
+    setOverrideCleared(true);
     try {
       const url = new URL(window.location.href);
       url.searchParams.set("pair", pair);
+      url.searchParams.delete("market");
       window.history.replaceState(
         window.history.state,
         "",
@@ -730,6 +736,10 @@ export default function TradeApp() {
       // URL sync is progressive enhancement; pair state still switches locally.
     }
   }, []);
+
+  useEffect(() => {
+    setOverrideCleared(false);
+  }, [rawOverride]);
 
   const [rounds, setRounds] = useState<RoundView[]>([]);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
@@ -772,7 +782,17 @@ export default function TradeApp() {
   const publicKeyRef = useRef(publicKey);
   const roundsRef = useRef(rounds);
   const receiptsRef = useRef(receipts);
-  const spot = spotsByPair[selectedPair] ?? null;
+  const rawSpot = spotsByPair[selectedPair] ?? null;
+  const spot = useMemo(() => {
+    if (!rawSpot) return null;
+    const budget = rawSpot.staleAfterSecs ?? pairConfig(selectedPair).staleAfterSecs;
+    const ageSecs = Math.max(0, nowSecs - rawSpot.publishTime);
+    return {
+      ...rawSpot,
+      ageSecs,
+      status: ageSecs <= budget ? "live" : "stale",
+    } satisfies PythSpot;
+  }, [rawSpot, nowSecs, selectedPair]);
 
   useEffect(() => {
     receiptsRef.current = receipts;
@@ -984,6 +1004,11 @@ export default function TradeApp() {
             setSpotsByPair((cur) => ({ ...cur, [selectedPair]: data as PythSpot }));
             setSpotStatusByPair((cur) => ({ ...cur, [selectedPair]: data.status ?? "live" }));
           } else if (!r.ok || data.status === "unavailable" || "error" in data) {
+            setSpotsByPair((cur) => {
+              const next = { ...cur };
+              delete next[selectedPair];
+              return next;
+            });
             setSpotStatusByPair((cur) => ({ ...cur, [selectedPair]: "unavailable" }));
           }
         })
@@ -1016,6 +1041,8 @@ export default function TradeApp() {
               const spot = data.spots[cfg.pair];
               if (spot && typeof spot.price === "number" && spot.pair === cfg.pair) {
                 next[cfg.pair] = spot as PythSpot;
+              } else {
+                delete next[cfg.pair];
               }
               statuses[cfg.pair] =
                 spot?.status === "live" ||
@@ -1071,7 +1098,8 @@ export default function TradeApp() {
         const res = await fetch(`/api/rounds?pair=${encodeURIComponent(selectedPair)}`, {
           cache: "no-store",
         });
-        if (res.ok && !stop) setRecords((await res.json()) as RoundsResponse);
+        const body = res.ok ? ((await res.json()) as RoundsResponse) : null;
+        if (body && !stop && body.pair === selectedPair) setRecords(body);
       } catch {
         // keep the previous records; the panel labels the source
       }
@@ -1127,6 +1155,7 @@ export default function TradeApp() {
   useEffect(() => {
     setGuard(null);
     setActionError(null);
+    setRecords((current) => (current?.pair === selectedPair ? current : null));
   }, [selectedPair]);
 
   const activeGuard = useMemo(() => {
@@ -1170,7 +1199,14 @@ export default function TradeApp() {
       const status = records?.pairs?.find((p) => p.pair === cfg.pair);
       out[cfg.pair] = {
         activeRoundId: discovered?.marketId ?? status?.activeRoundId ?? null,
-        spotStatus: spotStatusByPair[cfg.pair] ?? spotsByPair[cfg.pair]?.status ?? "unknown",
+        spotStatus: (() => {
+          const snapshot = spotsByPair[cfg.pair];
+          if (snapshot) {
+            const budget = snapshot.staleAfterSecs ?? cfg.staleAfterSecs;
+            return nowSecs - snapshot.publishTime <= budget ? "live" : "stale";
+          }
+          return spotStatusByPair[cfg.pair] ?? "unknown";
+        })(),
       };
     }
     return out;
@@ -2335,11 +2371,11 @@ export default function TradeApp() {
             </div>
 
             <div className="brief-full-row">
-              <AiMarketBrief pair={selectedPair} />
+              <AiMarketBrief key={selectedPair} pair={selectedPair} />
             </div>
 
             <div id="replay-panel" className="cockpit cockpit-secondary">
-              <ReplayPanel records={records} onChainResolved={resolvedRounds} />
+              <ReplayPanel records={records} pair={selectedPair} onChainResolved={resolvedRounds} />
             </div>
           </div>
         </div>

@@ -23,6 +23,10 @@ export interface ClaimPanelProps {
   onClaim: (p: ClaimablePosition) => void;
 }
 
+function pairPositionLabel(pair: SupportedPair | null): string {
+  return pair ?? "custom market";
+}
+
 export default function ClaimPanel({
   positions,
   heldPositions = [],
@@ -74,7 +78,7 @@ export default function ClaimPanel({
                 <li key={p.pda} className="claim-row">
                   <div>
                     <div className="value">
-                      {p.tickets.toFixed(6)} {p.side} {p.pair ?? selectedPair} won
+                      {p.tickets.toFixed(6)} {p.side} {pairPositionLabel(p.pair)} won
                       {p.oddsayRound ? "" : " (direct-link market)"}
                     </div>
                     <div className="muted">
@@ -109,7 +113,7 @@ export default function ClaimPanel({
                   <li key={`${h.pda}-${h.side}`} className="claim-row held-row">
                     <div>
                       <div className="value">
-                        {h.tickets.toFixed(6)} {h.side} {h.pair ?? selectedPair} held (live)
+                        {h.tickets.toFixed(6)} {h.side} {pairPositionLabel(h.pair)} held (live)
                         {itm !== null && (
                           <span className={`itm-badge ${itm ? "itm" : "otm"}`}>
                             {itm ? "IN THE MONEY" : "OUT OF THE MONEY"}

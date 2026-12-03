@@ -65,6 +65,7 @@ export interface PythSpot {
   pair?: SupportedPair;
   status?: "live" | "stale";
   ageSecs?: number;
+  staleAfterSecs?: number;
   feedId?: string;
   price: number;
   priceStr: string;

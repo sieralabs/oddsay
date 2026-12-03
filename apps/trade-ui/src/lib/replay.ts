@@ -199,7 +199,8 @@ export function lastResolved(rounds: ReplayRound[], pair?: SupportedPair): Repla
       (r.status === "closed" && recognizedWinner(r.winner))) &&
     Boolean(r.close) &&
     Boolean(r.resolveSignature) &&
-    (pair === undefined || evidenceMatchesPair(r.close, pair));
+    (pair === undefined ||
+      (evidenceMatchesPair(r.close, pair) && (!r.open || evidenceMatchesPair(r.open, pair))));
   return sortRounds(rounds).find(done) ?? null;
 }
 

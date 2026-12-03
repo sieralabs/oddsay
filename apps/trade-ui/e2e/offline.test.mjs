@@ -384,6 +384,21 @@ test("trusted open evidence validates the selected pair feed id strictly", () =>
   assert.equal(inferred.pair, "BTC/USD");
 });
 
+test("multi-asset UI invalidates stale pair state and custom-market deep links", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const tradeApp = await readFile(join(root, "src/components/TradeApp.tsx"), "utf8");
+  const replayPanel = await readFile(join(root, "src/components/ReplayPanel.tsx"), "utf8");
+  const aiBrief = await readFile(join(root, "src/components/AiMarketBrief.tsx"), "utf8");
+  const claimPanel = await readFile(join(root, "src/components/ClaimPanel.tsx"), "utf8");
+  assert.match(tradeApp, /url\.searchParams\.delete\("market"\)/);
+  assert.match(tradeApp, /delete next\[selectedPair\]/);
+  assert.match(tradeApp, /delete next\[cfg\.pair\]/);
+  assert.match(tradeApp, /body\.pair === selectedPair/);
+  assert.match(replayPanel, /records\?\.pair === pair \? records : null/);
+  assert.match(aiBrief, /body\.facts\.pair\.pair !== requestPair/);
+  assert.match(claimPanel, /pairPositionLabel\(p\.pair\)/);
+});
+
 test("strict replay settlement rejects close evidence from another pair feed", () => {
   const T = 1_800_000_000;
   const close = {
@@ -407,9 +422,15 @@ test("strict replay settlement rejects close evidence from another pair feed", (
     resolveSignature: "resolve",
   };
   assert.equal(lastResolved([round], "BTC/USD"), null, "SOL close cannot settle BTC replay");
+  const btcClose = { ...close, feedId: pairConfig("BTC/USD").feedId };
+  assert.equal(
+    lastResolved([{ ...round, open: close, close: btcClose }], "BTC/USD"),
+    null,
+    "SOL open evidence cannot back a BTC replay even when close is BTC",
+  );
   assert.equal(
     lastResolved(
-      [{ ...round, close: { ...close, feedId: pairConfig("BTC/USD").feedId } }],
+      [{ ...round, open: { ...close, feedId: pairConfig("BTC/USD").feedId }, close: btcClose }],
       "BTC/USD",
     )?.roundId,
     T / 900,
