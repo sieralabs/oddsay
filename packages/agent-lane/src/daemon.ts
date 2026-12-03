@@ -299,24 +299,9 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         }
 
         if (!side) {
-          writeFileSync(
-            stateFile,
-            JSON.stringify(
-              {
-                roundId: round.roundId,
-                agent,
-                market: round.market,
-                decision: "skipped",
-                reason: rationale.slice(0, 160),
-                pUp,
-                poolUp: round6(pool.price),
-                at: nowSec(),
-              } satisfies ParticipationState,
-              null,
-              2,
-            ),
-          );
-          log(`${agent} round ${round.roundId}: no edge / not triggered, skip`);
+          // No edge right now: do NOT persist — the pool price moves during the
+          // round and the next tick re-evaluates. Idempotency covers trades.
+          log(`${agent} round ${round.roundId}: no edge / not triggered, re-check next tick`);
           continue;
         }
 
