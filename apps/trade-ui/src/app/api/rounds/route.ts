@@ -121,6 +121,17 @@ function normalizedRounds(raw: unknown): ReplayRound[] {
   return sortRounds(list.map(normalizeRound).filter((r): r is NonNullable<typeof r> => r !== null));
 }
 
+function missingExampleSummary(round: ReplayRound): ReplayRound {
+  return {
+    roundId: round.roundId,
+    T: round.T,
+    endTs: round.endTs,
+    market: "",
+    name: `ODDSAY round ${round.roundId}`,
+    status: round.status,
+  };
+}
+
 async function loadSharedRounds(): Promise<RoundsResponse> {
   if (sharedCache && sharedCache.expiresAt > Date.now()) return sharedCache.body;
   sharedInflight ??= (async () => {
@@ -132,8 +143,9 @@ async function loadSharedRounds(): Promise<RoundsResponse> {
     // newest-20 window. Only when operator records have no missing-close example
     // do we expose the bundled fixture as separate, explicitly-labelled metadata.
     const operatorMissingExample = fixture ? null : missingDataExample(allNormalized);
-    const missingExample =
+    const missingExampleRaw =
       operatorMissingExample ?? missingDataExample(normalizedRounds(bundledFixture));
+    const missingExample = missingExampleRaw ? missingExampleSummary(missingExampleRaw) : null;
     const missingExampleFixture =
       missingExample !== null && (fixture || operatorMissingExample === null);
     const body: RoundsResponse = { source, fixture, rounds, missingExample, missingExampleFixture };

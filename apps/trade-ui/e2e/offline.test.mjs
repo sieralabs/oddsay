@@ -348,6 +348,14 @@ test("solscan links point at devnet", () => {
   assert.equal(solscanTx("abc123"), "https://solscan.io/tx/abc123?cluster=devnet");
 });
 
+test("partner ticker avoids raw 100vw overflow sizing", () => {
+  const css = readFileSync(join(root, "src/app/globals.css"), "utf8");
+  const match = css.match(/\.ticker-wrap\s*\{([\s\S]*?)\n\}/);
+  assert.ok(match, "ticker-wrap rule exists");
+  assert.equal(match[1].includes("width: 100vw"), false);
+  assert.match(match[1], /var\(--viewport-inline-size, 100%\)/);
+});
+
 test("panel honesty copy contains no unsupported claims", () => {
   const copy = [
     "Real swap on devnet; perp position and PnL simulated.",

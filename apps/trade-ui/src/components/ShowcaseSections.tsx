@@ -139,6 +139,17 @@ const TICKER_ITEMS: readonly TickerItem[] = [
 ];
 
 export function PartnerTicker() {
+  useEffect(() => {
+    const root = document.documentElement;
+    const updateViewportInlineSize = () => {
+      root.style.setProperty("--viewport-inline-size", `${root.clientWidth}px`);
+    };
+    updateViewportInlineSize();
+    const observer = new ResizeObserver(updateViewportInlineSize);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <div className="ticker-wrap" aria-label="Infrastructure and ecosystem partners">
       <div className="ticker-track">
