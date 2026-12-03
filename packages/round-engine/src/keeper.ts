@@ -55,7 +55,14 @@ import {
 
 class PendingManualTradeError extends Error {}
 
-class OracleWriteProofError extends Error {}
+class OracleWriteProofError extends Error {
+  constructor(
+    message: string,
+    readonly transient = false,
+  ) {
+    super(message);
+  }
+}
 
 function oracleProofBackoffActive(rec: RoundRecord, now: number): boolean {
   return (
@@ -247,7 +254,7 @@ export class Keeper {
     result.failures[rec.roundId] = msg;
     try {
       if (err instanceof OracleWriteProofError) {
-        this.noteOracleProofFailure(rec, msg, now);
+        this.noteOracleProofFailure(rec, msg, now, err.transient);
       } else {
         if ((rec.status as RoundRecord["status"]) === "void") rec.voidRecoveryError = msg;
         else rec.reason = msg;
@@ -260,7 +267,18 @@ export class Keeper {
     }
   }
 
-  private noteOracleProofFailure(rec: RoundRecord, msg: string, now: number): void {
+  private noteOracleProofFailure(
+    rec: RoundRecord,
+    msg: string,
+    now: number,
+    transient = false,
+  ): void {
+    if (transient) {
+      rec.oracleProofRetryAfterTs = now + 30 * 60;
+      rec.reason = msg;
+      this.store.log(rec, "error", msg);
+      return;
+    }
     const attempts = (rec.oracleProofAttempts ?? 0) + 1;
     rec.oracleProofAttempts = attempts;
     const exhausted =
@@ -1051,6 +1069,7 @@ export class Keeper {
         const msg = err instanceof Error ? err.message : String(err);
         throw new OracleWriteProofError(
           `${label} oracle write proof verification failed: ${msg}; refusing to sign resolution`,
+          true,
         );
       }
       if (!verified) {

@@ -24,11 +24,9 @@ function historyHash(entry: HistoryEntry): string {
     entry.signature ?? null,
     entry.prevHash ?? "",
   ];
-  // Keep hashes of legacy entries stable. Repeated-error metadata is committed
-  // only for entries that actually use the compacted representation.
-  if (entry.count !== undefined || entry.lastAt !== undefined) {
-    payload.push(entry.count ?? 1, entry.lastAt ?? null);
-  }
+  // Keep hashes compatible with pre-compaction readers. count/lastAt are
+  // operational compaction metadata; the original five-field hash payload is
+  // intentionally unchanged so mixed-version readers can still parse the file.
   return crypto.createHash("sha256").update(JSON.stringify(payload)).digest("hex");
 }
 
@@ -282,6 +280,7 @@ export class RoundStore {
         );
       }
 
+      this.backupPreCompactionSnapshot();
       verifyOrRepairHistory(round);
       round.history = compactHistoryEntries(round.history);
       verifyOrRepairHistory(round);
@@ -354,6 +353,7 @@ export class RoundStore {
         this.cache = disk;
         return;
       }
+      this.backupPreCompactionSnapshot();
       verifyOrRepairHistory(working);
       working.history = compactHistoryEntries(working.history);
       verifyOrRepairHistory(working);
@@ -473,6 +473,11 @@ export class RoundStore {
     };
 
     return dryRun ? execute() : this.withLock(execute);
+  }
+
+  private backupPreCompactionSnapshot(): void {
+    const backup = `${this.file}.pre-history-compaction.bak`;
+    if (fs.existsSync(this.file) && !fs.existsSync(backup)) fs.copyFileSync(this.file, backup);
   }
 
   private readValidFile(): RoundsFile {
