@@ -65,7 +65,14 @@ export function useWalletSession(opts: {
 }) {
   const { storageKey = "oddsay-burner", rpc, onSigned } = opts;
   const burner = useBurnerWallet({ storageKey, rpc, onSigned });
-  const { connection } = burner;
+  const {
+    connection,
+    status: burnerStatus,
+    refresh: refreshBurner,
+    retryFunding: retryBurnerFunding,
+    reset: resetBurnerWallet,
+    restoreArchived: restoreBurnerArchived,
+  } = burner;
 
   const [discovered, setDiscovered] = useState<DiscoveredSolanaWallet[]>([]);
   const [extWallet, setExtWallet] = useState<DiscoveredSolanaWallet | null>(null);
@@ -78,7 +85,8 @@ export function useWalletSession(opts: {
 
   const extKeyRef = useRef<PublicKey | null>(null);
   const onSignedRef = useRef(onSigned);
-  const extSeq = useRef(0);
+  const extBalSeq = useRef(0);
+  const connectGen = useRef(0);
 
   useEffect(() => {
     onSignedRef.current = onSigned;
@@ -101,11 +109,15 @@ export function useWalletSession(opts: {
     if (saved) {
       const target = list.find((w) => w.id === saved);
       if (target) {
+        const gen = ++connectGen.current;
         void connectInjectedSolanaWallet(target, { onlyIfTrusted: true })
           .then((pk) => {
+            if (gen !== connectGen.current) return;
             setExtWallet(target);
             setExtKey(pk);
+            setExtBalances(null);
             setExtError(null);
+            setExtStatus("ready");
           })
           .catch(() => {
             // Silent auto-connect refused or revoked; stay cleanly on burner.
@@ -120,35 +132,41 @@ export function useWalletSession(opts: {
     };
   }, [refreshDiscovered]);
 
-  const refreshExternalBalances = useCallback(async () => {
-    if (!extKey) return false;
+  const readExternalBalances = useCallback(async (): Promise<Balances | null> => {
+    if (!extKey) return null;
     const owner = extKey;
-    const seq = ++extSeq.current;
+    const seq = ++extBalSeq.current;
     try {
       const next = await getBalances(connection, owner);
-      if (seq !== extSeq.current || extKeyRef.current?.equals(owner) !== true) return false;
+      if (seq !== extBalSeq.current || extKeyRef.current?.equals(owner) !== true) return null;
       setExtBalances(next);
-      return true;
+      return next;
     } catch {
-      return false;
+      return null;
     }
   }, [connection, extKey]);
 
-  // Read balances automatically whenever the connected external wallet changes.
+  const refreshExternalBalances = useCallback(
+    async () => (await readExternalBalances()) !== null,
+    [readExternalBalances],
+  );
+
+  // Clear previous owner's balances immediately and read new balances whenever extKey changes.
   useEffect(() => {
-    if (!extKey) {
-      setExtBalances(null);
-      return;
-    }
-    void refreshExternalBalances();
-  }, [extKey, refreshExternalBalances]);
+    extBalSeq.current += 1;
+    setExtBalances(null);
+    if (!extKey) return;
+    void readExternalBalances();
+  }, [extKey, readExternalBalances]);
 
   // Follow accountChanged & disconnect events from the connected extension.
   useEffect(() => {
     if (!extWallet) return;
     const provider = extWallet.provider;
     if (typeof provider.on !== "function") return;
-    const onDisconnect = () => {
+    const clearExternal = () => {
+      connectGen.current += 1;
+      extBalSeq.current += 1;
       writeSavedChoice(null);
       setExtWallet(null);
       setExtKey(null);
@@ -156,14 +174,19 @@ export function useWalletSession(opts: {
       setExtError(null);
       setExtStatus("ready");
     };
+    const onDisconnect = () => clearExternal();
     const onAccountChanged = (nextRaw: unknown) => {
       const nextPk =
         publicKeyFromProviderResult(nextRaw) ?? publicKeyFromProviderResult(provider.publicKey);
       if (nextPk) {
+        connectGen.current += 1;
+        extBalSeq.current += 1;
+        setExtBalances(null);
         setExtKey(nextPk);
         setExtError(null);
+        setExtStatus("ready");
       } else {
-        onDisconnect();
+        clearExternal();
       }
     };
     provider.on("disconnect", onDisconnect);
@@ -199,10 +222,14 @@ export function useWalletSession(opts: {
         setExtError("Selected browser wallet is not available.");
         return false;
       }
+      const gen = ++connectGen.current;
       setConnectingId(walletId);
       setExtError(null);
       try {
         const pk = await connectInjectedSolanaWallet(target);
+        if (gen !== connectGen.current) return false;
+        extBalSeq.current += 1;
+        setExtBalances(null);
         setExtWallet(target);
         setExtKey(pk);
         setExtStatus("ready");
@@ -210,10 +237,12 @@ export function useWalletSession(opts: {
         setPickerOpen(false);
         return true;
       } catch (e) {
-        setExtError(e instanceof Error ? e.message : String(e));
+        if (gen === connectGen.current) {
+          setExtError(e instanceof Error ? e.message : String(e));
+        }
         return false;
       } finally {
-        setConnectingId(null);
+        if (gen === connectGen.current) setConnectingId(null);
       }
     },
     [refreshDiscovered],
@@ -221,6 +250,8 @@ export function useWalletSession(opts: {
 
   const disconnectExternal = useCallback(async () => {
     const active = extWallet;
+    connectGen.current += 1;
+    extBalSeq.current += 1;
     writeSavedChoice(null);
     setExtWallet(null);
     setExtKey(null);
@@ -232,6 +263,8 @@ export function useWalletSession(opts: {
   }, [extWallet]);
 
   const switchToBurner = useCallback(() => {
+    connectGen.current += 1;
+    extBalSeq.current += 1;
     writeSavedChoice(null);
     setExtWallet(null);
     setExtKey(null);
@@ -244,29 +277,46 @@ export function useWalletSession(opts: {
   const dripExternalFaucet = useCallback(async () => {
     if (!extKey) return false;
     const owner = extKey;
+    const gen = connectGen.current;
+    const stillSameSession = () =>
+      gen === connectGen.current && extKeyRef.current?.equals(owner) === true;
+
     setExtStatus("funding");
     setExtError(null);
     try {
       const res = await fundBurner(connection, owner);
-      await refreshExternalBalances();
+      if (!stillSameSession()) return false;
+      const latest = await readExternalBalances();
+      if (!stillSameSession()) return false;
+
+      const hasFunds = latest !== null && latest.sol > 0 && latest.usdc > 0;
       if (!res.funded) {
         setExtError(res.reason);
-        setExtStatus("error");
+        setExtStatus(hasFunds ? "ready" : "error");
         return false;
       }
+      setExtError(null);
       setExtStatus("ready");
       return true;
     } catch (e) {
+      if (!stillSameSession()) return false;
+      const latest = await readExternalBalances();
+      if (!stillSameSession()) return false;
       setExtError(e instanceof Error ? e.message : String(e));
-      setExtStatus("error");
+      setExtStatus(latest !== null && latest.sol > 0 && latest.usdc > 0 ? "ready" : "error");
       return false;
     }
-  }, [connection, extKey, refreshExternalBalances]);
+  }, [connection, extKey, readExternalBalances]);
 
   const refresh = useCallback(async () => {
     if (mode === "external") return refreshExternalBalances();
-    return burner.refresh();
-  }, [mode, refreshExternalBalances, burner]);
+    return refreshBurner();
+  }, [mode, refreshExternalBalances, refreshBurner]);
+
+  const retryOrDrip = useCallback(() => {
+    if (mode === "external") return dripExternalFaucet();
+    return burnerStatus === "error" ? retryBurnerFunding() : refreshBurner();
+  }, [mode, dripExternalFaucet, burnerStatus, retryBurnerFunding, refreshBurner]);
 
   const isSubmissionValid = useCallback(
     (address: string) => {
@@ -286,11 +336,9 @@ export function useWalletSession(opts: {
     balances: mode === "external" ? extBalances : burner.balances,
     status: mode === "external" ? extStatus : burner.status,
     error: mode === "external" ? extError : burner.error,
+    connectError: extError,
     refresh,
-    retryOrDrip:
-      mode === "external"
-        ? dripExternalFaucet
-        : () => (burner.status === "error" ? burner.retryFunding() : burner.refresh()),
+    retryOrDrip,
     dripExternalFaucet,
     discoveredWallets: discovered,
     refreshDiscovered,
@@ -301,6 +349,8 @@ export function useWalletSession(opts: {
     pickerOpen,
     setPickerOpen,
     isSubmissionValid,
+    resetBurnerWallet,
+    restoreBurnerArchived,
     burner,
   };
 }
