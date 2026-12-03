@@ -252,15 +252,55 @@ export async function fundBurner(connection: Connection, owner: PublicKey): Prom
   }
 }
 
+/** Ask Solana public devnet RPC directly for gas SOL when pm-AMM faucet reserve is dry. */
+export async function requestDevnetSol(
+  connection: Connection,
+  owner: PublicKey,
+  solAmount = 0.05,
+): Promise<FundResult> {
+  try {
+    const airdropConn = new Connection(DEVNET.rpc, "confirmed");
+    const sig = await airdropConn.requestAirdrop(owner, Math.round(solAmount * LAMPORTS_PER_SOL));
+    await connection.confirmTransaction(sig, "confirmed");
+    return { funded: true, signature: sig, usdc: 0, sol: solAmount };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    const rateLimited = /429|airdrop|limit|too many/i.test(msg);
+    return {
+      funded: false,
+      reason: rateLimited
+        ? "Devnet SOL airdrop is rate-limited on this IP — top up at faucet.solana.com then click Refresh."
+        : `devSOL airdrop failed (${msg})`,
+    };
+  }
+}
+
 /** Below these, `ensureFunded` asks the faucet for a top-up. */
 export const LOW = { sol: 0.003, usdc: 10 };
 
-/** Fund the wallet if it is low on SOL or mUSDC. */
+/** Fund the wallet if it is low on mUSDC or devnet SOL (avoids spamming mUSDC faucet if mUSDC is already funded). */
 export async function ensureFunded(connection: Connection, owner: PublicKey) {
   const before = await getBalances(connection, owner);
   if (before.sol >= LOW.sol && before.usdc >= LOW.usdc) return { balances: before, fund: null };
-  const fund = await fundBurner(connection, owner);
-  return { balances: fund.funded ? await getBalances(connection, owner) : before, fund };
+
+  let fund: FundResult | null = null;
+  if (before.usdc < LOW.usdc) {
+    fund = await fundBurner(connection, owner);
+  }
+
+  let current = fund?.funded ? await getBalances(connection, owner) : before;
+  if (current.sol < LOW.sol) {
+    const solRes = await requestDevnetSol(connection, owner);
+    if (solRes.funded) {
+      current = await getBalances(connection, owner);
+      if (!fund || !fund.funded) fund = solRes;
+    } else if (!fund || fund.funded) {
+      // Surface the SOL shortage reason clearly without claiming mUSDC failed.
+      fund = solRes;
+    }
+  }
+
+  return { balances: current, fund };
 }
 
 // ---- signing client -------------------------------------------------------

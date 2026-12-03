@@ -27,6 +27,7 @@ import {
   ensureFunded,
   exportBurner,
   getBalances,
+  requestDevnetSol,
   importBurner,
   listArchivedBurners,
   loadOrCreateBurner,
@@ -223,6 +224,41 @@ export function useBurnerWallet(
   // Keypair.publicKey is a getter that returns a NEW PublicKey on every access:
   // returning it raw would re-run every effect that depends on it on every
   // render (an endless RPC loop). Memoize it on the keypair.
+  const airdropSol = useCallback(async () => {
+    if (!keypair) return { ok: false, message: "Wallet not initialized." };
+    const wallet = keypair;
+    const seq = ++refreshSeq.current;
+    setStatusSafe("funding");
+    try {
+      const res = await requestDevnetSol(connection, wallet.publicKey);
+      const next = await getBalances(connection, wallet.publicKey);
+      if (seq !== refreshSeq.current || keypairRef.current !== wallet) {
+        return { ok: false, message: "Wallet changed before airdrop completed." };
+      }
+      setBalances(next);
+      const ready = next.sol > 0 && next.usdc > 0;
+      if (res.funded) {
+        setError(null);
+        setStatusSafe(ready ? "ready" : "error");
+        return {
+          ok: true,
+          message: `+${res.sol.toFixed(2)} devSOL airdropped (${res.signature.slice(0, 8)}…)`,
+        };
+      }
+      setError(res.reason);
+      setStatusSafe(ready ? "ready" : "error");
+      return { ok: false, message: res.reason };
+    } catch (e) {
+      if (seq !== refreshSeq.current || keypairRef.current !== wallet) {
+        return { ok: false, message: "Wallet changed before airdrop completed." };
+      }
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(msg);
+      setStatusSafe("error");
+      return { ok: false, message: msg };
+    }
+  }, [connection, keypair, setStatusSafe]);
+
   const publicKey = useMemo(() => keypair?.publicKey ?? null, [keypair]);
 
   return {
@@ -234,6 +270,7 @@ export function useBurnerWallet(
     error,
     refresh,
     retryFunding,
+    airdropSol,
     archivedKeys,
     /** Base58 secret, e.g. for a "copy my wallet" button. */
     exportKey: () => exportBurner(storageKey),

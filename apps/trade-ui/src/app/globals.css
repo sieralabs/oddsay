@@ -2446,11 +2446,59 @@ button.danger.ghost {
 
 .wallet-status .mono {
   display: inline-block;
-  max-width: 15ch;
+  font-size: 0.74rem;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: middle;
+}
+
+.wallet-addr-link {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.wallet-addr-link:hover {
+  color: var(--mint);
+  text-decoration: underline;
+}
+
+.wallet-confirm-bar {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-deep);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wallet-confirm-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wallet-import-input {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--heading);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+
+.wallet-note-pill.ok-pill {
+  background: rgba(94, 234, 212, 0.08);
+  border-left-color: var(--mint);
+  color: var(--mint);
 }
 
 .wallet-note-pill {

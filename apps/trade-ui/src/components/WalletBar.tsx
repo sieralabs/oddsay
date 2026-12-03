@@ -1,7 +1,9 @@
 "use client";
 /**
  * Wallet bar: shows either the connected Solana browser wallet (Solflare,
- * Phantom, Backpack, OKX) OR the instant zero-install devnet Burner wallet.
+ * Phantom, Backpack, OKX) OR the instant zero-install devnet Burner wallet
+ * with working Refresh, Airdrop devSOL, Faucet, Copy, Download, Import,
+ * Archive/Restore, and 2-click New Wallet controls.
  */
 import { useEffect, useRef, useState } from "react";
 import { addressFromSecret, type ArchivedBurner } from "@/lib/kit/burner";
@@ -17,11 +19,13 @@ export interface WalletBarProps {
   sol: number | null;
   usdc: number | null;
   onRefresh?: () => void | Promise<unknown>;
+  onAirdropSol?: () => Promise<{ ok: boolean; message: string }>;
   onOpenConnect?: () => void;
   onDripFaucet?: () => void | Promise<unknown>;
   onSwitchToBurner?: () => void;
   onDisconnect?: () => void | Promise<void>;
   onReset: () => void | Promise<void>;
+  onImportKey?: (secret: string) => Promise<void> | void;
   exportKey: () => string | null;
   resetDisabled: boolean;
   restoreDisabled: boolean;
@@ -76,11 +80,13 @@ export default function WalletBar({
   sol,
   usdc,
   onRefresh,
+  onAirdropSol,
   onOpenConnect,
   onDripFaucet,
   onSwitchToBurner,
   onDisconnect,
   onReset,
+  onImportKey,
   exportKey,
   resetDisabled,
   restoreDisabled,
@@ -91,19 +97,21 @@ export default function WalletBar({
   unclassifiedTokenCount = 0,
 }: WalletBarProps) {
   const [confirmReset, setConfirmReset] = useState(false);
-  const [downloadRequestedFor, setDownloadRequestedFor] = useState<string | null>(null);
-  const [backupSavedFor, setBackupSavedFor] = useState<string | null>(null);
-  const [backupError, setBackupError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importInput, setImportInput] = useState("");
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [airdropping, setAirdropping] = useState(false);
   const [dripping, setDripping] = useState(false);
   const [copiedLabel, setCopiedLabel] = useState<"addr" | "key" | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setConfirmReset(false);
-    setDownloadRequestedFor(null);
-    setBackupSavedFor(null);
-    setBackupError(null);
+    setImportOpen(false);
+    setImportInput("");
+    setActionErr(null);
     setCopiedLabel(null);
   }, [address]);
 
@@ -123,6 +131,34 @@ export default function WalletBar({
     );
   };
 
+  const handleRefresh = () => {
+    if (!onRefresh) return;
+    setRefreshing(true);
+    setActionErr(null);
+    Promise.resolve(onRefresh())
+      .then((ok) => {
+        if (ok !== false) setActionNotice("Devnet balances synced.");
+      })
+      .catch(() => {})
+      .finally(() => setRefreshing(false));
+  };
+
+  const handleAirdropSol = () => {
+    if (!onAirdropSol) return;
+    setAirdropping(true);
+    setActionErr(null);
+    setActionNotice(null);
+    onAirdropSol()
+      .then((res) => {
+        if (res.ok) setActionNotice(res.message);
+        else setActionErr(res.message);
+      })
+      .catch((e) => setActionErr(e instanceof Error ? e.message : String(e)))
+      .finally(() => setAirdropping(false));
+  };
+
+  const needsSol = sol !== null && sol < 0.003;
+
   if (mode === "external") {
     return (
       <section className="card wallet" aria-label="Connected wallet">
@@ -140,7 +176,15 @@ export default function WalletBar({
               {status === "funding" && "Requesting devnet mUSDC + SOL from pm-AMM faucet…"}
               {address && (
                 <>
-                  <span className="mono">{address}</span>
+                  <a
+                    className="mono wallet-addr-link"
+                    href={`https://solscan.io/account/${address}?cluster=devnet`}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    title={`View ${address} on Solscan (devnet)`}
+                  >
+                    {address}
+                  </a>
                   <span className="muted">
                     {sol !== null ? `${sol.toFixed(4)} SOL` : "—"} ·{" "}
                     {usdc !== null ? `${usdc.toFixed(2)} mUSDC` : "—"}
@@ -157,14 +201,20 @@ export default function WalletBar({
                 type="button"
                 className="ghost"
                 disabled={refreshing || status === "funding"}
-                onClick={() => {
-                  setRefreshing(true);
-                  Promise.resolve(onRefresh())
-                    .catch(() => {})
-                    .finally(() => setRefreshing(false));
-                }}
+                onClick={handleRefresh}
               >
                 {refreshing ? "Checking…" : "Refresh"}
+              </button>
+            )}
+            {onAirdropSol && address && needsSol && (
+              <button
+                type="button"
+                className="ghost"
+                disabled={airdropping || status === "funding" || modeSwitchDisabled}
+                onClick={handleAirdropSol}
+                title="Request 0.05 devnet SOL for transaction fees"
+              >
+                {airdropping ? "Airdropping…" : "Airdrop devSOL"}
               </button>
             )}
             {onDripFaucet && address && (
@@ -178,7 +228,7 @@ export default function WalletBar({
                     .catch(() => {})
                     .finally(() => setDripping(false));
                 }}
-                title="Request devnet mUSDC + SOL for transaction fees"
+                title="Request devnet mUSDC from pm-AMM faucet"
               >
                 {dripping || status === "funding" ? "Dripping…" : "Claim mUSDC"}
               </button>
@@ -195,7 +245,7 @@ export default function WalletBar({
                 }
                 title="Copy connected wallet address"
               >
-                {copiedLabel === "addr" ? "Copied" : `Copy ${shortAddress(address)}`}
+                {copiedLabel === "addr" ? "Copied ✓" : `Copy ${shortAddress(address)}`}
               </button>
             )}
             {onOpenConnect && (
@@ -231,12 +281,20 @@ export default function WalletBar({
           </div>
         </div>
 
-        {status === "ready" && ((sol !== null && sol < 0.001) || (usdc !== null && usdc < 1)) && (
+        {(actionNotice || actionErr || needsSol || (usdc !== null && usdc < 1)) && (
           <div className="wallet-foot">
-            <p className="wallet-note-pill">
-              Low devnet balance for trades — click Claim mUSDC (or drip devSOL at
-              faucet.solana.com) to fund this wallet on devnet.
-            </p>
+            {actionNotice && <p className="wallet-note-pill ok-pill">{actionNotice}</p>}
+            {actionErr && <p className="error-text">{actionErr}</p>}
+            {(needsSol || (usdc !== null && usdc < 1)) && (
+              <p className="wallet-note-pill">
+                Need devnet tokens for trades — click <strong>Airdrop devSOL</strong> /{" "}
+                <strong>Claim mUSDC</strong> or use{" "}
+                <a href="https://faucet.solana.com/" target="_blank" rel="noreferrer noopener">
+                  faucet.solana.com ↗
+                </a>{" "}
+                then click Refresh.
+              </p>
+            )}
           </div>
         )}
 
@@ -264,17 +322,25 @@ export default function WalletBar({
           </div>
           <div className="wallet-status">
             {status === "loading" && "Creating your devnet wallet…"}
-            {status === "funding" && "Funding from the pm-AMM faucet (1,000 mUSDC + 0.02 SOL)…"}
+            {status === "funding" && "Funding devnet SOL + mUSDC…"}
             {(status === "ready" || status === "error") && address && (
               <>
-                <span className="mono">{address}</span>
+                <a
+                  className="mono wallet-addr-link"
+                  href={`https://solscan.io/account/${address}?cluster=devnet`}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  title={`View ${address} on Solscan (devnet)`}
+                >
+                  {address}
+                </a>
                 <span className="muted">
                   {sol !== null ? `${sol.toFixed(4)} SOL` : "—"} ·{" "}
                   {usdc !== null ? `${usdc.toFixed(2)} mUSDC` : "—"}
                 </span>
               </>
             )}
-            {status === "error" && <span className="error-text">{error ?? "funding failed"}</span>}
+            {status === "error" && <span className="error-text">{error ?? "funding needed"}</span>}
           </div>
         </div>
         <div className="wallet-actions">
@@ -294,30 +360,40 @@ export default function WalletBar({
               type="button"
               className="ghost"
               disabled={refreshing || status === "loading" || status === "funding"}
-              onClick={() => {
-                setRefreshing(true);
-                Promise.resolve(onRefresh())
-                  .catch(() => {})
-                  .finally(() => setRefreshing(false));
-              }}
-              title="Refresh devnet SOL and mUSDC balances (or retry faucet)"
+              onClick={handleRefresh}
+              title="Re-read devnet SOL & mUSDC balances or retry funding"
             >
               {refreshing ? "Checking…" : status === "error" ? "Retry funding" : "Refresh"}
             </button>
           )}
-          {(status === "ready" || status === "error") && address && (
+          {onAirdropSol && address && needsSol && (
+            <button
+              type="button"
+              className="ghost"
+              disabled={airdropping || status === "loading" || status === "funding"}
+              onClick={handleAirdropSol}
+              title="Request 0.05 devnet SOL gas directly from Solana devnet"
+            >
+              {airdropping ? "Airdropping…" : "Airdrop devSOL"}
+            </button>
+          )}
+          {address && (
             <button
               type="button"
               className="ghost"
               onClick={() =>
                 navigator.clipboard
                   ?.writeText(address)
-                  .then(() => markCopied("addr"))
+                  .then(() => {
+                    setActionErr(null);
+                    setActionNotice(`Copied address ${shortAddress(address)} to clipboard.`);
+                    markCopied("addr");
+                  })
                   .catch(() => {})
               }
               title="Copy the wallet address"
             >
-              {copiedLabel === "addr" ? "Copied" : `Copy ${shortAddress(address)}`}
+              {copiedLabel === "addr" ? "Copied ✓" : `Copy ${shortAddress(address)}`}
             </button>
           )}
           <button
@@ -327,20 +403,23 @@ export default function WalletBar({
               if (!address) return;
               const key = exportKey();
               if (!key || addressFromSecret(key) !== address) {
-                setBackupError(
+                setActionErr(
                   "Stored wallet changed in another tab — wait for the displayed address to update, then retry.",
                 );
                 return;
               }
-              setBackupError(null);
+              setActionErr(null);
               navigator.clipboard
                 ?.writeText(key)
-                .then(() => markCopied("key"))
+                .then(() => {
+                  setActionNotice("Secret key copied to clipboard (devnet play money only).");
+                  markCopied("key");
+                })
                 .catch(() => {});
             }}
-            title="Copy the burner secret key"
+            title="Copy the burner base58 secret key"
           >
-            {copiedLabel === "key" ? "Key copied" : "Copy key"}
+            {copiedLabel === "key" ? "Key copied ✓" : "Copy key"}
           </button>
           {address && (
             <button
@@ -349,105 +428,175 @@ export default function WalletBar({
               onClick={() => {
                 const key = exportKey();
                 if (!key || addressFromSecret(key) !== address) {
-                  setDownloadRequestedFor(null);
-                  setBackupSavedFor(null);
-                  setBackupError(
+                  setActionErr(
                     "Stored wallet changed in another tab — wait for the displayed address to update, then retry.",
                   );
                   return;
                 }
                 if (downloadBurnerBackup(address, key)) {
-                  setBackupError(null);
-                  setDownloadRequestedFor(address);
+                  setActionErr(null);
+                  setActionNotice(`Saved backup file oddsay-burner-${address.slice(0, 8)}.json.`);
                 } else {
-                  setDownloadRequestedFor(null);
-                  setBackupSavedFor(null);
-                  setBackupError("Could not trigger key file download in this browser.");
+                  setActionErr("Could not trigger key file download in this browser.");
                 }
               }}
-              title="Download a JSON backup of the burner key file before replacing"
+              title="Download a JSON backup of the burner key file"
             >
               Download key
             </button>
           )}
-          {confirmReset ? (
-            <button
-              type="button"
-              className="danger ghost"
-              disabled={
-                resetDisabled ||
-                !address ||
-                downloadRequestedFor !== address ||
-                backupSavedFor !== address
-              }
-              onClick={() => {
-                setConfirmReset(false);
-                void onReset();
-              }}
-            >
-              Confirm new wallet
-            </button>
-          ) : (
+          {onImportKey && (
             <button
               type="button"
               className="ghost"
-              disabled={resetDisabled}
-              onClick={() => setConfirmReset(true)}
+              disabled={restoreDisabled}
+              onClick={() => {
+                setActionErr(null);
+                setConfirmReset(false);
+                setImportOpen((v) => !v);
+              }}
+              title="Import an existing base58 secret key into this browser"
             >
-              New wallet
+              {importOpen ? "Close import" : "Import key"}
             </button>
           )}
+          <button
+            type="button"
+            className="ghost"
+            disabled={resetDisabled}
+            onClick={() => {
+              setActionErr(null);
+              setImportOpen(false);
+              setConfirmReset((v) => !v);
+            }}
+            title="Archive the current burner key automatically and create a new devnet burner"
+          >
+            {confirmReset ? "Cancel new" : "New wallet"}
+          </button>
         </div>
       </div>
-      {(confirmReset ||
-        backupError ||
+
+      {confirmReset && address && (
+        <div className="wallet-confirm-bar">
+          <span className="fine">
+            Archive <strong>{shortAddress(address)}</strong> in this browser and generate a fresh
+            devnet wallet?
+          </span>
+          <div className="wallet-confirm-actions">
+            <button
+              type="button"
+              className="ghost accent-pill"
+              disabled={resetDisabled}
+              onClick={() => {
+                setConfirmReset(false);
+                setActionErr(null);
+                void Promise.resolve(onReset()).then(() => {
+                  setActionNotice(
+                    "Previous key archived — fresh burner created & funding started.",
+                  );
+                });
+              }}
+            >
+              Confirm &amp; create
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                const key = exportKey();
+                if (key && downloadBurnerBackup(address, key)) {
+                  setActionNotice(`Saved backup oddsay-burner-${address.slice(0, 8)}.json.`);
+                }
+              }}
+            >
+              Download JSON
+            </button>
+            <button type="button" className="ghost" onClick={() => setConfirmReset(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {importOpen && onImportKey && (
+        <form
+          className="wallet-confirm-bar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = importInput.trim();
+            const derived = addressFromSecret(trimmed);
+            if (!derived) {
+              setActionErr("Invalid base58 secret key — paste an exported Solana secret key.");
+              return;
+            }
+            setActionErr(null);
+            Promise.resolve(onImportKey(trimmed))
+              .then(() => {
+                setImportOpen(false);
+                setImportInput("");
+                setActionNotice(`Imported wallet ${shortAddress(derived)}.`);
+              })
+              .catch((err) => setActionErr(err instanceof Error ? err.message : String(err)));
+          }}
+        >
+          <input
+            type="password"
+            className="wallet-import-input"
+            aria-label="Paste base58 burner secret key"
+            placeholder="Paste exported base58 devnet secret key…"
+            value={importInput}
+            onChange={(e) => setImportInput(e.target.value)}
+          />
+          <div className="wallet-confirm-actions">
+            <button type="submit" className="ghost accent-pill" disabled={restoreDisabled}>
+              Import wallet
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => {
+                setImportOpen(false);
+                setImportInput("");
+                setActionErr(null);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {(actionNotice ||
+        actionErr ||
         resetError ||
         unclassifiedTokenCount > 0 ||
         (status === "error" && address) ||
-        (status === "ready" && sol !== null && sol < 0.001)) && (
+        (status === "ready" && needsSol)) && (
         <div className="wallet-foot">
-          {confirmReset && address && downloadRequestedFor !== address && (
-            <p className="wallet-note-pill">
-              Download the key file first to enable wallet replacement. The current key is archived
-              in this browser before switching.
-            </p>
-          )}
-          {confirmReset && address && downloadRequestedFor === address && (
-            <label className="backup-gate-label">
-              <input
-                type="checkbox"
-                checked={backupSavedFor === address}
-                onChange={(e) => setBackupSavedFor(e.target.checked ? address : null)}
-              />{" "}
-              I saved the downloaded backup file for {shortAddress(address)}.
-            </label>
-          )}
-          {backupError && <p className="error-text">{backupError}</p>}
+          {actionNotice && <p className="wallet-note-pill ok-pill">{actionNotice}</p>}
+          {actionErr && <p className="error-text">{actionErr}</p>}
           {resetError && <p className="error-text">{resetError}</p>}
           {unclassifiedTokenCount > 0 && (
             <p className="wallet-note-pill">
-              Wallet holds {unclassifiedTokenCount} unclassified SPL token account(s). Download a
-              backup file before switching to keep access.
+              Wallet holds {unclassifiedTokenCount} unclassified SPL token account(s) — archived
+              automatically if you replace the wallet.
             </p>
           )}
-          {status === "error" && address && (
+          {(status === "error" || needsSol) && address && (
             <p className="wallet-note-pill">
-              Devnet faucet partial/cooldown — keep or back up key before replacing; top up devnet
-              SOL via faucet.solana.com if needed.
-            </p>
-          )}
-          {status === "ready" && sol !== null && sol < 0.001 && (
-            <p className="wallet-note-pill">
-              Faucet devnet SOL reserve was empty (0 SOL). Trades need tiny devnet SOL gas — reload
-              to retry or drip at faucet.solana.com.
+              Devnet trades need SOL gas — click <strong>Airdrop devSOL</strong> or drip at{" "}
+              <a href="https://faucet.solana.com/" target="_blank" rel="noreferrer noopener">
+                faucet.solana.com ↗
+              </a>{" "}
+              for <code>{shortAddress(address)}</code>, then click Refresh.
             </p>
           )}
         </div>
       )}
       <div className="wallet-meta-row">
         <span className="fine">
-          Instant devnet burner (localStorage) · No extension needed · Or click Connect Wallet to
-          use Solflare / Phantom.
+          Instant devnet burner (localStorage) · Every old key auto-archives on replacement · Or
+          click Connect Wallet to use Solflare / Phantom.
         </span>
       </div>
       {archivedKeys.length > 0 && (
@@ -480,7 +629,13 @@ export default function WalletBar({
                   <button
                     type="button"
                     className="ghost"
-                    onClick={() => downloadBurnerBackup(entry.address, entry.secretKey)}
+                    onClick={() => {
+                      if (downloadBurnerBackup(entry.address, entry.secretKey)) {
+                        setActionNotice(
+                          `Saved backup oddsay-burner-${entry.address.slice(0, 8)}.json.`,
+                        );
+                      }
+                    }}
                   >
                     Download JSON
                   </button>

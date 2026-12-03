@@ -605,6 +605,7 @@ export default function TradeApp() {
     status,
     refresh: refreshWallet,
     switchToBurner,
+    importBurnerKey,
     resetBurnerWallet,
     restoreBurnerArchived,
     burner,
@@ -1629,6 +1630,21 @@ export default function TradeApp() {
     [runLockedWalletSwitch, switchToBurner, restoreBurnerArchived],
   );
 
+  const importSecretWallet = useCallback(
+    (secret: string) =>
+      runLockedWalletSwitch(
+        "import wallet",
+        () => {
+          switchToBurner();
+          importBurnerKey(secret);
+        },
+        {
+          allowPositions: true,
+        },
+      ),
+    [runLockedWalletSwitch, switchToBurner, importBurnerKey],
+  );
+
   const onPrefill = useCallback(
     (p: ShieldPrefill) => {
       if (!publicKey) return;
@@ -1902,6 +1918,7 @@ export default function TradeApp() {
               sol={session.balances?.sol ?? null}
               usdc={session.balances?.usdc ?? null}
               onRefresh={session.mode === "external" ? session.refresh : session.retryOrDrip}
+              onAirdropSol={session.airdropSol}
               onOpenConnect={() => {
                 session.refreshDiscovered();
                 session.setPickerOpen(true);
@@ -1917,6 +1934,7 @@ export default function TradeApp() {
                 uncertainTx !== null
               }
               onReset={resetWallet}
+              onImportKey={importSecretWallet}
               exportKey={burner.exportKey}
               archivedKeys={burner.archivedKeys}
               onRestoreArchived={restoreArchivedWallet}
@@ -1929,16 +1947,14 @@ export default function TradeApp() {
                 reconciliationPending ||
                 uncertainTx !== null ||
                 claimable.length > 0 ||
-                hasHeldPositions ||
-                claimScanState !== "ok"
+                hasHeldPositions
               }
               restoreDisabled={
                 buyBusy !== null ||
                 claimBusy !== null ||
                 resetBusy ||
                 reconciliationPending ||
-                uncertainTx !== null ||
-                claimScanState !== "ok"
+                uncertainTx !== null
               }
             />
 
