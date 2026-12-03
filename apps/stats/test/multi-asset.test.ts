@@ -129,6 +129,9 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
       lookupProof(index, "BTC/USD", "unknown-round", closeTs)?.closePrice,
       "90000.00000000",
     );
+    // A same-start lab round with a different close window must not inherit the 15m proof.
+    assert.equal(lookupProof(index, "SOL/USD", roundId, closeTs + 1), null);
+    assert.equal(lookupProof(index, "BTC/USD", roundId, closeTs + 1), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
