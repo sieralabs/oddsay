@@ -259,24 +259,38 @@ export async function POST(req: Request) {
 
     const connection = new Connection(url, "confirmed");
 
-    if (!(await isDevnetCluster(connection))) {
+    // Pre-send phase: a failure here proves no transfer was attempted, so it
+    // surfaces as a fallback-safe 503 rather than the unresolved-outcome 502.
+    let balance: number;
+    try {
+      if (!(await isDevnetCluster(connection))) {
+        return NextResponse.json(
+          { error: "starter sol rpc is not a devnet endpoint" },
+          { status: 503 },
+        );
+      }
+
+      // Every check that can fail before any transfer is sent runs before the
+      // quota reservation, so a failed pre-check never consumes a grant.
+      const sponsorBalance = await connection.getBalance(sponsor.publicKey);
+      if (sponsorBalance < STARTER_LAMPORTS + 10_000) {
+        return NextResponse.json(
+          { error: "starter sol sponsor is out of funds" },
+          { status: 503, headers: { "Retry-After": "3600" } },
+        );
+      }
+
+      balance = await connection.getBalance(target);
+    } catch (rpcError) {
+      const detail = redact(rpcError instanceof Error ? rpcError.message : String(rpcError), [
+        secret,
+        secretKeyB58,
+      ]);
       return NextResponse.json(
-        { error: "starter sol rpc is not a devnet endpoint" },
-        { status: 503 },
+        { error: `starter sol rpc unavailable (${detail.slice(0, 120)})` },
+        { status: 503, headers: { "Retry-After": "60" } },
       );
     }
-
-    // Every check that can fail before any transfer is sent runs before the
-    // quota reservation, so a failed pre-check never consumes a grant.
-    const sponsorBalance = await connection.getBalance(sponsor.publicKey);
-    if (sponsorBalance < STARTER_LAMPORTS + 10_000) {
-      return NextResponse.json(
-        { error: "starter sol sponsor is out of funds" },
-        { status: 503, headers: { "Retry-After": "3600" } },
-      );
-    }
-
-    const balance = await connection.getBalance(target);
     if (balance / LAMPORTS_PER_SOL >= SUFFICIENT_SOL) {
       return NextResponse.json({ funded: false, skipped: "sufficient_balance" });
     }
