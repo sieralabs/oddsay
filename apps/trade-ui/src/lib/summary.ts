@@ -261,8 +261,13 @@ async function collectFacts(
     loadStats(fetchImpl, env),
   ]);
 
-  const roundsPayload =
+  const roundsPayloadRaw =
     roundsResult.status === "fulfilled" ? asRoundsResponse(roundsResult.value) : null;
+  const roundsPayload =
+    roundsPayloadRaw &&
+    (roundsPayloadRaw.pair === pair || (pair === "SOL/USD" && roundsPayloadRaw.pair === undefined))
+      ? roundsPayloadRaw
+      : null;
   const rounds = roundsPayload?.rounds ?? [];
   const nowSecs = Math.floor(now / 1000);
   const active =
@@ -272,7 +277,11 @@ async function collectFacts(
   const settled = lastResolved(rounds, pair);
 
   let spot: SummaryFactView["spot"] = null;
-  if (spotResult.status === "fulfilled" && isObj(spotResult.value)) {
+  const spotPairMatches =
+    spotResult.status === "fulfilled" &&
+    isObj(spotResult.value) &&
+    (spotResult.value.pair === pair || (pair === "SOL/USD" && spotResult.value.pair === undefined));
+  if (spotPairMatches && spotResult.status === "fulfilled" && isObj(spotResult.value)) {
     const price = num(spotResult.value.price);
     const publishTime = num(spotResult.value.publishTime);
     if (price !== null && publishTime !== null) {

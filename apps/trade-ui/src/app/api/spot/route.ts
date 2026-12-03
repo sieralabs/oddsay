@@ -104,13 +104,16 @@ async function rpcJson(payload: string): Promise<unknown> {
       signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
     });
   let res: Response;
+  let usedPublicFallback = isPublicFallback;
   try {
     res = await request(url, headers);
   } catch (e) {
     if (isPublicFallback) throw e;
+    usedPublicFallback = true;
     res = await request(PUBLIC_DEVNET_RPC, {});
   }
-  if (!res.ok && !isPublicFallback) {
+  if (!res.ok && !usedPublicFallback) {
+    usedPublicFallback = true;
     res = await request(PUBLIC_DEVNET_RPC, {});
   }
   if (!res.ok) throw new Error(`RPC ${res.status}`);
@@ -195,6 +198,7 @@ async function fetchAllSpots(): Promise<Record<SupportedPair, SpotEntry>> {
       } catch {
         batchTransportFailed = true;
       }
+      if (batchTransportFailed) throw new Error("Pyth batch account transport failed");
       const entries = TRADE_PAIRS.map((baseCfg) => {
         const cfg = runtimePairConfig(baseCfg);
         if (!cfg.available || batchTransportFailed) return [cfg.pair, spotError(cfg.pair)] as const;
@@ -264,7 +268,7 @@ export async function GET(req: Request) {
     // paused state without browser network-error noise.
     return NextResponse.json(
       { ...spotError(pair) },
-      { status: 200, headers: { "cache-control": "no-store" } },
+      { status: pairParam === null ? 503 : 200, headers: { "cache-control": "no-store" } },
     );
   }
 }

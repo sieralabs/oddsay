@@ -129,7 +129,9 @@ export default function ClaimPanel({
                           spotPrice !== null &&
                           !spotIsLive &&
                           roundStrike !== undefined && (
-                            <span className="badge sim">ORACLE STALE</span>
+                            <span className="badge sim" role="status" aria-live="polite">
+                              ORACLE STALE
+                            </span>
                           )}
                       </div>
                       <div className="muted">
