@@ -226,7 +226,7 @@ function makeAdapter(p: any, pubkey: PublicKey, onDisconnect: () => void): Injec
           method: "solana_signTransaction",
           params: { transaction: serializeForWallet(tx) },
         },
-        SOLANA_DEVNET_CAIP2,
+        SOLANA_DEVNET_CAIP2_SHORT,
       )) as { signature?: string; transaction?: string } | string;
       // Wallets diverge here: most return the signed transaction base64 in
       // `transaction`; some return only `{ signature }`; a few return a bare
