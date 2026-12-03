@@ -252,12 +252,47 @@ export async function fundBurner(connection: Connection, owner: PublicKey): Prom
   }
 }
 
+/**
+ * Ask the server-side starter-sol sponsor for micro gas first; fall back to
+ * the public devnet RPC airdrop only when the sponsor cannot serve (offline,
+ * rate-limited, or unreachable). The sponsor endpoint exists because the
+ * public airdrop is frequently closed/limited (410/429).
+ */
+async function requestStarterSol(owner: PublicKey): Promise<FundResult | "unavailable"> {
+  try {
+    const res = await fetch("/api/starter-sol", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ wallet: owner.toBase58() }),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      funded?: boolean;
+      signature?: string;
+      amountSol?: number;
+      skipped?: string;
+      error?: string;
+    };
+    if (res.ok && body.funded && typeof body.signature === "string") {
+      return { funded: true, signature: body.signature, usdc: 0, sol: body.amountSol ?? 0 };
+    }
+    if (res.ok && body.skipped === "sufficient_balance") {
+      // Not an error worth surfacing: the wallet simply does not need gas.
+      return { funded: false, reason: "devnet SOL balance already sufficient" };
+    }
+    return "unavailable";
+  } catch {
+    return "unavailable";
+  }
+}
+
 /** Ask Solana public devnet RPC directly for gas SOL when pm-AMM faucet reserve is dry. */
 export async function requestDevnetSol(
   connection: Connection,
   owner: PublicKey,
   solAmount = 0.05,
 ): Promise<FundResult> {
+  const starter = await requestStarterSol(owner);
+  if (starter !== "unavailable") return starter;
   try {
     const airdropConn = new Connection(DEVNET.rpc, "confirmed");
     const sig = await airdropConn.requestAirdrop(owner, Math.round(solAmount * LAMPORTS_PER_SOL));
