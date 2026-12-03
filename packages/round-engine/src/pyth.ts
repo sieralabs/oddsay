@@ -300,11 +300,9 @@ export class PythDevnetSource {
     // Archival fallback: when newest-first account history has advanced past
     // the scan bound, inspect the exact recorded slot locally. A null block is
     // an availability gap, not proof that the write never existed.
-    const block = await this.connection.getParsedBlock(evidence.postedSlot, {
-      commitment: "confirmed",
-      maxSupportedTransactionVersion: 1,
-    });
-    if (!block || !Array.isArray(block.transactions)) return { state: "inconclusive" };
+    const transactions = await this.exactSlotBlockTransactions(evidence.postedSlot);
+    if (!transactions) return { state: "inconclusive" };
+    const block = { transactions };
     for (const entry of block.transactions) {
       const shaped = entry as unknown as ParsedTxLike & {
         transaction: ParsedTxLike["transaction"] & { signatures?: string[] };
@@ -319,6 +317,49 @@ export class PythDevnetSource {
       }
     }
     return { state: "missing" };
+  }
+
+  /**
+   * Transactions of the exact slot, decoded as jsonParsed. Uses the raw
+   * JSON-RPC method through the connection transport: the web3.js struct
+   * validator for getBlock/getParsedBlock only accepts transaction versions
+   * of legacy or 0 and throws on the version-1 transactions devnet now
+   * produces, even though the verification only needs instruction and meta
+   * shape. The raw call keeps the connection auth/fallback middleware and
+   * imposes no version opinion. Returns undefined when the block is
+   * unavailable (an availability gap, not a negative proof).
+   */
+  private async exactSlotBlockTransactions(slot: number): Promise<unknown[] | undefined> {
+    const rpcRequest = (this.connection as { _rpcRequest?: unknown })._rpcRequest;
+    if (typeof rpcRequest === "function") {
+      const body = await (
+        rpcRequest as (
+          method: string,
+          args: unknown[],
+        ) => Promise<{ result?: { transactions?: unknown[] } | null; error?: unknown }>
+      ).call(this.connection, "getBlock", [
+        slot,
+        {
+          encoding: "jsonParsed",
+          transactionDetails: "full",
+          rewards: false,
+          commitment: "confirmed",
+          maxSupportedTransactionVersion: 1,
+        },
+      ]);
+      if (body?.error) return undefined;
+      const result = body?.result;
+      if (!result || !Array.isArray(result.transactions)) return undefined;
+      return result.transactions;
+    }
+    // Test seam / plain-object connections without a transport: the web3.js
+    // validator path is acceptable where version-1 blocks never appear.
+    const parsed = await this.connection.getParsedBlock(slot, {
+      commitment: "confirmed",
+      maxSupportedTransactionVersion: 1,
+    });
+    if (!parsed || !Array.isArray(parsed.transactions)) return undefined;
+    return parsed.transactions as unknown[];
   }
 
   /** Compatibility wrapper for callers that only need the verified write. */
