@@ -1,0 +1,24 @@
+{
+  "schema": "oddsay-history-archive-v1",
+  "roundId": 1995844,
+  "reason": "routine-save",
+  "archivedAt": 1796293330755,
+  "entries": [
+    {
+      "ts": 1796293321079,
+      "event": "history-truncated",
+      "detail": "dropped 2 oldest history entries after cap 100",
+      "prevHash": "",
+      "hash": "13b651f471d3cc3dc46b2c548ba41f1bd282f887fabc01a6e69aa31981948d58"
+    },
+    {
+      "ts": 1796286789765,
+      "event": "error",
+      "detail": "429 Too Many Requests: max usage reached",
+      "prevHash": "7ac995c8a01d0c619e9761e1dab316e63db7baa475c48ded7759d37e18116297",
+      "hash": "d36abf620f611755e34a7e3520dd5ddc735894970121f76353ea6017f4ea728f",
+      "count": 194,
+      "lastAt": 1796292455515
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "schema": "oddsay-history-archive-v1",
+  "roundId": 1995830,
+  "reason": "routine-save",
+  "archivedAt": 1796293812642,
+  "entries": [
+    {
+      "ts": 1796293803187,
+      "event": "history-truncated",
+      "detail": "dropped 2 oldest history entries after cap 100",
+      "prevHash": "",
+      "hash": "72b69bd440f4450fa911097bf0f27bfad4116c7b254f6a19e4a0860cca72d6fa"
+    },
+    {
+      "ts": 1796292948542,
+      "event": "error",
+      "detail": "429 Too Many Requests:  {\"jsonrpc\":\"2.0\",\"error\":{\"code\": 429, \"message\":\"Too many requests for a specific RPC call\"}, \"id\": \"2b8e381f-2e3f-4990-bd2e-3d158c0405ca\" } \r\n",
+      "prevHash": "68f3fb298479a98421a5bb9cbd9d3d220cadd4bf11e1db52796d795eabb7ace9",
+      "hash": "3584dd1a422d0c39519e611604d9c152feb6017b482dedc930b4ad328a2afa83"
+    }
+  ]
+}

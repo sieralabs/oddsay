@@ -1,0 +1,22 @@
+{
+  "schema": "oddsay-history-archive-v1",
+  "roundId": 1995830,
+  "reason": "routine-save",
+  "archivedAt": 1796293338883,
+  "entries": [
+    {
+      "ts": 1796293329970,
+      "event": "history-truncated",
+      "detail": "dropped 2 oldest history entries after cap 100",
+      "prevHash": "",
+      "hash": "b7809cfa58c02715fd46b1ba0c5ee17185b77c370a97683b7c14d8057e98c386"
+    },
+    {
+      "ts": 1796292476512,
+      "event": "error",
+      "detail": "open oracle write proof verification failed: 429 Too Many Requests:  {\"jsonrpc\":\"2.0\",\"error\":{\"code\": 429, \"message\":\"Too many requests for a specific RPC call\"}, \"id\": \"a41a7ff7-29d0-44f2-9425-6fbca4ac827a\" } \r\n; refusing to sign resolution",
+      "prevHash": "a5bc407dc4b6b4f5ff4b6079f23ca3312f6618141f5cd1a338c75870129c5dd5",
+      "hash": "0d3d86c975312b70a8006f3c9f17c1d575946e78696338ca0f5c0b190b2d87de"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "oddsay-history-archive-v1",
+  "roundId": 1995877,
+  "reason": "routine-save",
+  "archivedAt": 1796293357865,
+  "entries": [
+    {
+      "ts": 1796289332945,
+      "event": "error",
+      "detail": "429 Too Many Requests: max usage reached",
+      "prevHash": "0bcf737ba9f60468ca1842154723f712cdb583cf760e8941d7a48133650a8528",
+      "hash": "fbb67c6b8a9632687c928551f85cebe60505e47347fd46d766682d9d9d812d1d",
+      "count": 107,
+      "lastAt": 1796292455564
+    },
+    {
+      "ts": 1796292468589,
+      "event": "error",
+      "detail": "429 Too Many Requests:  {\"jsonrpc\":\"2.0\",\"error\":{\"code\": 429, \"message\":\"Connection rate limits exceeded\"}, \"id\": \"a6b23a72-55de-4b02-aa8b-dd15f24d72dc\" } \r\n",
+      "prevHash": "fbb67c6b8a9632687c928551f85cebe60505e47347fd46d766682d9d9d812d1d",
+      "hash": "638cb8d804a71d61d50c4031a3a6641201603fcc78c6e4bfbda1829afbef2ff7"
+    }
+  ]
+}

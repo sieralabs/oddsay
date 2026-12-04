@@ -72,8 +72,6 @@ export default function MobileTabBar() {
           </Link>
           <a
             href="https://oddsay-stats.sieralabs.com/"
-            target="_blank"
-            rel="noreferrer noopener"
             onClick={() => setMoreOpen(false)}
             className="mobile-sheet-item"
           >
@@ -131,8 +129,6 @@ export default function MobileTabBar() {
           <li className="mobile-tab-cell">
             <a
               href="https://oddsay-stats.sieralabs.com/"
-              target="_blank"
-              rel="noreferrer noopener"
               className="mobile-tab-btn"
             >
               <svg viewBox="0 0 24 24" className="mobile-tab-icon" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
