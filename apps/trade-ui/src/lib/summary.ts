@@ -4,7 +4,7 @@
  * never exposed through NEXT_PUBLIC_* or sent to the browser.
  */
 import { createHash } from "node:crypto";
-import { lastResolved, type ReplayRound, type RoundsResponse } from "./replay";
+import { evidenceMatchesPair, lastResolved, type ReplayRound, type RoundsResponse } from "./replay";
 import { normalizePairParam, pairConfig, pairForMarketId, type SupportedPair } from "./pairs";
 
 export const SUMMARY_CACHE_TTL_MS = 75_000;
@@ -274,10 +274,19 @@ async function collectFacts(
     return pair === "SOL/USD";
   });
   const nowSecs = Math.floor(now / 1000);
-  const active =
+  const activeCandidate =
     rounds.find((r) => r.status === "open" && r.endTs > nowSecs) ??
     rounds.find((r) => r.endTs > nowSecs) ??
     null;
+  // The active row controls the strike compared against the selected pair's
+  // spot. Even after pair/market namespace filtering, do not trust a strike
+  // whose open evidence belongs to a different Pyth feed during mixed rollout.
+  const active = activeCandidate
+    ? {
+        ...activeCandidate,
+        open: evidenceMatchesPair(activeCandidate.open, pair) ? activeCandidate.open : undefined,
+      }
+    : null;
   const settled = lastResolved(rounds, pair);
 
   let spot: SummaryFactView["spot"] = null;

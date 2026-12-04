@@ -427,7 +427,8 @@ test("oracle pause, direct-link pair binding, and shared rounds loading are enfo
   assert.match(spotRoute, /getMultipleAccounts/);
   assert.match(spotRoute, /fetchAllSpots/);
   assert.match(spotRoute, /excludeParam/);
-  assert.match(spotRoute, /cachedSpot\.set\(cfg\.pair/);
+  assert.match(spotRoute, /const all = await fetchAllSpots\(\)/);
+  assert.equal(spotRoute.includes("rpcAccountInfo"), false);
   assert.match(tradeApp, /exclude=\$\{encodeURIComponent\(selectedPair\)\}/);
   assert.match(tradeApp, /pair === selectedPair\) continue/);
   assert.match(spotRoute, /generatedAt: Date\.now\(\)/);
@@ -761,6 +762,31 @@ test("summary parses mocked Muse Spark response and coalesces/caches repeat view
   assert.equal(c.cached, true);
   assert.equal(metaCalls, 1);
   assert.equal(JSON.stringify(c).includes("test-meta-key"), false);
+});
+
+test("summary omits an active strike when open evidence is from another pair feed", async () => {
+  resetSummaryCacheForTest();
+  const { fetchImpl: inner } = summaryFetchFixture({
+    metaImpl: async () => Response.json({ choices: [] }),
+  });
+  const fetchImpl = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/api/rounds?")) {
+      const payload = summaryRoundFixture();
+      payload.rounds[0].open.feedId = pairConfig("BTC/USD").feedId;
+      return Response.json(payload);
+    }
+    return inner(url, init);
+  };
+  const body = await getMarketSummary({
+    origin: "http://summary.test",
+    env: { META_MODEL_API_KEY: "", META_MODEL_ID: "muse-spark-1.3-contributor" },
+    fetchImpl,
+    now: 1_800_000_100_000,
+  });
+  assert.equal(body.facts.activeRound?.roundId, 1_800_000_000 / 900);
+  assert.equal(body.facts.activeRound?.strike, null);
+  assert.equal(body.facts.strikeVsSpot, null);
 });
 
 test("summary upstream errors are redacted and degrade to deterministic fallback", async () => {
