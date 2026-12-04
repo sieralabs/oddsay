@@ -76,6 +76,7 @@ const TRADED_KEY = "oddsay-traded-markets";
 const UNCERTAIN_TX_KEY = "oddsay-uncertain-transaction";
 const RECOVERY_OUTCOME_KEY = "oddsay-recovery-outcome";
 const POLL_MS = 15_000;
+const ORACLE_RECHECK_TIMEOUT_MS = 12_000;
 const UNSIGNED_RECOVERY_WAIT_MS = 5 * 60_000;
 const MAX_HISTORY_PAGES = 20;
 const BLOCK_TIME_SKEW_MS = 60_000;
@@ -857,7 +858,7 @@ export default function TradeApp() {
       try {
         const r = await fetch(`/api/spot?pair=${encodeURIComponent(pair)}&fresh=1`, {
           cache: "no-store",
-          signal: AbortSignal.timeout(7_000),
+          signal: AbortSignal.timeout(ORACLE_RECHECK_TIMEOUT_MS),
         });
         const data = (await r.json().catch(() => null)) as
           | (PythSpot & { status?: "live" | "stale" | "unavailable" })

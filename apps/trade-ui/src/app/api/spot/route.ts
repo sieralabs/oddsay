@@ -20,7 +20,9 @@ export const runtime = "nodejs";
 
 const PRICE_UPDATE_V2_DISC = "22f123639d7ef4cd";
 const CACHE_MS = 3_000;
+const FRESH_CACHE_MS = 1_000;
 const RPC_TIMEOUT_MS = 5_000;
+const SPOT_FAILURE_COOLDOWN_MS = 3_000;
 const BATCH_FAILURE_COOLDOWN_MS = 3_000;
 
 export interface SpotResponse {
@@ -172,10 +174,23 @@ async function fetchSpot(
   options: { fresh?: boolean } = {},
 ): Promise<SpotResponse> {
   if (!cfg.available) throw new Error(`${cfg.pair} oracle unavailable on devnet`);
+  const now = Date.now();
   const hit = cachedSpot.get(cfg.pair);
-  if (!options.fresh && hit && hit.expiresAt > Date.now()) return hit.data;
+  if (!options.fresh && hit && hit.expiresAt > now) return hit.data;
+  const failureAt = spotFailureAt.get(cfg.pair) ?? 0;
+  if (
+    options.fresh &&
+    hit &&
+    now - hit.data.generatedAt < FRESH_CACHE_MS &&
+    hit.data.generatedAt > failureAt
+  ) {
+    return hit.data;
+  }
   let promise = inflightSpot.get(cfg.pair);
   if (!promise) {
+    if (now - failureAt < SPOT_FAILURE_COOLDOWN_MS) {
+      throw new Error(`${cfg.pair} oracle read cooldown`);
+    }
     promise = rpcAccountInfo(runtimePairConfig(cfg).pythAccount)
       .then((encoded) => {
         const data = decodePythAccount(encoded, runtimePairConfig(cfg));

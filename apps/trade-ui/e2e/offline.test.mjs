@@ -433,12 +433,17 @@ test("oracle pause, direct-link pair binding, and shared rounds loading are enfo
   assert.match(spotRoute, /pendingSingles/);
   assert.match(spotRoute, /const key = "all"/);
   assert.match(spotRoute, /spotFailureAt/);
+  assert.match(spotRoute, /FRESH_CACHE_MS = 1_000/);
+  assert.match(spotRoute, /SPOT_FAILURE_COOLDOWN_MS = 3_000/);
+  assert.match(spotRoute, /oracle read cooldown/);
+  assert.match(spotRoute, /now - hit\.data\.generatedAt < FRESH_CACHE_MS/);
   assert.match(tradeApp, /oracleAdmissionByPairRef/);
   assert.match(tradeApp, /acceptAdmissionSpotObservation/);
   assert.match(tradeApp, /buyOraclePair/);
   assert.match(tradeApp, /recheckOracleAdmission\(oraclePair\)/);
   assert.match(tradeApp, /fresh=1/);
-  assert.match(tradeApp, /AbortSignal\.timeout\(7_000\)/);
+  assert.match(tradeApp, /AbortSignal\.timeout\(ORACLE_RECHECK_TIMEOUT_MS\)/);
+  assert.match(tradeApp, /ORACLE_RECHECK_TIMEOUT_MS = 12_000/);
   assert.match(tradeApp, /watermarkAtStart/);
   assert.match(tradeApp, /Math\.min\(configuredBudget, 120\)/);
   assert.match(tradeApp, /exclude=\$\{encodeURIComponent\(selectedPair\)\}/);
