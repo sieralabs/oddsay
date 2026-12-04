@@ -74,6 +74,8 @@ export interface RoundView {
   startTs: number;
   endTs: number;
   status: "live" | "pending" | "resolved" | "claimed" | "void";
+  /** Operator explanation for an operator-published void, when available. */
+  statusReason?: string | null;
   winner: "UP" | "DOWN" | null;
   resolveTx: string | null;
   claimTx: string | null;

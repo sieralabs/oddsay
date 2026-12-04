@@ -4,13 +4,15 @@
  * Pyth payloads (open at T, close at T+900). Set ODDSAY_PROOF_STORE to the
  * store file path to show per-round Pyth prices on the stats page.
  *
- * Multi-asset indexing is keyed by (pair, close timestamp). Legacy SOL-only
- * records carry no pair field and are indexed as SOL/USD without changing the
- * historical cache or proof-store format.
+ * The reader also accepts the round-engine v2 rounds.json shape
+ * (`{ version: 2, rounds: [...] }`). Multi-asset indexing is keyed by
+ * (pair, close timestamp). Legacy SOL-only records carry no pair field and
+ * are indexed as SOL/USD without changing the historical cache format.
  */
 import { readFile, stat } from "node:fs/promises";
 import { PROOF_STORE_PATH } from "./config";
 import {
+  ASSET_PAIRS,
   normalizeAssetPair,
   pairFromPythFeedId,
   pairKey,
@@ -19,11 +21,24 @@ import {
 } from "./pairs";
 import type { PythView } from "./types";
 
-interface IndexedPythView {
+export interface IndexedPythView {
   view: PythView;
   closeTsUs: number;
+  pair: AssetPair;
+  /** Display round id used by stats markets (normally the ISO open timestamp). */
+  roundId?: string;
+  /** Numeric round-engine id, when the backing record carries one. */
+  numericRoundId?: string;
+  startTs?: number;
+  endTs?: number;
+  marketPda?: string;
+  marketId?: string;
+  status?: string;
+  reason?: string;
+  winner?: "UP" | "DOWN" | null;
   /** Resolve transaction recorded by the proof writer, when already available. */
   resolveTxSignature?: string;
+  claimTxSignature?: string;
 }
 
 export interface ProofIndex {
@@ -38,6 +53,8 @@ export interface ProofIndex {
   byPairRoundId: Map<string, IndexedPythView>;
   /** All rows keyed as `${pair}:${closeTsInMicroseconds}`. */
   byPairCloseTs: Map<string, IndexedPythView>;
+  /** Row metadata in file order, including round-engine void records. */
+  records: IndexedPythView[];
 }
 
 interface DecimalPrice {
@@ -59,53 +76,57 @@ interface ProofRecordLike {
   roundId?: unknown;
   status?: string;
   proofHash?: string | null;
-  market?: { pair?: unknown; assetPair?: unknown };
+  market?: { pair?: unknown; assetPair?: unknown } | unknown;
   resolution?: { resolveTx?: { signature?: unknown } | null };
   rule?: { closeAtUs?: string; pair?: unknown; assetPair?: unknown; feedId?: unknown };
   evidence?: { open?: FeedEvidence | null; close?: FeedEvidence | null };
 }
 
-const NOT_CONFIGURED: ProofIndex = {
+interface EngineEvidenceLike {
+  priceRaw?: unknown;
+  confRaw?: unknown;
+  expo?: unknown;
+  priceDecimal?: unknown;
+  publishTime?: unknown;
+}
+
+interface EngineRoundLike {
+  roundId?: unknown;
+  pair?: unknown;
+  kind?: unknown;
+  T?: unknown;
+  endTs?: unknown;
+  marketId?: unknown;
+  market?: unknown;
+  name?: unknown;
+  status?: unknown;
+  reason?: unknown;
+  winner?: unknown;
+  open?: EngineEvidenceLike | null;
+  close?: EngineEvidenceLike | null;
+  resolveSignature?: unknown;
+  claimSignature?: unknown;
+}
+
+const emptyIndex = (note: string): ProofIndex => ({
   configured: false,
   rounds: 0,
-  note: "No decision-proof store configured (set ODDSAY_PROOF_STORE).",
+  note,
   byCloseTs: new Map(),
   byRoundId: new Map(),
   byPairRoundId: new Map(),
   byPairCloseTs: new Map(),
-};
+  records: [],
+});
 
-const NOT_READABLE: ProofIndex = {
-  configured: false,
-  rounds: 0,
-  note: "Decision-proof store not readable at ODDSAY_PROOF_STORE.",
-  byCloseTs: new Map(),
-  byRoundId: new Map(),
-  byPairRoundId: new Map(),
-  byPairCloseTs: new Map(),
-};
+const NOT_CONFIGURED: ProofIndex = emptyIndex(
+  "No decision-proof store configured (set ODDSAY_PROOF_STORE).",
+);
+const NOT_READABLE: ProofIndex = emptyIndex(
+  "Decision-proof store not readable at ODDSAY_PROOF_STORE.",
+);
 
-let cache: { filePath: string; mtimeMs: number; index: ProofIndex } | null = null;
-
-interface RoundEnginePriceLike {
-  priceDecimal?: string;
-  priceRaw?: string;
-  confRaw?: string;
-  expo?: number;
-  publishTime?: number;
-}
-
-interface RoundEngineRecordLike {
-  roundId?: number;
-  pair?: string;
-  kind?: string;
-  T?: number;
-  endTs?: number;
-  status?: string;
-  resolveSignature?: string;
-  open?: RoundEnginePriceLike | null;
-  close?: RoundEnginePriceLike | null;
-}
+let cache: { path: string; mtimeMs: number; index: ProofIndex } | null = null;
 
 /** Format a Pyth decimal (mantissa/exponent) exactly, e.g. "249.72914999". */
 function formatDecimal(price: DecimalPrice | null | undefined): string | null {
@@ -127,15 +148,28 @@ function usToIso(us: string | undefined): string | null {
   return new Date(Number(us) / 1000).toISOString();
 }
 
+function secsToIso(ts: unknown): string | null {
+  return typeof ts === "number" && Number.isFinite(ts) ? new Date(ts * 1000).toISOString() : null;
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
 function pairOfProof(record: ProofRecordLike): AssetPair | undefined {
   const declared = new Set<AssetPair>();
+  const market = record.market as { pair?: unknown; assetPair?: unknown } | undefined;
   for (const value of [
     record.pair,
     record.assetPair,
     record.rule?.pair,
     record.rule?.assetPair,
-    record.market?.pair,
-    record.market?.assetPair,
+    market?.pair,
+    market?.assetPair,
   ]) {
     if (value !== undefined && value !== null) {
       const pair = normalizeAssetPair(value);
@@ -180,6 +214,85 @@ function pairOfProof(record: ProofRecordLike): AssetPair | undefined {
   return "SOL/USD";
 }
 
+function engineEvidence(evidence: EngineEvidenceLike | null | undefined): {
+  price: string | null;
+  confidence: string | null;
+  feedTime: string | null;
+} {
+  if (!evidence) return { price: null, confidence: null, feedTime: null };
+  const expo = finiteNumber(evidence.expo) ?? 0;
+  const priceRaw = text(evidence.priceRaw);
+  const confRaw = text(evidence.confRaw);
+  return {
+    price:
+      text(evidence.priceDecimal) ??
+      (priceRaw ? formatDecimal({ mantissa: priceRaw, exponent: expo }) : null),
+    confidence: confRaw ? formatDecimal({ mantissa: confRaw, exponent: expo }) : null,
+    feedTime: secsToIso(evidence.publishTime),
+  };
+}
+
+function expectedEngineMarketId(pair: AssetPair, roundId: number): number {
+  const slot = ASSET_PAIRS.indexOf(pair);
+  return slot === 0 ? roundId : slot * 100_000_000 + roundId;
+}
+
+function engineRoundEntry(record: EngineRoundLike): IndexedPythView | null {
+  if (record.kind !== undefined && record.kind !== "round") return null;
+  const numericRoundId = finiteNumber(record.roundId);
+  const startTs = finiteNumber(record.T);
+  const endTs = finiteNumber(record.endTs);
+  const marketId = finiteNumber(record.marketId);
+  if (
+    numericRoundId === undefined ||
+    !Number.isSafeInteger(numericRoundId) ||
+    startTs === undefined ||
+    endTs === undefined ||
+    endTs <= startTs ||
+    marketId === undefined ||
+    !Number.isSafeInteger(marketId)
+  ) {
+    return null;
+  }
+  const pair = record.pair == null ? "SOL/USD" : normalizeAssetPair(record.pair);
+  if (!pair || expectedEngineMarketId(pair, numericRoundId) !== marketId) return null;
+
+  const open = engineEvidence(record.open);
+  const close = engineEvidence(record.close);
+  const status = text(record.status) ?? null;
+  const roundId = new Date(startTs * 1000).toISOString().replace(".000Z", "Z");
+  const view: PythView = {
+    pair,
+    openPrice: open.price,
+    closePrice: close.price,
+    confidence: close.confidence,
+    openFeedTime: open.feedTime,
+    closeFeedTime: close.feedTime,
+    proofStatus: status,
+    proofHash: null,
+  };
+  return {
+    view,
+    closeTsUs: endTs * 1_000_000,
+    pair,
+    roundId,
+    numericRoundId: String(numericRoundId),
+    startTs,
+    endTs,
+    ...(text(record.market) ? { marketPda: text(record.market) } : {}),
+    marketId: String(marketId),
+    ...(status ? { status } : {}),
+    ...(text(record.reason) ? { reason: text(record.reason) } : {}),
+    winner: record.winner === "yes" ? "UP" : record.winner === "no" ? "DOWN" : null,
+    ...(text(record.resolveSignature) ? { resolveTxSignature: text(record.resolveSignature) } : {}),
+    ...(text(record.claimSignature) ? { claimTxSignature: text(record.claimSignature) } : {}),
+  };
+}
+
+function isEngineRound(record: ProofRecordLike | EngineRoundLike): record is EngineRoundLike {
+  return typeof record.roundId === "number" && typeof (record as EngineRoundLike).T === "number";
+}
+
 /** Lookup pair-aware proof evidence, with the legacy SOL timestamp map as a fallback. */
 function proofMatchesMarketWindow(
   indexed: IndexedPythView,
@@ -195,6 +308,31 @@ function proofMatchesMarketWindow(
   return true;
 }
 
+export function lookupProofEntry(
+  index: ProofIndex | null,
+  pair: AssetPair,
+  roundId: string,
+  closeTsUs: number,
+  expectedResolveTx: string | null,
+  allowCloseFallback = true,
+): IndexedPythView | null {
+  if (!index) return null;
+  const canonicalRoundId = splitPairRoundId(roundId).roundId || roundId;
+  const roundMatch =
+    index.byPairRoundId.get(pairKey(pair, canonicalRoundId)) ??
+    (pair === "SOL/USD" ? index.byRoundId.get(canonicalRoundId) : undefined);
+  if (roundMatch && proofMatchesMarketWindow(roundMatch, closeTsUs, expectedResolveTx)) {
+    return roundMatch;
+  }
+  if (!allowCloseFallback) return null;
+  const closeMatch =
+    index.byPairCloseTs.get(pairKey(pair, closeTsUs)) ??
+    (pair === "SOL/USD" ? index.byCloseTs.get(closeTsUs) : undefined);
+  return closeMatch && proofMatchesMarketWindow(closeMatch, closeTsUs, expectedResolveTx)
+    ? closeMatch
+    : null;
+}
+
 export function lookupProof(
   index: ProofIndex | null,
   pair: AssetPair,
@@ -203,95 +341,75 @@ export function lookupProof(
   expectedResolveTx: string | null,
   allowCloseFallback = true,
 ): PythView | null {
-  if (!index) return null;
-  const canonicalRoundId = splitPairRoundId(roundId).roundId || roundId;
-  const roundMatch =
-    index.byPairRoundId.get(pairKey(pair, canonicalRoundId)) ??
-    (pair === "SOL/USD" ? index.byRoundId.get(canonicalRoundId) : undefined);
-  if (roundMatch && proofMatchesMarketWindow(roundMatch, closeTsUs, expectedResolveTx)) {
-    return roundMatch.view;
+  return (
+    lookupProofEntry(index, pair, roundId, closeTsUs, expectedResolveTx, allowCloseFallback)
+      ?.view ?? null
+  );
+}
+
+function indexEntry(
+  indexed: IndexedPythView,
+  maps: Pick<ProofIndex, "byCloseTs" | "byRoundId" | "byPairRoundId" | "byPairCloseTs">,
+  records: IndexedPythView[],
+): void {
+  records.push(indexed);
+  const roundIds = new Set([indexed.roundId, indexed.numericRoundId].filter(Boolean) as string[]);
+  for (const roundId of roundIds) {
+    maps.byPairRoundId.set(pairKey(indexed.pair, roundId), indexed);
+    if (indexed.pair === "SOL/USD") maps.byRoundId.set(roundId, indexed);
   }
-  if (!allowCloseFallback) return null;
-  const closeMatch =
-    index.byPairCloseTs.get(pairKey(pair, closeTsUs)) ??
-    (pair === "SOL/USD" ? index.byCloseTs.get(closeTsUs) : undefined);
-  return closeMatch && proofMatchesMarketWindow(closeMatch, closeTsUs, expectedResolveTx)
-    ? closeMatch.view
-    : null;
+  maps.byPairCloseTs.set(pairKey(indexed.pair, indexed.closeTsUs), indexed);
+  if (indexed.pair === "SOL/USD") maps.byCloseTs.set(indexed.closeTsUs, indexed);
 }
 
 /**
  * Load the proof index. Re-reads the file only when its mtime changed.
  * Returns NOT_CONFIGURED when ODDSAY_PROOF_STORE is unset.
  */
-function toRoundEngineEvidence(ev: RoundEnginePriceLike | null | undefined): FeedEvidence | null {
-  if (!ev || typeof ev.publishTime !== "number") return null;
-  const expo = typeof ev.expo === "number" ? ev.expo : -8;
-  const priceMantissa =
-    typeof ev.priceRaw === "string" && /^-?\d+$/u.test(ev.priceRaw) ? ev.priceRaw : undefined;
-  if (!priceMantissa) return null;
-  const confMantissa =
-    typeof ev.confRaw === "string" && /^\d+$/u.test(ev.confRaw) ? ev.confRaw : "0";
-  const tsUs = String(ev.publishTime * 1_000_000);
-  return {
-    channelTimestampUs: tsUs,
-    feedUpdateTimestampUs: tsUs,
-    price: { mantissa: priceMantissa, exponent: expo },
-    confidence: { mantissa: confMantissa, exponent: expo },
-  };
-}
-
-function normalizeRecords(parsed: unknown): ProofRecordLike[] {
-  if (Array.isArray(parsed)) return parsed as ProofRecordLike[];
-  if (
-    parsed &&
-    typeof parsed === "object" &&
-    Array.isArray((parsed as { rounds?: unknown }).rounds)
-  ) {
-    const out: ProofRecordLike[] = [];
-    for (const rec of (parsed as { rounds: RoundEngineRecordLike[] }).rounds) {
-      if (typeof rec.endTs !== "number" || typeof rec.T !== "number") continue;
-      const isoId = new Date(rec.T * 1000).toISOString().replace(".000Z", "Z");
-      out.push({
-        pair: rec.pair ?? "SOL/USD",
-        roundId: isoId,
-        status: rec.status,
-        rule: { closeAtUs: String(rec.endTs * 1_000_000) },
-        resolution: {
-          resolveTx: rec.resolveSignature ? { signature: rec.resolveSignature } : null,
-        },
-        evidence: {
-          open: toRoundEngineEvidence(rec.open),
-          close: toRoundEngineEvidence(rec.close),
-        },
-      });
-    }
-    return out;
-  }
-  throw new Error("proof store is neither a JSON array nor a round-engine rounds store");
-}
-
 export async function loadProofs(): Promise<ProofIndex> {
   const proofPath = process.env.ODDSAY_PROOF_STORE || PROOF_STORE_PATH;
   if (!proofPath) return NOT_CONFIGURED;
   try {
     const stats = await stat(proofPath);
-    if (cache && cache.filePath === proofPath && cache.mtimeMs === stats.mtimeMs) {
+    if (cache && cache.path === proofPath && cache.mtimeMs === stats.mtimeMs) {
       return cache.index;
     }
-    const raw = normalizeRecords(JSON.parse(await readFile(proofPath, "utf8")));
+    const parsed = JSON.parse(await readFile(proofPath, "utf8")) as unknown;
+    const raw = Array.isArray(parsed)
+      ? parsed
+      : typeof parsed === "object" &&
+          parsed !== null &&
+          Array.isArray((parsed as { rounds?: unknown }).rounds)
+        ? ((parsed as { rounds: unknown[] }).rounds as unknown[])
+        : null;
+    if (!raw) throw new Error("proof store is neither a JSON array nor a rounds.json object");
     const byCloseTs = new Map<number, IndexedPythView>();
     const byRoundId = new Map<string, IndexedPythView>();
     const byPairRoundId = new Map<string, IndexedPythView>();
     const byPairCloseTs = new Map<string, IndexedPythView>();
-    for (const record of raw) {
-      const closeAtUs = record.rule?.closeAtUs;
+    const records: IndexedPythView[] = [];
+    const maps = { byCloseTs, byRoundId, byPairRoundId, byPairCloseTs };
+    let sawEngineRounds = false;
+    for (const value of raw) {
+      if (typeof value !== "object" || value === null) continue;
+      const record = value as ProofRecordLike | EngineRoundLike;
+      if (isEngineRound(record)) {
+        const indexed = engineRoundEntry(record);
+        if (indexed) {
+          sawEngineRounds = true;
+          indexEntry(indexed, maps, records);
+        }
+        continue;
+      }
+
+      const proof = record as ProofRecordLike;
+      const closeAtUs = proof.rule?.closeAtUs;
       if (!closeAtUs || !/^\d+$/u.test(closeAtUs)) continue;
       const closeTs = Number(closeAtUs);
-      const pair = pairOfProof(record);
+      const pair = pairOfProof(proof);
       if (!pair) continue;
-      const open = record.evidence?.open ?? null;
-      const close = record.evidence?.close ?? null;
+      const open = proof.evidence?.open ?? null;
+      const close = proof.evidence?.close ?? null;
       const view: PythView = {
         pair,
         openPrice: formatDecimal(open?.price),
@@ -299,35 +417,37 @@ export async function loadProofs(): Promise<ProofIndex> {
         confidence: formatDecimal(close?.confidence),
         openFeedTime: usToIso(open?.feedUpdateTimestampUs),
         closeFeedTime: usToIso(close?.feedUpdateTimestampUs),
-        proofStatus: record.status ?? null,
-        proofHash: record.proofHash ?? null,
+        proofStatus: proof.status ?? null,
+        proofHash: proof.proofHash ?? null,
       };
-      const resolveTxSignature = record.resolution?.resolveTx?.signature;
+      const resolveTxSignature = proof.resolution?.resolveTx?.signature;
+      const canonicalRoundId = splitPairRoundId(proof.roundId).roundId;
+      const endTs = Math.floor(closeTs / 1_000_000);
       const indexed: IndexedPythView = {
         view,
         closeTsUs: closeTs,
+        pair,
+        ...(canonicalRoundId ? { roundId: canonicalRoundId } : {}),
+        startTs: endTs - 900,
+        endTs,
+        ...(proof.status ? { status: proof.status } : {}),
         ...(typeof resolveTxSignature === "string" && resolveTxSignature
           ? { resolveTxSignature }
           : {}),
       };
-      const canonicalRoundId = splitPairRoundId(record.roundId).roundId;
-      if (canonicalRoundId) {
-        byPairRoundId.set(pairKey(pair, canonicalRoundId), indexed);
-        if (pair === "SOL/USD") byRoundId.set(canonicalRoundId, indexed);
-      }
-      byPairCloseTs.set(pairKey(pair, closeTs), indexed);
-      if (pair === "SOL/USD") byCloseTs.set(closeTs, indexed);
+      indexEntry(indexed, maps, records);
     }
     const index: ProofIndex = {
       configured: true,
-      rounds: Math.max(byPairCloseTs.size, byPairRoundId.size),
-      note: "Decision-proof store loaded.",
+      rounds: byPairCloseTs.size,
+      note: sawEngineRounds ? "Round-engine proof store loaded." : "Decision-proof store loaded.",
       byCloseTs,
       byRoundId,
       byPairRoundId,
       byPairCloseTs,
+      records,
     };
-    cache = { filePath: proofPath, mtimeMs: stats.mtimeMs, index };
+    cache = { path: proofPath, mtimeMs: stats.mtimeMs, index };
     return index;
   } catch {
     return NOT_READABLE;
