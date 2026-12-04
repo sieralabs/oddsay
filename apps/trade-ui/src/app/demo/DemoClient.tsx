@@ -100,7 +100,7 @@ export default function DemoClient() {
           </div>
           <a
             className="ghost"
-            href="/demo/oddsay-demo-en.mp4"
+            href="/api/demo-video"
             download="ODDSAY-Demo-EN.mp4"
             style={{
               padding: "6px 12px",
@@ -124,7 +124,7 @@ export default function DemoClient() {
         >
           <video
             ref={videoRef}
-            src="/demo/oddsay-demo-en.mp4"
+            src="/api/demo-video"
             poster="/demo/oddsay-demo-poster.jpg"
             controls
             playsInline
