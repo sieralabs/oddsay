@@ -2509,11 +2509,13 @@ export default function TradeApp() {
 
             {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
 
-            <MarketSelector
-              selectedPair={selectedPair}
-              onSelectPair={selectPair}
-              availability={pairAvailability}
-            />
+            <div id="market-terminal">
+              <MarketSelector
+                selectedPair={selectedPair}
+                onSelectPair={selectPair}
+                availability={pairAvailability}
+              />
+            </div>
 
             <div className="cockpit">
               <div className="cockpit-main">

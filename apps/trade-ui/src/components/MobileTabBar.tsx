@@ -70,14 +70,14 @@ export default function MobileTabBar() {
             <span className="mobile-sheet-dot" />
             <span>Architecture &amp; Workflow</span>
           </Link>
-          <a
-            href="https://oddsay-stats.sieralabs.com/"
+          <Link
+            href="/stats"
             onClick={() => setMoreOpen(false)}
             className="mobile-sheet-item"
           >
             <span className="mobile-sheet-dot" />
-            <span>Full Devnet Stats Dashboard ↗</span>
-          </a>
+            <span>Full Devnet Stats Dashboard</span>
+          </Link>
         </nav>
       </div>
 
@@ -86,7 +86,7 @@ export default function MobileTabBar() {
           <li className="mobile-tab-cell">
             <button
               type="button"
-              onClick={() => jumpTo("live-desk", "terminal")}
+              onClick={() => jumpTo("market-terminal", "terminal")}
               className={`mobile-tab-btn ${pathname === "/" && activeTab === "terminal" ? "active" : ""}`}
             >
               <svg viewBox="0 0 24 24" className="mobile-tab-icon" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -127,10 +127,10 @@ export default function MobileTabBar() {
           </li>
 
           <li className="mobile-tab-cell">
-            <button
-              type="button"
-              onClick={() => jumpTo("telemetry-stats", "stats")}
-              className={`mobile-tab-btn ${pathname === "/" && activeTab === "stats" ? "active" : ""}`}
+            <Link
+              href="/stats"
+              onClick={() => setMoreOpen(false)}
+              className={`mobile-tab-btn ${pathname === "/stats" ? "active" : ""}`}
             >
               <svg viewBox="0 0 24 24" className="mobile-tab-icon" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="18" y1="20" x2="18" y2="10" />
@@ -138,7 +138,7 @@ export default function MobileTabBar() {
                 <line x1="6" y1="20" x2="6" y2="14" />
               </svg>
               <span>Stats</span>
-            </button>
+            </Link>
           </li>
 
           <li className="mobile-tab-cell">
