@@ -48,7 +48,10 @@ export default function ClaimPanel({
   return (
     <section className="card" aria-label="Claim winnings">
       <div className="card-title">
-        Positions &amp; Claim winnings <span className="badge live">LIVE</span>{" "}
+        Positions &amp; Claim winnings{" "}
+        <span className={`badge ${spotIsLive ? "live" : "net"}`}>
+          {spotIsLive ? "LIVE" : "STANDBY"}
+        </span>{" "}
         <span className="badge net">{selectedPair}</span>
       </div>
       {!hasAnything ? (

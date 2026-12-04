@@ -6,8 +6,10 @@ import type { CohortStats, PairStats, RoundView, Snapshot } from "@/lib/types";
 
 type ClientSnapshot = Snapshot & { pairBreakdownUnavailable?: boolean };
 
+const TRADE_UI_URL = "https://oddsay.sieralabs.com";
 const SOLSCAN_TX = (signature: string) => `https://solscan.io/tx/${signature}?cluster=devnet`;
 const SOLSCAN_ACCOUNT = (address: string) => `https://solscan.io/account/${address}?cluster=devnet`;
+const DEFAULT_VISIBLE_ROUNDS = 40;
 
 function emptyPairTotals(): Record<AssetPair, PairStats> {
   return Object.fromEntries(
@@ -52,7 +54,7 @@ function fmtInt(value: number): string {
 }
 
 function short(signature: string): string {
-  return `${signature.slice(0, 6)}…${signature.slice(-4)}`;
+  return `${signature.slice(0, 5)}…${signature.slice(-4)}`;
 }
 
 function iso(ts: number): string {
@@ -90,7 +92,7 @@ function CohortTable({
         <tbody>
           {rows.map(({ label, cohort }) => (
             <tr key={cohort}>
-              <td className="left">{label}</td>
+              <td className="left text-label">{label}</td>
               <td>{fmtInt(cohorts[cohort].wallets)}</td>
               <td>{fmtInt(cohorts[cohort].swaps)}</td>
               <td>{fmt(cohorts[cohort].volumeMusdc)}</td>
@@ -115,8 +117,8 @@ function PairTable({ pairs }: { pairs: Record<AssetPair, PairStats> }) {
             <th>Swaps</th>
             <th>mUSDC volume</th>
             <th>Fees (mUSDC)</th>
-            <th>Protocol half</th>
-            <th>Creator half</th>
+            <th title="1% fee accrued to the protocol DAO vault">Protocol fee</th>
+            <th title="1% creator fee paid by non-builder wallets">Creator fee</th>
           </tr>
         </thead>
         <tbody>
@@ -138,13 +140,22 @@ function PairTable({ pairs }: { pairs: Record<AssetPair, PairStats> }) {
   );
 }
 
-function RoundTable({ rounds }: { rounds: RoundView[] }) {
+function RoundTable({
+  rounds,
+  showAll,
+  onToggleShowAll,
+}: {
+  rounds: RoundView[];
+  showAll: boolean;
+  onToggleShowAll: () => void;
+}) {
+  const visible = showAll ? rounds : rounds.slice(0, DEFAULT_VISIBLE_ROUNDS);
   return (
     <div className="panel">
       <table>
         <thead>
           <tr>
-            <th className="left">Round</th>
+            <th className="left">Round (UTC)</th>
             <th className="left">Pair</th>
             <th className="left">Status</th>
             <th className="left">Winner</th>
@@ -153,14 +164,14 @@ function RoundTable({ rounds }: { rounds: RoundView[] }) {
             </th>
             <th title="Pyth close price for the round pair at T+900">Close</th>
             <th>Swaps</th>
-            <th>Volume (mUSDC)</th>
+            <th>Volume</th>
             <th className="left">Resolve tx</th>
             <th className="left">Claim tx</th>
             <th className="left">Market</th>
           </tr>
         </thead>
         <tbody>
-          {rounds.map((round) => (
+          {visible.map((round) => (
             <tr key={round.marketPda}>
               <td className="left" title={round.name}>
                 {round.roundId}
@@ -180,12 +191,20 @@ function RoundTable({ rounds }: { rounds: RoundView[] }) {
               </td>
               <td title={round.pyth?.openFeedTime ?? undefined}>
                 {round.pyth?.openPrice ?? (
-                  <span title={round.pyth ? "" : "Pyth evidence not published yet"}>—</span>
+                  <span
+                    title={round.pyth ? "Open price omitted" : "Pyth evidence not published yet"}
+                  >
+                    —
+                  </span>
                 )}
               </td>
               <td title={round.pyth?.closeFeedTime ?? undefined}>
                 {round.pyth?.closePrice ?? (
-                  <span title={round.pyth ? "" : "Pyth evidence not published yet"}>—</span>
+                  <span
+                    title={round.pyth ? "Close price omitted" : "Pyth evidence not published yet"}
+                  >
+                    —
+                  </span>
                 )}
               </td>
               <td>{fmtInt(round.swaps)}</td>
@@ -195,6 +214,8 @@ function RoundTable({ rounds }: { rounds: RoundView[] }) {
                   <a href={SOLSCAN_TX(round.resolveTx)} target="_blank" rel="noreferrer">
                     {short(round.resolveTx)}
                   </a>
+                ) : round.status === "void" ? (
+                  <span style={{ color: "var(--err)" }}>voided</span>
                 ) : round.status === "pending" ? (
                   <span title="Round ended; on-chain resolution is pending">pending</span>
                 ) : (
@@ -219,6 +240,16 @@ function RoundTable({ rounds }: { rounds: RoundView[] }) {
           ))}
         </tbody>
       </table>
+      {rounds.length > DEFAULT_VISIBLE_ROUNDS && (
+        <div className="table-footer-bar">
+          <span>
+            Showing {visible.length} of {rounds.length} matching rounds
+          </span>
+          <button type="button" className="filter-pill" onClick={onToggleShowAll}>
+            {showAll ? `Show latest ${DEFAULT_VISIBLE_ROUNDS}` : `Show all ${rounds.length} rounds`}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -245,8 +276,11 @@ function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
         <table>
           <tbody>
             <tr>
-              <td className="left" style={{ padding: "14px 12px", color: "var(--muted)" }}>
-                No swaps indexed on ODDSAY devnet markets yet.
+              <td
+                className="left text-label"
+                style={{ padding: "14px 12px", color: "var(--muted)" }}
+              >
+                No swaps indexed for this selection yet.
               </td>
             </tr>
           </tbody>
@@ -286,9 +320,9 @@ function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
               <td className="left">{swap.cohort}</td>
               <td className="left">{pairLabel(swap.pair)}</td>
               <td className="left">{directionLabel(swap.direction)}</td>
-              <td>{fmt(Number(swap.amountInRaw) / 1_000_000)}</td>
-              <td>{fmt(Number(swap.volumeRaw) / 1_000_000)}</td>
-              <td>{fmt(Number(swap.feeRaw) / 1_000_000)}</td>
+              <td>{fmt(Number(swap.amountInRaw) / 1e6, 2)}</td>
+              <td>{fmt(Number(swap.volumeRaw) / 1e6)}</td>
+              <td>{fmt(Number(swap.feeRaw) / 1e6)}</td>
               <td className="left">{swap.blockTime ? iso(swap.blockTime) : "—"}</td>
             </tr>
           ))}
@@ -300,12 +334,12 @@ function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
 
 export default function StatsClient({ initial }: { initial: Snapshot }) {
   const [snapshot, setSnapshot] = useState<ClientSnapshot>(() => normalizeSnapshot(initial));
+  const [selectedPair, setSelectedPair] = useState<AssetPair | "ALL">("ALL");
+  const [showAllRounds, setShowAllRounds] = useState(false);
 
   useEffect(() => {
     let stop = false;
-    let timer: ReturnType<typeof setTimeout>;
-    // Polls the app's own /api/stats endpoint (never the RPC directly).
-    // Faster while the collector is still indexing, then every 15 s.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       let status: string = "syncing";
       try {
@@ -332,107 +366,202 @@ export default function StatsClient({ initial }: { initial: Snapshot }) {
   }, []);
 
   const { totals, cohorts, collector } = snapshot;
+  const filteredRounds =
+    selectedPair === "ALL"
+      ? snapshot.rounds
+      : snapshot.rounds.filter((r) => r.pair === selectedPair);
+  const filteredSwaps =
+    selectedPair === "ALL"
+      ? snapshot.recentSwaps
+      : snapshot.recentSwaps.filter((s) => s.pair === selectedPair);
+
   return (
-    <main>
-      <header>
-        <h1>ODDSAY — devnet stats</h1>
-        <p className="subtitle">
-          15-minute SOL/USD, BTC/USD, ETH/USD, XAU/USD and EUR/USD rounds on the PREDICT pm-AMM,
-          Solana devnet. Every figure below is read directly from chain.
-        </p>
-      </header>
-
-      <div className="banner" role="note">
-        Devnet demo data — test trades, not paying demand. All wallets, trades, volume and fees are
-        devnet test activity.
+    <>
+      <div className="aurora" aria-hidden="true">
+        <i />
+        <i />
       </div>
-      <p className="note">
-        Wallet counts are unique participating wallets — wallets, never asserted to be unique
-        humans. Polls the public devnet RPC at most every 15 seconds.
-      </p>
+      <main className="page">
+        <header className="topbar">
+          <a className="topbar-brand" href={TRADE_UI_URL} aria-label="Back to ODDSAY Home">
+            <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
+              <rect width="32" height="32" rx="8" fill="#0b0e14" stroke="rgba(255,255,255,0.14)" />
+              <circle cx="16" cy="16" r="8.5" fill="none" stroke="#5eead4" strokeWidth="2.4" />
+              <path d="M16 7.5 A8.5 8.5 0 0 1 24.5 16 L16 16 Z" fill="#d6adf2" />
+            </svg>
+            <span>ODDSAY</span>
+            <span className="badge-net">DEVNET STATS</span>
+          </a>
 
-      <div className="cards">
-        <div className="card">
-          <div className="value">{fmtInt(totals.rounds)}</div>
-          <div className="label">Rounds (devnet)</div>
-        </div>
-        <div className="card">
-          <div className="value">{fmtInt(totals.roundsResolved + totals.roundsClaimed)}</div>
-          <div className="label">Rounds resolved on chain</div>
-        </div>
-        <div className="card">
-          <div className="value">{fmtInt(totals.swaps)}</div>
-          <div className="label">Swaps (devnet)</div>
-        </div>
-        <div className="card">
-          <div className="value">{fmtInt(totals.wallets)}</div>
-          <div className="label">Participating wallets (devnet)</div>
-        </div>
-        <div className="card">
-          <div className="value">{fmt(totals.volumeMusdc)}</div>
-          <div className="label">mUSDC volume (devnet)</div>
-        </div>
-        <div className="card">
-          <div className="value">{fmt(totals.feesMusdc)}</div>
-          <div className="label">Fees generated, mUSDC (devnet)</div>
-        </div>
-      </div>
-      <p className="note">
-        Standard swaps carry a 2% fee (USDC leg) and builder test wallets 1%, split 50% protocol DAO
-        / 50% market creator; ODDSAY creates its own markets, so it receives the creator half:{" "}
-        {fmt(totals.creatorFeesMusdc)} mUSDC (protocol half {fmt(totals.protocolFeesMusdc)} mUSDC).
-        Claims carry no protocol fee.
-      </p>
+          <nav className="topbar-nav" aria-label="Primary navigation">
+            <a href={TRADE_UI_URL}>Terminal</a>
+            <a href={`${TRADE_UI_URL}/docs#pillars`}>Architecture</a>
+            <a href={`${TRADE_UI_URL}/docs#how-it-works`}>Workflow</a>
+            <a href={`${TRADE_UI_URL}/docs`}>Docs &amp; FAQ</a>
+            <a className="active" href="#top">
+              Stats
+            </a>
+          </nav>
 
-      <h2>By cohort (all figures devnet)</h2>
-      <CohortTable cohorts={cohorts} />
+          <div className="topbar-meta">
+            <span className="sync-pill" title="Live Solana devnet collector sync state">
+              <span
+                className={`live-dot ${collector.syncStatus === "synced" ? "" : "warn"}`}
+                aria-hidden="true"
+              />
+              {collector.syncStatus === "synced" ? "Live · 15s" : collector.syncStatus}
+            </span>
+            <a className="back-btn" href={TRADE_UI_URL}>
+              ← Back to ODDSAY
+            </a>
+          </div>
+        </header>
 
-      <h2>By pair (all figures devnet)</h2>
-      {snapshot.pairBreakdownUnavailable ? (
+        <section className="hero-compact" id="top">
+          <span className="hero-eyebrow">
+            <span className="live-dot" aria-hidden="true" />
+            Solana Devnet · PREDICT pm-AMM · Verifiable Pyth Proofs
+          </span>
+          <h1>
+            ODDSAY <span className="serif-it grad-text">on-chain telemetry</span>
+          </h1>
+          <p className="subtitle">
+            Live devnet activity across 15-minute SOL/USD, BTC/USD, ETH/USD, XAU/USD, and EUR/USD
+            protection markets — decoded directly from on-chain pm-AMM transactions and keeper
+            settlement proofs.
+          </p>
+        </section>
+
+        <div className="banner" role="note">
+          <span>
+            Devnet telemetry — builder, agent-lane, and external tester trades in mUSDC (test
+            assets, not mainnet TVL).
+          </span>
+          <a href={TRADE_UI_URL}>Launch trading desk →</a>
+        </div>
+
         <p className="note">
-          Pair breakdown is unavailable while this browser session is receiving a legacy
-          pre-multi-asset API snapshot; aggregate totals above remain unchanged.
+          Wallet counts measure unique participating addresses (never asserted as unique humans).
+          Polls Solana devnet every 15 seconds.
         </p>
-      ) : (
-        <PairTable pairs={snapshot.pairs} />
-      )}
 
-      <h2>Rounds</h2>
-      <p className="note">
-        Rule: 900-second rounds at UTC boundaries for each supported pair, UP if close ≥ open, tie →
-        UP. Resolution is authority-only (the operator resolves and posts the Pyth proof); if oracle
-        data is stale or missing the round stays <strong>pending</strong> and is voided — a winner
-        is never picked from bad data. Pyth open/close prices are shown when the decision-proof
-        store publishes them for the round.
-      </p>
-      <RoundTable rounds={snapshot.rounds} />
+        <div className="cards">
+          <div className="card">
+            <div className="value">{fmtInt(totals.rounds)}</div>
+            <div className="label">Total Rounds</div>
+          </div>
+          <div className="card">
+            <div className="value mint">{fmtInt(totals.roundsResolved + totals.roundsClaimed)}</div>
+            <div className="label">Settled On Chain</div>
+          </div>
+          <div className="card">
+            <div className="value">{fmtInt(totals.swaps)}</div>
+            <div className="label">Devnet Swaps</div>
+          </div>
+          <div className="card">
+            <div className="value">{fmtInt(totals.wallets)}</div>
+            <div className="label">Unique Wallets</div>
+          </div>
+          <div className="card">
+            <div className="value violet">{fmt(totals.volumeMusdc)}</div>
+            <div className="label">mUSDC Volume</div>
+          </div>
+          <div className="card">
+            <div className="value">{fmt(totals.feesMusdc)}</div>
+            <div className="label">Fees Generated</div>
+          </div>
+        </div>
 
-      <h2>Recent swaps (devnet)</h2>
-      <SwapTable swaps={snapshot.recentSwaps} />
-
-      <p className="sync">
-        collector: {collector.syncStatus} · last sync {collector.lastSyncAt ?? "never"} · markets
-        tracked {collector.marketsTracked} · txs indexed {collector.transactionsIndexed}
-        {collector.syncError ? ` · last sync error: ${collector.syncError}` : ""}
-      </p>
-
-      <footer>
-        <p>
-          Sources (read-only, public): Solana devnet RPC <code>https://api.devnet.solana.com</code>{" "}
-          · pm-AMM program <code>GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y</code> · mUSDC mint{" "}
-          <code>3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ</code> (6 decimals). Swaps, volume
-          (USDC leg) and the 2% fees are decoded from pm-AMM transactions; nothing on this page is
-          estimated or invented.
+        <p className="note">
+          Standard external &amp; agent swaps carry a 2% USDC-leg fee split 50% protocol DAO (1%) /
+          50% market creator (1%). Builder/keeper self-swaps carry only the 1% protocol DAO fee (0%
+          creator fee), so markets traded solely by the keeper show Creator fee 0.00. Total
+          collected: {fmt(totals.protocolFeesMusdc)} mUSDC protocol + {fmt(totals.creatorFeesMusdc)}{" "}
+          mUSDC creator. Claims carry 0% fee.
         </p>
-        <p>
-          {snapshot.proofStore.note} — {snapshot.proofStore.rounds} round proof
-          {snapshot.proofStore.rounds === 1 ? "" : "s"} loaded.
+
+        <div className="section-head">
+          <h2>By cohort (all figures devnet)</h2>
+        </div>
+        <CohortTable cohorts={cohorts} />
+
+        <div className="section-head">
+          <h2>By pair (all figures devnet)</h2>
+        </div>
+        {snapshot.pairBreakdownUnavailable ? (
+          <p className="note">
+            Pair breakdown is unavailable while this browser session is receiving a legacy
+            pre-multi-asset API snapshot; aggregate totals above remain unchanged.
+          </p>
+        ) : (
+          <PairTable pairs={snapshot.pairs} />
+        )}
+
+        <div className="section-head">
+          <h2>Rounds ({fmtInt(filteredRounds.length)})</h2>
+          <div className="filter-bar" role="group" aria-label="Filter by asset pair">
+            <button
+              type="button"
+              className={`filter-pill ${selectedPair === "ALL" ? "active" : ""}`}
+              onClick={() => {
+                setSelectedPair("ALL");
+                setShowAllRounds(false);
+              }}
+            >
+              All ({snapshot.rounds.length})
+            </button>
+            {ASSET_PAIRS.map((pair) => (
+              <button
+                key={pair}
+                type="button"
+                className={`filter-pill ${selectedPair === pair ? "active" : ""}`}
+                onClick={() => {
+                  setSelectedPair(pair);
+                  setShowAllRounds(false);
+                }}
+              >
+                {pair} ({snapshot.pairs[pair].rounds})
+              </button>
+            ))}
+          </div>
+        </div>
+        <p className="note">
+          Rule: 900-second rounds at UTC quarter-hour boundaries, UP if close ≥ open (tie → UP). If
+          a Pyth oracle feed is stale or missing evidence at open/close, the keeper refuses to
+          substitute a bad price and marks the round void rather than guessing a winner.
         </p>
-        <p>
-          ODDSAY is a hackathon build for the Solana Foundation “Perps &amp; Prediction Markets”
-          event. Devnet only, mock USDC, no real money.
+        <RoundTable
+          rounds={filteredRounds}
+          showAll={showAllRounds}
+          onToggleShowAll={() => setShowAllRounds((v) => !v)}
+        />
+
+        <div className="section-head">
+          <h2>Recent swaps ({filteredSwaps.length})</h2>
+        </div>
+        <SwapTable swaps={filteredSwaps} />
+
+        <p className="sync">
+          collector: {collector.syncStatus} · last sync {collector.lastSyncAt ?? "never"} · markets
+          tracked {collector.marketsTracked} · txs indexed {collector.transactionsIndexed}
+          {collector.syncError ? ` · last sync error: ${collector.syncError}` : ""}
         </p>
-      </footer>
-    </main>
+
+        <footer>
+          <div>
+            Sources (read-only): Solana devnet RPC <code>https://api.devnet.solana.com</code> ·
+            pm-AMM program <code>GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y</code> · mUSDC mint{" "}
+            <code>3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ</code> (6 decimals).{" "}
+            {snapshot.proofStore.note} ({snapshot.proofStore.rounds} round proof
+            {snapshot.proofStore.rounds === 1 ? "" : "s"} loaded.)
+          </div>
+          <div className="footer-links">
+            <a href={TRADE_UI_URL}>← Back to ODDSAY Terminal</a>
+            <a href={`${TRADE_UI_URL}/docs`}>Technical Docs &amp; FAQ</a>
+            <a href={`${TRADE_UI_URL}/docs#demo`}>Demo &amp; E2E Verification</a>
+          </div>
+        </footer>
+      </main>
+    </>
   );
 }

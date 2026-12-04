@@ -24,6 +24,8 @@ export interface RoundView {
 /** A confirmed swap or claim, ready to render with a Solscan link. */
 export interface TxReceipt {
   kind: "swap" | "claim";
+  /** Market pair for the confirmed transaction. */
+  pair?: SupportedPair | null;
   signature: string;
   /** Side traded (swap only). */
   side?: "UP" | "DOWN";

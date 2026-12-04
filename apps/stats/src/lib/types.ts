@@ -73,7 +73,7 @@ export interface RoundView {
   marketId: string;
   startTs: number;
   endTs: number;
-  status: "live" | "pending" | "resolved" | "claimed";
+  status: "live" | "pending" | "resolved" | "claimed" | "void";
   winner: "UP" | "DOWN" | null;
   resolveTx: string | null;
   claimTx: string | null;
@@ -133,6 +133,7 @@ export interface Snapshot {
     roundsPending: number;
     roundsResolved: number;
     roundsClaimed: number;
+    roundsVoid?: number;
     swaps: number;
     wallets: number;
     volumeMusdc: number;

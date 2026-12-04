@@ -494,6 +494,7 @@ class StatsCollector {
       roundsPending: 0,
       roundsResolved: 0,
       roundsClaimed: 0,
+      roundsVoid: 0,
       swaps: 0,
       wallets: 0,
       volumeMusdc: 0,
@@ -597,10 +598,25 @@ class StatsCollector {
     for (const market of visibleMarkets) {
       const resolve = this.resolves.get(market.marketPda) ?? null;
       const claim = this.claims.get(market.marketPda) ?? null;
+      const pyth =
+        market.pairConflict ||
+        (market.resolved && !resolve?.signature) ||
+        (proofKeyCounts.get(`${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`) ??
+          0) !== 1
+          ? null
+          : lookupProof(
+              this.proofIndex,
+              market.pair,
+              roundIdOf(market),
+              market.endTs * 1_000_000,
+              resolve?.signature ?? null,
+              (proofCloseCounts.get(`${market.pair}:${market.endTs * 1_000_000}`) ?? 0) === 1,
+            );
       let status: RoundView["status"];
       if (market.resolved && claim) status = "claimed";
       else if (market.resolved) status = "resolved";
       else if (now < market.endTs) status = "live";
+      else if (pyth?.proofStatus === "void") status = "void";
       else status = "pending";
 
       const roundSwaps = this.swaps.filter((s) => s.marketPda === market.marketPda);
@@ -622,6 +638,7 @@ class StatsCollector {
       if (status === "pending") totals.roundsPending += 1;
       if (status === "resolved") totals.roundsResolved += 1;
       if (status === "claimed") totals.roundsClaimed += 1;
+      if (status === "void") totals.roundsVoid += 1;
 
       rounds.push({
         pair: market.pair,
@@ -641,20 +658,7 @@ class StatsCollector {
         volumeMusdc: toMusdc(volume),
         feesMusdc: toMusdc(fees),
         wallets: roundWallets.size,
-        pyth:
-          market.pairConflict ||
-          (market.resolved && !resolve?.signature) ||
-          (proofKeyCounts.get(`${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`) ??
-            0) !== 1
-            ? null
-            : lookupProof(
-                this.proofIndex,
-                market.pair,
-                roundIdOf(market),
-                market.endTs * 1_000_000,
-                resolve?.signature ?? null,
-                (proofCloseCounts.get(`${market.pair}:${market.endTs * 1_000_000}`) ?? 0) === 1,
-              ),
+        pyth,
       });
     }
     rounds.sort(
