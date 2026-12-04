@@ -30,7 +30,7 @@ export default function SiteFooter({ showExplore = false, nextRoundHint }: SiteF
               <span className="explore-link">Open stats dashboard ↗</span>
             </a>
 
-            <Link className="explore-card" href="/docs#demo">
+            <Link className="explore-card" href="/demo">
               <span className="explore-eyebrow">FOR BUILDERS &amp; BOTS</span>
               <h3>Verify curves &amp; E2E flow.</h3>
               <p>
@@ -120,7 +120,7 @@ export default function SiteFooter({ showExplore = false, nextRoundHint }: SiteF
               <Link href="/docs">Docs</Link>
               <Link href="/docs#pillars">Architecture</Link>
               <Link href="/docs#how-it-works">6-Step Workflow</Link>
-              <Link href="/docs#demo">Demo &amp; E2E</Link>
+              <Link href="/demo">Demo &amp; E2E</Link>
               <Link href="/docs#faq">FAQ</Link>
             </nav>
 

@@ -2204,7 +2204,7 @@ export default function TradeApp() {
             <a href="#live-desk">Terminal</a>
             <Link href="/docs#pillars">Architecture</Link>
             <Link href="/docs#how-it-works">Workflow</Link>
-            <Link href="/docs#demo">Demo</Link>
+            <Link href="/demo">Demo</Link>
             <Link href="/docs#faq">FAQ</Link>
             <a href="https://oddsay-stats.sieralabs.com" target="_blank" rel="noreferrer noopener">
               Stats ↗
@@ -2274,7 +2274,7 @@ export default function TradeApp() {
             <Link className="cta-secondary" href="/docs#how-it-works">
               How It Works →
             </Link>
-            <Link className="cta-secondary" href="/docs#demo">
+            <Link className="cta-secondary" href="/demo">
               Demo &amp; Walkthroughs →
             </Link>
             <Link className="cta-secondary" href="/docs">

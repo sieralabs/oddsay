@@ -230,6 +230,9 @@ export default function DocsClient() {
           </button>
 
           <div className="gb-actions">
+            <Link className="clock-pill" href="/demo">
+              Demo
+            </Link>
             <Link className="clock-pill" href="/stats">
               Stats
             </Link>

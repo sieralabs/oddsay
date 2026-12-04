@@ -97,6 +97,10 @@ export default function MobileTabBar() {
             <span className="mobile-sheet-dot" />
             <span>Decision Proof &amp; Replay</span>
           </button>
+          <Link href="/demo" onClick={() => setMoreOpen(false)} className="mobile-sheet-item">
+            <span className="mobile-sheet-dot" />
+            <span>Demo Video &amp; Walkthrough</span>
+          </Link>
           <Link href="/docs" onClick={() => setMoreOpen(false)} className="mobile-sheet-item">
             <span className="mobile-sheet-dot" />
             <span>Docs &amp; FAQ</span>
@@ -215,7 +219,7 @@ export default function MobileTabBar() {
               onClick={() => setMoreOpen((v) => !v)}
               aria-expanded={moreOpen}
               aria-controls="mobile-more-sheet"
-              className={`mobile-tab-btn ${moreOpen || pathname === "/docs" ? "active" : ""}`}
+              className={`mobile-tab-btn ${moreOpen || pathname === "/docs" || pathname === "/demo" ? "active" : ""}`}
             >
               <svg
                 viewBox="0 0 24 24"
