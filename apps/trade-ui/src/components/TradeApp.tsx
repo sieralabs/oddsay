@@ -2554,7 +2554,7 @@ export default function TradeApp() {
               <div className="cockpit-side">
                 <div id="perp-shield">
                   {!activeRound || activeRound.oddsayRound ? (
-                    <PerpShieldPanel
+                    <div id="perp-shield-panel"><PerpShieldPanel
                       key={selectedPair}
                       round={activeRound}
                       roundStatus={
@@ -2565,7 +2565,7 @@ export default function TradeApp() {
                       strike={strike}
                       loading={updatedAt === null && pollError === null}
                       onPrefill={onPrefill}
-                    />
+                    /></div>
                   ) : (
                     <section className="card" aria-label="Perp Shield unavailable">
                       <div className="card-title">Perp Shield</div>
