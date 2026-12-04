@@ -3200,16 +3200,13 @@ button.ghost.accent-pill:hover:not(:disabled) {
 }
 
 .grid.quad.live-metrics-quad {
-  grid-template-columns: minmax(106px, 0.92fr) minmax(118px, 1.14fr) minmax(134px, 1.26fr) minmax(
-      76px,
-      0.68fr
-    );
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .grid.quad.live-metrics-quad .stat-tile .value {
   white-space: nowrap;
-  font-size: clamp(0.76rem, 0.95vw, 0.9rem);
+  font-size: clamp(0.84rem, 1vw, 0.95rem);
 }
 
 .grid.quad.live-metrics-quad .stat-tile {
