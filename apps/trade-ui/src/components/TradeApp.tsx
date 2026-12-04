@@ -161,7 +161,15 @@ function spotSnapshotLive(snapshot: PythSpot, pair: SupportedPair, nowSecs: numb
   // A server-classified stale snapshot cannot become fresh again for the same
   // publishTime; live snapshots still age out locally between oracle polls.
   if (snapshot.status === "stale") return false;
-  const budget = snapshot.staleAfterSecs ?? pairConfig(pair).staleAfterSecs;
+  const configuredBudget = snapshot.staleAfterSecs ?? pairConfig(pair).staleAfterSecs;
+  // Pairless legacy SOL responses have no server observation timestamp and
+  // come from a producer whose own freshness ceiling was 120 seconds. Apply
+  // that ceiling locally because its later timestamp-less 503 cannot be ordered
+  // against an already accepted snapshot.
+  const budget =
+    pair === "SOL/USD" && snapshot.generatedAt === undefined
+      ? Math.min(configuredBudget, 120)
+      : configuredBudget;
   return nowSecs - snapshot.publishTime <= budget;
 }
 
@@ -794,6 +802,7 @@ export default function TradeApp() {
   const [claimScanState, setClaimScanState] = useState<"idle" | "scanning" | "ok">("idle");
   const debug = params.get("debug") === "1";
   const [buyBusy, setBuyBusy] = useState<"UP" | "DOWN" | null>(null);
+  const [buyOraclePair, setBuyOraclePair] = useState<SupportedPair | null>(null);
   const [claimBusy, setClaimBusy] = useState<string | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1035,37 +1044,38 @@ export default function TradeApp() {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const loadSpot = () => {
+    const watchedPairs = [
+      ...new Set([selectedPair, ...(buyOraclePair ? [buyOraclePair] : [])] as SupportedPair[]),
+    ];
+    const loadSpot = (pair: SupportedPair) => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      void fetch(`/api/spot?pair=${encodeURIComponent(selectedPair)}`, { cache: "no-store" })
+      void fetch(`/api/spot?pair=${encodeURIComponent(pair)}`, { cache: "no-store" })
         .then(async (r) => {
           const data = (await r.json().catch(() => null)) as
             | (PythSpot & { status?: "live" | "stale" | "unavailable" })
             | { error?: string; pair?: SupportedPair; status?: "unavailable"; generatedAt?: number }
             | null;
-          if (!active) return;
           const invalidateSpot = () => {
             // A current unavailable/error response invalidates the pair snapshot
             // immediately in both render state and the running-transaction ref.
             const nextSpots = { ...spotsByPairRef.current };
-            delete nextSpots[selectedPair];
+            delete nextSpots[pair];
             spotsByPairRef.current = nextSpots;
             const nextAdmission = { ...oracleAdmissionByPairRef.current };
-            delete nextAdmission[selectedPair];
+            delete nextAdmission[pair];
             oracleAdmissionByPairRef.current = nextAdmission;
             setOracleAdmissionByPair(nextAdmission);
             spotStatusByPairRef.current = {
               ...spotStatusByPairRef.current,
-              [selectedPair]: "unavailable",
+              [pair]: "unavailable",
             };
             setSpotsByPair(nextSpots);
             setSpotStatusByPair(spotStatusByPairRef.current);
           };
-          const legacySolResponse = selectedPair === "SOL/USD" && data?.pair === undefined;
-          if (data && !legacySolResponse && data.pair !== selectedPair) return;
+          const legacySolResponse = pair === "SOL/USD" && data?.pair === undefined;
+          if (data && !legacySolResponse && data.pair !== pair) return;
           if (data && typeof data.generatedAt === "number" && Number.isFinite(data.generatedAt)) {
-            if (!acceptAdmissionSpotObservation(selectedPair, data.generatedAt)) return;
+            if (!acceptAdmissionSpotObservation(pair, data.generatedAt)) return;
           }
           if (!r.ok) {
             // Intermediary/gateway failures can arrive without the structured
@@ -1082,20 +1092,20 @@ export default function TradeApp() {
             return;
           }
           // Positive and negative snapshots are ordered by server observation
-          // time across both pollers.
+          // time across dedicated admission polls.
           if ("price" in data && typeof data.price === "number") {
             spotsByPairRef.current = {
               ...spotsByPairRef.current,
-              [selectedPair]: data as PythSpot,
+              [pair]: data as PythSpot,
             };
             oracleAdmissionByPairRef.current = {
               ...oracleAdmissionByPairRef.current,
-              [selectedPair]: data as PythSpot,
+              [pair]: data as PythSpot,
             };
             setOracleAdmissionByPair(oracleAdmissionByPairRef.current);
             spotStatusByPairRef.current = {
               ...spotStatusByPairRef.current,
-              [selectedPair]: data.status ?? "live",
+              [pair]: data.status ?? "live",
             };
             setSpotsByPair(spotsByPairRef.current);
             setSpotStatusByPair(spotStatusByPairRef.current);
@@ -1103,13 +1113,18 @@ export default function TradeApp() {
         })
         .catch(() => {});
     };
-    loadSpot();
-    const spotTimer = setInterval(loadSpot, 5_000);
+    const loadWatchedSpots = () => {
+      for (const pair of watchedPairs) loadSpot(pair);
+    };
+    loadWatchedSpots();
+    const spotTimer = setInterval(loadWatchedSpots, 5_000);
     return () => {
-      active = false;
+      // Clearing the interval must not discard an already-started dedicated
+      // response: after a pair switch that response may still own admission
+      // for an in-flight buy. It is keyed by pair and ordered by generatedAt.
       clearInterval(spotTimer);
     };
-  }, [selectedPair, acceptAdmissionSpotObservation]);
+  }, [selectedPair, buyOraclePair, acceptAdmissionSpotObservation]);
 
   // A lower-frequency all-pair oracle read drives truthful market-selector
   // PENDING/OFF-HOURS labels without fabricating prices for inactive pairs.
@@ -1401,6 +1416,7 @@ export default function TradeApp() {
         );
         return;
       }
+      setBuyOraclePair(oraclePair);
       let signature: string | null = null;
       let sendReturned = false;
       let persistedIntent: UncertainTransaction | null = null;
@@ -1580,6 +1596,7 @@ export default function TradeApp() {
         releaseSubmissionLock();
         walletMutationBusy.current = false;
         setBuyBusy(null);
+        setBuyOraclePair(null);
       }
     },
     [

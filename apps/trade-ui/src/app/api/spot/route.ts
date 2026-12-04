@@ -40,10 +40,10 @@ export interface SpotResponse {
 type SpotEntry =
   SpotResponse | { pair: string; status: "unavailable"; error: string; generatedAt: number };
 type SpotMap = Partial<Record<SupportedPair, SpotEntry>>;
-let cachedAllSpot: { expiresAt: number; data: Record<SupportedPair, SpotEntry> } | null = null;
-let inflightAllSpot: Promise<Record<SupportedPair, SpotEntry>> | null = null;
-const inflightSpotRecovery = new Map<SupportedPair, Promise<SpotResponse>>();
-const recoverySpotCache = new Map<SupportedPair, { expiresAt: number; data: SpotResponse }>();
+const cachedSpot = new Map<SupportedPair, { expiresAt: number; data: SpotResponse }>();
+const inflightSpot = new Map<SupportedPair, Promise<SpotResponse>>();
+const cachedAllSpot = new Map<string, { expiresAt: number; data: SpotMap }>();
+const inflightAllSpot = new Map<string, Promise<SpotMap>>();
 
 function formatScaled(raw: bigint, expo: number): string {
   const neg = raw < 0n;
@@ -164,77 +164,88 @@ function runtimePairConfig(cfg: TradePairConfig): TradePairConfig {
   return override ? { ...cfg, pythAccount: override } : cfg;
 }
 
-async function fetchSingleSpotRecovery(cfg: TradePairConfig): Promise<SpotResponse> {
-  const pair = cfg.pair;
-  const hit = recoverySpotCache.get(pair);
+async function fetchSpot(cfg: TradePairConfig): Promise<SpotResponse> {
+  if (!cfg.available) throw new Error(`${cfg.pair} oracle unavailable on devnet`);
+  const hit = cachedSpot.get(cfg.pair);
   if (hit && hit.expiresAt > Date.now()) return hit.data;
-  let promise = inflightSpotRecovery.get(pair);
+  let promise = inflightSpot.get(cfg.pair);
   if (!promise) {
     promise = rpcAccountInfo(runtimePairConfig(cfg).pythAccount)
       .then((encoded) => {
-        const decoded = decodePythAccount(encoded, runtimePairConfig(cfg));
-        recoverySpotCache.set(pair, { expiresAt: Date.now() + CACHE_MS, data: decoded });
-        return decoded;
+        const data = decodePythAccount(encoded, runtimePairConfig(cfg));
+        cachedSpot.set(cfg.pair, { expiresAt: Date.now() + CACHE_MS, data });
+        return data;
       })
       .finally(() => {
-        if (inflightSpotRecovery.get(pair) === promise) inflightSpotRecovery.delete(pair);
+        if (inflightSpot.get(cfg.pair) === promise) inflightSpot.delete(cfg.pair);
       });
-    inflightSpotRecovery.set(pair, promise);
+    inflightSpot.set(cfg.pair, promise);
   }
   return promise;
 }
 
-async function fetchSpot(cfg: TradePairConfig): Promise<SpotResponse> {
-  if (!cfg.available) throw new Error(`${cfg.pair} oracle unavailable on devnet`);
-  // Dedicated pair reads and the market-selector aggregate share one coalesced
-  // getMultipleAccounts operation in the healthy path. If that operation (or
-  // this pair's entry in it) cannot be decoded, confirm the negative through
-  // one strictly verified single-account read before reporting unavailable.
-  try {
-    const all = await fetchAllSpots();
-    const entry = all[cfg.pair];
-    if (entry && "price" in entry) return entry;
-  } catch (e) {
-    if (!(e instanceof Error) || !/batch account transport failed/.test(e.message)) throw e;
-  }
-  return fetchSingleSpotRecovery(cfg);
-}
-
-async function fetchAllSpots(): Promise<Record<SupportedPair, SpotEntry>> {
-  if (cachedAllSpot && cachedAllSpot.expiresAt > Date.now()) return cachedAllSpot.data;
-  if (!inflightAllSpot) {
-    inflightAllSpot = (async () => {
-      const available = TRADE_PAIRS.filter((cfg) => cfg.available).map((cfg) => ({
-        cfg: runtimePairConfig(cfg),
-      }));
-      let encodedByPair = new Map<SupportedPair, string | null>();
-      try {
-        const encoded = await rpcMultipleAccountInfo(available.map(({ cfg }) => cfg.pythAccount));
-        encodedByPair = new Map(encoded.map((value, i) => [available[i].cfg.pair, value]));
-      } catch {
-        // Transport failure is not pair-specific oracle evidence. Let callers
-        // fail conservatively instead of manufacturing per-pair negative rows.
-        throw new Error("Pyth batch account transport failed");
-      }
-      const entries = TRADE_PAIRS.map((baseCfg) => {
+async function fetchAllSpots(exclude?: SupportedPair): Promise<SpotMap> {
+  const key = exclude ?? "all";
+  const hit = cachedAllSpot.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.data;
+  let promise = inflightAllSpot.get(key);
+  if (!promise) {
+    promise = (async () => {
+      const entries = new Map<SupportedPair, SpotEntry>();
+      const needsRead: TradePairConfig[] = [];
+      for (const baseCfg of TRADE_PAIRS) {
         const cfg = runtimePairConfig(baseCfg);
-        if (!cfg.available) return [cfg.pair, spotError(cfg.pair)] as const;
-        try {
-          const encoded = encodedByPair.get(cfg.pair);
-          if (!encoded) throw new Error("Pyth account empty");
-          return [cfg.pair, decodePythAccount(encoded, cfg)] as const;
-        } catch {
-          return [cfg.pair, spotError(cfg.pair)] as const;
+        if (cfg.pair === exclude) continue;
+        if (!cfg.available) {
+          entries.set(cfg.pair, spotError(cfg.pair));
+          continue;
         }
-      });
-      const data = Object.fromEntries(entries) as Record<SupportedPair, SpotEntry>;
-      cachedAllSpot = { expiresAt: Date.now() + CACHE_MS, data };
+        // Selector status can reuse a recent dedicated positive read. Admission
+        // still uses the dedicated endpoint; this only avoids duplicate upstream
+        // work for the lower-frequency all-pair display read.
+        const singleHit = cachedSpot.get(cfg.pair);
+        if (singleHit && Date.now() - singleHit.data.generatedAt < 10_000) {
+          entries.set(cfg.pair, singleHit.data);
+        } else {
+          needsRead.push(cfg);
+        }
+      }
+
+      if (needsRead.length > 0) {
+        let encodedByPair = new Map<SupportedPair, string | null>();
+        try {
+          const encoded = await rpcMultipleAccountInfo(needsRead.map((cfg) => cfg.pythAccount));
+          encodedByPair = new Map(encoded.map((value, i) => [needsRead[i].pair, value]));
+        } catch {
+          // Transport failure is not pair-specific oracle evidence. Let the
+          // aggregate request fail instead of manufacturing negative rows.
+          throw new Error("Pyth batch account transport failed");
+        }
+        for (const cfg of needsRead) {
+          try {
+            const encoded = encodedByPair.get(cfg.pair);
+            if (!encoded) throw new Error("Pyth account empty");
+            const decoded = decodePythAccount(encoded, cfg);
+            entries.set(cfg.pair, decoded);
+            const existing = cachedSpot.get(cfg.pair);
+            if (!existing || existing.data.generatedAt <= decoded.generatedAt) {
+              cachedSpot.set(cfg.pair, { expiresAt: Date.now() + CACHE_MS, data: decoded });
+            }
+          } catch {
+            entries.set(cfg.pair, spotError(cfg.pair));
+          }
+        }
+      }
+
+      const data = Object.fromEntries(entries) as SpotMap;
+      cachedAllSpot.set(key, { expiresAt: Date.now() + CACHE_MS, data });
       return data;
     })().finally(() => {
-      inflightAllSpot = null;
+      if (inflightAllSpot.get(key) === promise) inflightAllSpot.delete(key);
     });
+    inflightAllSpot.set(key, promise);
   }
-  return inflightAllSpot;
+  return promise;
 }
 
 function spotError(pair: string): {
@@ -256,7 +267,7 @@ export async function GET(req: Request) {
   if (pairParam === "all") {
     const excludeParam = new URL(req.url).searchParams.get("exclude");
     const exclude = isSupportedPair(excludeParam) ? excludeParam : undefined;
-    const cached = await fetchAllSpots();
+    const cached = await fetchAllSpots(exclude);
     const spots = Object.fromEntries(
       Object.entries(cached)
         .filter(([pair]) => pair !== exclude)

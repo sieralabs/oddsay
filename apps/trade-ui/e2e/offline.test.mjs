@@ -392,7 +392,7 @@ test("multi-asset UI invalidates stale pair state and custom-market deep links",
   const aiBrief = await readFile(join(root, "src/components/AiMarketBrief.tsx"), "utf8");
   const claimPanel = await readFile(join(root, "src/components/ClaimPanel.tsx"), "utf8");
   assert.match(tradeApp, /url\.searchParams\.delete\("market"\)/);
-  assert.match(tradeApp, /delete nextSpots\[selectedPair\]/);
+  assert.match(tradeApp, /delete nextSpots\[pair\]/);
   assert.match(tradeApp, /removals\.push\(cfg\.pair\)/);
   assert.match(tradeApp, /body\.pair === selectedPair/);
   assert.match(replayPanel, /records\?\.pair === pair \? records : null/);
@@ -428,11 +428,13 @@ test("oracle pause, direct-link pair binding, and shared rounds loading are enfo
   assert.match(spotRoute, /getMultipleAccounts/);
   assert.match(spotRoute, /fetchAllSpots/);
   assert.match(spotRoute, /excludeParam/);
-  assert.match(spotRoute, /const all = await fetchAllSpots\(\)/);
-  assert.match(spotRoute, /inflightSpotRecovery/);
-  assert.match(spotRoute, /fetchSingleSpotRecovery/);
+  assert.match(spotRoute, /cachedSpot/);
+  assert.match(spotRoute, /rpcAccountInfo/);
+  assert.match(spotRoute, /fetchAllSpots\(exclude\)/);
   assert.match(tradeApp, /oracleAdmissionByPairRef/);
   assert.match(tradeApp, /acceptAdmissionSpotObservation/);
+  assert.match(tradeApp, /buyOraclePair/);
+  assert.match(tradeApp, /Math\.min\(configuredBudget, 120\)/);
   assert.match(tradeApp, /exclude=\$\{encodeURIComponent\(selectedPair\)\}/);
   assert.match(tradeApp, /pair === selectedPair\) continue/);
   assert.match(spotRoute, /generatedAt: Date\.now\(\)/);
