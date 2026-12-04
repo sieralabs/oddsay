@@ -270,7 +270,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
           writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
           continue;
         } else {
-          const round = settled.find((r) => r.roundId === st.roundId);
+          const round = settled.find((r) => r.market === st.market);
           if (round) {
             st.decision = "skipped";
             st.reason = "reconciled: submitted transaction never confirmed before settlement";
@@ -296,7 +296,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         }
       }
       if (st.decision !== "traded" || st.claimed || !st.side) continue;
-      const round = settled.find((r) => r.roundId === st.roundId);
+      const round = settled.find((r) => r.market === st.market);
       if (!round) continue;
       const won =
         (round.winner === "yes" && st.side === "UP") ||
