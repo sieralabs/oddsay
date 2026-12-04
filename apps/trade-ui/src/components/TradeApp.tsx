@@ -2519,6 +2519,9 @@ export default function TradeApp() {
                 <div id="live-round">
                   <LiveRound
                     round={activeRound}
+                    roundStatus={
+                      records?.rounds.find((r) => r.market === activeRound?.pda)?.status ?? null
+                    }
                     roundWindow={roundWindow}
                     pair={selectedPair}
                     nowSecs={nowSecs}
@@ -2553,6 +2556,9 @@ export default function TradeApp() {
                     <PerpShieldPanel
                       key={selectedPair}
                       round={activeRound}
+                      roundStatus={
+                        records?.rounds.find((r) => r.market === activeRound?.pda)?.status ?? null
+                      }
                       pair={selectedPair}
                       oracleLive={oracleLive}
                       strike={strike}

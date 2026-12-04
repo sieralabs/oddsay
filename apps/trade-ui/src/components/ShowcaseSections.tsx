@@ -2,7 +2,7 @@
 /**
  * Flagship showcase sections:
  *   - PartnerTicker: branded marquee strip (Solana Devnet, PREDICT pm-AMM,
- *     Pyth SOL/USD, Helius RPC, OrbitFlare RPC, Phoenix, Solflare, TypeScript)
+ *     Pyth oracle feeds, Helius RPC, OrbitFlare RPC, Phoenix, Solflare, TypeScript)
  *   - ShowcaseSections: Architecture Pillars, 6-step Workflow, Interactive Demo
  *     Walkthroughs + Command Copy, Built-For Participants, and FAQ Accordion.
  */
@@ -178,7 +178,7 @@ const WORKFLOW_STEPS = [
   {
     num: "02",
     title: "Deterministic 15-min UTC clock",
-    body: "Rounds align strictly to 900-second boundaries (:00, :15, :30, :45 UTC). Live Pyth SOL/USD open evidence sets the strike price for UP vs DOWN settlement.",
+    body: "Rounds align strictly to 900-second boundaries (:00, :15, :30, :45 UTC). Live Pyth open evidence sets the strike price for UP vs DOWN settlement.",
   },
   {
     num: "03",
@@ -205,7 +205,7 @@ const WORKFLOW_STEPS = [
 const FAQ_ITEMS = [
   {
     q: "How do 15-minute rounds stay fair and deterministic?",
-    a: "Every production ODDSAY round derives its PDA from the UTC 900-second bucket (T / 900) and the verified builder authority. Outcomes follow one fixed rule: UP wins when Pyth SOL/USD close ≥ open (ties go to UP).",
+    a: "Every production ODDSAY round derives its PDA from the UTC 900-second bucket (T / 900) and the verified builder authority. Outcomes follow one fixed rule: UP wins when the pair Pyth close ≥ open (ties go to UP).",
   },
   {
     q: "Is real money or mainnet SOL involved?",
@@ -266,7 +266,7 @@ export default function ShowcaseSections() {
           </h2>
           <p className="sc-lead">
             Known upfront hedging cost paired with cryptographic settlement auditability across
-            every quarter-hour SOL/USD window.
+            every quarter-hour window.
           </p>
         </div>
 
@@ -296,8 +296,8 @@ export default function ShowcaseSections() {
             </div>
             <h3>Cryptographic Pyth open &amp; close verification</h3>
             <p>
-              Every resolved round anchors committed predictions, fill execution, posted Pyth
-              SOL/USD open/close update accounts, and operator resolve/claim signatures on devnet.
+              Every resolved round anchors committed predictions, fill execution, posted Pyth Pyth
+              open/close update accounts, and operator resolve/claim signatures on devnet.
               Calibration (Brier) and PnL stay strictly separated.
             </p>
             <div className="sc-spec-row">

@@ -216,7 +216,8 @@ export function missingDataExample(rounds: ReplayRound[]): ReplayRound | null {
   return (
     sortRounds(rounds).find(
       (r) =>
-        (r.status === "pending" ||
+        (r.status === "void" ||
+          r.status === "pending" ||
           r.status === "closed" ||
           r.status === "resolved" ||
           r.status === "claimed") &&
