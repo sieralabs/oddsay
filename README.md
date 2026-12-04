@@ -31,11 +31,11 @@ It turns a prediction-market ticket into short-term downside protection for SOL 
 
 ## The moment — one real trade, start to finish
 
-No jumps, no faked steps. This is the exact flow a judge can repeat live in about five minutes:
+No jumps, no faked steps. This is the exact flow a judge can repeat live — the video shows it in under 2 minutes; live, the wait is however much time is left in the current round (up to 15 minutes):
 
 1. **Connect wallet, step by step.** Click **Connect Wallet**, pick **Solflare**, approve in the wallet. Real approval, real connection — nothing skipped. (No wallet installed? A devnet burner wallet is created and funded automatically: 1,000 mUSDC + devnet SOL for fees.)
 2. **Buy protection.** Pick the live 15-minute SOL/USD round and buy **UP** or **DOWN** — for example 5 mUSDC. The **2% fee is shown upfront, before you approve**, so the maximum cost is known before the trade.
-3. **Resolve live.** The round runs a real 15 minutes and settles against the Pyth close price. Waiting is cut with a "15 MINUTES LATER" transition — the close price itself is never faked.
+3. **Resolve live.** The round runs a real 15 minutes and settles against the Pyth close price. In the video the wait is cut with a "15 MINUTES LATER" transition — the close price itself is never faked.
 4. **Claim.** Redeem a winning ticket for 1 mUSDC per ticket. **Claim fee: 0%.**
 5. **Decision Proof.** Every resolved round shows its Pyth open/close evidence plus Solscan links to the resolve transaction and the claim transaction. A round with missing close evidence stays **PENDING** — it is never filled with a later or invented price.
 6. **Stats (supporting shot).** On-chain totals at [oddsay-stats.sieralabs.com](https://oddsay-stats.sieralabs.com): settled rounds and swaps, volume and fees. Honest numbers — the wallet count includes test and dev wallets (burner wallets created while testing, the builder and the agents), so it is **not** presented as a count of human users.
@@ -49,7 +49,7 @@ No jumps, no faked steps. This is the exact flow a judge can repeat live in abou
 
 ## How it works
 
-- **Rounds:** one market per 900-second UTC boundary (`roundId = T/900`, on-chain `marketId == roundId`). **UP** wins if the Pyth close is at or above the open; otherwise **DOWN** wins.
+- **Rounds:** one market per 900-second UTC boundary (`roundId = T/900`). On-chain `marketId = slot * 100_000_000 + roundId`, so `marketId == roundId` only for SOL/USD (slot 0); BTC/USD is `100_000_000 + roundId`, and so on. **UP** wins if the Pyth close is at or above the open; otherwise **DOWN** wins.
 - **Market engine:** built directly on the PREDICT pm-AMM. Every quote, swap and claim goes through `@pm-amm/sdk` and the on-chain program — the AMM is never mocked.
 - **Pricing:** 2% fee on buys, shown before approval. 0% fee on claims. Payout is 1 mUSDC per winning ticket.
 - **Perp Shield:** sizes the protective tickets against a simulated perp position and shows the fee-inclusive maximum debit before the trade — the hedge objective, separated from a positive-EV trading objective.
