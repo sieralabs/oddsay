@@ -150,10 +150,7 @@ function rowsForPair(rounds: RoundsResponse["rounds"], pair: SupportedPair) {
 function pairStatuses(allNormalized: RoundsResponse["rounds"], nowSecs: number) {
   return TRADE_PAIRS.map((cfg) => {
     const rows = rowsForPair(allNormalized, cfg.pair);
-    const active =
-      rows.find((r) => r.status === "open" && r.endTs > nowSecs) ??
-      rows.find((r) => r.endTs > nowSecs) ??
-      null;
+    const active = rows.find((r) => r.status === "open" && r.market !== "" && r.endTs > nowSecs);
     return {
       pair: cfg.pair,
       activeRoundId: active?.roundId ?? null,

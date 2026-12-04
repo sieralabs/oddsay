@@ -451,6 +451,9 @@ test("oracle pause, direct-link pair binding, and shared rounds loading are enfo
   assert.match(spotRoute, /generatedAt: Date\.now\(\)/);
   assert.match(tradeApp, /legacySolRecords/);
   assert.match(tradeApp, /inferRecordPair\(round\) === selectedPair/);
+  assert.match(tradeApp, /<PerpShieldPanel\n\s+key=\{selectedPair\}/);
+  assert.match(roundsRoute, /r\.status === "open" && r\.market !== "" && r\.endTs > nowSecs/);
+  assert.equal(roundsRoute.includes("rows.find((r) => r.endTs > nowSecs)"), false);
 });
 
 test("legacy numeric SOL feed marker remains valid only inside the SOL namespace", () => {

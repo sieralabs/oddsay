@@ -2546,6 +2546,7 @@ export default function TradeApp() {
                 <div id="perp-shield">
                   {!activeRound || activeRound.oddsayRound ? (
                     <PerpShieldPanel
+                      key={selectedPair}
                       round={activeRound}
                       pair={selectedPair}
                       oracleLive={oracleLive}
