@@ -42,7 +42,7 @@ const TICKER_ITEMS: readonly TickerItem[] = [
     ),
   },
   {
-    name: "Pyth SOL/USD Feed",
+    name: "Pyth Multi-Asset Feeds",
     tag: "ORACLE PROOF",
     icon: (
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">

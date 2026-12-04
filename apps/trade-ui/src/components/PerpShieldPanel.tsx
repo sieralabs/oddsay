@@ -47,6 +47,19 @@ export interface PerpShieldPanelProps {
   onPrefill: (p: ShieldPrefill) => void;
 }
 
+function defaultSizeForPair(pair: SupportedPair): string {
+  switch (pair) {
+    case "BTC/USD":
+      return "0.01";
+    case "XAU/USD":
+    case "ETH/USD":
+    case "EUR/USD":
+      return "0.1";
+    default:
+      return "1";
+  }
+}
+
 export default function PerpShieldPanel({
   round,
   pair,
@@ -56,7 +69,11 @@ export default function PerpShieldPanel({
   onPrefill,
 }: PerpShieldPanelProps) {
   const cfg = pairConfig(pair);
-  const [sizeSol, setSizeSol] = useState("1");
+  const [sizeSol, setSizeSol] = useState(() => defaultSizeForPair(pair));
+  const [sizeTouched, setSizeTouched] = useState(false);
+  useEffect(() => {
+    if (!sizeTouched) setSizeSol(defaultSizeForPair(pair));
+  }, [pair, sizeTouched]);
   const [entry, setEntry] = useState("100");
   const [side, setSide] = useState<ShieldSide>("DOWN");
 
@@ -86,6 +103,7 @@ export default function PerpShieldPanel({
     const account: MarketAccount = round.account;
     const direction = side === "DOWN" ? "usdcToNo" : "usdcToYes";
     const notional = size * entryPrice;
+    if (!oracleLive) return null;
     try {
       // Default coverage is a payout target, not a premium budget: 4% of
       // notional means four 1-mUSDC tickets for a 100-mUSDC notional.
@@ -151,7 +169,10 @@ export default function PerpShieldPanel({
   return (
     <section className="card" aria-label="Perp Shield">
       <div className="card-title">
-        Perp Shield <span className="badge live">LIVE</span>
+        Perp Shield{" "}
+        <span className={`badge ${round && oracleLive ? "live" : "net"}`}>
+          {round && oracleLive ? "LIVE" : "STANDBY"}
+        </span>
         <span className="badge sim">SIMULATED POSITION</span>
       </div>
       <p className="fine">{HONESTY.liveSwap}</p>
@@ -166,7 +187,10 @@ export default function PerpShieldPanel({
             aria-label={`Perp size (${cfg.base}, simulated)`}
             inputMode="decimal"
             value={sizeSol}
-            onChange={(e) => setSizeSol(e.target.value.replace(/[^0-9.]/g, ""))}
+            onChange={(e) => {
+              setSizeTouched(true);
+              setSizeSol(e.target.value.replace(/[^0-9.]/g, ""));
+            }}
           />
         </div>
         <div>
@@ -293,7 +317,13 @@ export default function PerpShieldPanel({
           );
         })()
       ) : !shield ? (
-        <div className="notice">Enter a size and entry to size the shield.</div>
+        <div className="notice">
+          {!oracleLive
+            ? `${pair} oracle is paused — Perp Shield sizing resumes when live ticks return.`
+            : Number(sizeSol) > 0 && Number(entry) > 0
+              ? "Simulated hedge notional exceeds current devnet pool depth — reduce Perp size (e.g. 0.01 BTC) to size against live reserves."
+              : "Enter a size and entry to size the shield."}
+        </div>
       ) : (
         <>
           <div className="grid quad">

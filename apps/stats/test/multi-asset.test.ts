@@ -222,3 +222,74 @@ test("proof store indexes five pairs independently and preserves legacy SOL keys
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("proof store reads round-engine v2 rounds.json format including void status", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "oddsay-round-engine-proof-"));
+  try {
+    const file = path.join(dir, "rounds.json");
+    const T = 1796376600;
+    const endTs = 1796377500;
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 2,
+        updatedAt: Date.now(),
+        rounds: [
+          {
+            roundId: 1995974,
+            pair: "BTC/USD",
+            T,
+            endTs,
+            status: "claimed",
+            resolveSignature: "resolve-btc-974",
+            open: {
+              priceRaw: "5084295632449",
+              confRaw: "5984367551",
+              expo: -8,
+              publishTime: T - 5,
+            },
+            close: {
+              priceRaw: "5071301881136",
+              confRaw: "6058118864",
+              expo: -8,
+              publishTime: endTs,
+            },
+          },
+          {
+            roundId: 1995971,
+            pair: "BTC/USD",
+            T: T - 2700,
+            endTs: endTs - 2700,
+            status: "void",
+          },
+        ],
+      }),
+    );
+    process.env.ODDSAY_PROOF_STORE = file;
+    const { loadProofs, lookupProof } = await import("../src/lib/proofStore");
+    const index = await loadProofs();
+    assert.equal(index.configured, true);
+    assert.equal(index.rounds, 2);
+    const btc = lookupProof(
+      index,
+      "BTC/USD",
+      new Date(T * 1000).toISOString().replace(".000Z", "Z"),
+      endTs * 1_000_000,
+      "resolve-btc-974",
+    );
+    assert.equal(btc?.openPrice, "50842.95632449");
+    assert.equal(btc?.closePrice, "50713.01881136");
+    assert.equal(btc?.proofStatus, "claimed");
+
+    const voidRow = lookupProof(
+      index,
+      "BTC/USD",
+      new Date((T - 2700) * 1000).toISOString().replace(".000Z", "Z"),
+      (endTs - 2700) * 1_000_000,
+      null,
+    );
+    assert.equal(voidRow?.proofStatus, "void");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

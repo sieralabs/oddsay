@@ -24,8 +24,8 @@ export default function SiteFooter({ showExplore = false, nextRoundHint }: SiteF
               <span className="explore-eyebrow violet">ON-CHAIN ANALYTICS</span>
               <h3>Inspect devnet fills live.</h3>
               <p>
-                Track pool reserves, fill volumes, Brier calibration scores, and settlement history
-                across all devnet rounds.
+                Inspect live round settlement, pair volume, protocol vs creator fee splits, and
+                Solscan proof transactions across all devnet rounds.
               </p>
               <span className="explore-link">Open stats dashboard ↗</span>
             </a>
@@ -44,8 +44,8 @@ export default function SiteFooter({ showExplore = false, nextRoundHint }: SiteF
               <span className="explore-eyebrow">TECHNICAL DOCS</span>
               <h3>Every rule, explained.</h3>
               <p>
-                How 15-minute UTC windows resolve against Pyth SOL/USD, why missing oracle rounds
-                stay PENDING, and full FAQ.
+                How 15-minute UTC windows resolve against multi-asset Pyth feeds, why stale feeds
+                stay voided rather than guessing, and full FAQ.
               </p>
               <span className="explore-link">Read the docs →</span>
             </Link>
@@ -73,8 +73,8 @@ export default function SiteFooter({ showExplore = false, nextRoundHint }: SiteF
             </Link>
 
             <p className="footer-tagline">
-              15-minute SOL/USD protection markets with a fee-aware hedger under every trade.
-              Settled in devnet mUSDC via PREDICT pm-AMM and Pyth Oracle.
+              15-minute multi-asset protection markets (SOL, BTC, XAU) with a fee-aware hedger under
+              every trade. Settled in devnet mUSDC via PREDICT pm-AMM and Pyth Oracle.
             </p>
 
             <div className="footer-chain-row">

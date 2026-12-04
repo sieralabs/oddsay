@@ -15,6 +15,7 @@ export default function ReceiptCard({ receipt }: { receipt: TxReceipt }) {
       <div className="card-title-row">
         <div className="card-title">
           {isSwap ? "Buy receipt" : "Claim receipt"} <span className="badge live">LIVE</span>
+          {receipt.pair && <span className="badge net">{receipt.pair}</span>}
           <span className="badge ok">CONFIRMED</span>
         </div>
         <a
@@ -73,7 +74,8 @@ export default function ReceiptCard({ receipt }: { receipt: TxReceipt }) {
         )}
       </div>
       <p className="fine">
-        Receipt computed from your wallet's before/after balances and the confirmed transaction.
+        Receipt computed from your wallet's before/after balances and the confirmed transaction
+        {receipt.at ? ` (${new Date(receipt.at).toISOString().slice(11, 19)} UTC)` : ""}.
       </p>
     </section>
   );

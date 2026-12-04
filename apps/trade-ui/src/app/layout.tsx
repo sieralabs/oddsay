@@ -32,9 +32,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ODDSAY — 15-minute SOL/USD rounds (devnet)",
+  title: "ODDSAY — 15-minute Multi-Asset Rounds (devnet)",
   description:
-    "Trade 15-minute SOL/UP-DOWN rounds on the PREDICT pm-AMM, Solana devnet, with a funded burner wallet: exact fee-aware quotes, one-tap buys, operator resolution with Pyth proof, and claims.",
+    "Trade 15-minute SOL, BTC & XAU UP/DOWN protection markets on the PREDICT pm-AMM, Solana devnet, with a funded burner wallet: exact fee-aware quotes, one-tap buys, operator resolution with Pyth proof, and claims.",
 };
 
 export const viewport: Viewport = {

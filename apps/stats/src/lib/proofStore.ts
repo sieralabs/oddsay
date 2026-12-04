@@ -85,7 +85,27 @@ const NOT_READABLE: ProofIndex = {
   byPairCloseTs: new Map(),
 };
 
-let cache: { mtimeMs: number; index: ProofIndex } | null = null;
+let cache: { filePath: string; mtimeMs: number; index: ProofIndex } | null = null;
+
+interface RoundEnginePriceLike {
+  priceDecimal?: string;
+  priceRaw?: string;
+  confRaw?: string;
+  expo?: number;
+  publishTime?: number;
+}
+
+interface RoundEngineRecordLike {
+  roundId?: number;
+  pair?: string;
+  kind?: string;
+  T?: number;
+  endTs?: number;
+  status?: string;
+  resolveSignature?: string;
+  open?: RoundEnginePriceLike | null;
+  close?: RoundEnginePriceLike | null;
+}
 
 /** Format a Pyth decimal (mantissa/exponent) exactly, e.g. "249.72914999". */
 function formatDecimal(price: DecimalPrice | null | undefined): string | null {
@@ -204,13 +224,62 @@ export function lookupProof(
  * Load the proof index. Re-reads the file only when its mtime changed.
  * Returns NOT_CONFIGURED when ODDSAY_PROOF_STORE is unset.
  */
+function toRoundEngineEvidence(ev: RoundEnginePriceLike | null | undefined): FeedEvidence | null {
+  if (!ev || typeof ev.publishTime !== "number") return null;
+  const expo = typeof ev.expo === "number" ? ev.expo : -8;
+  const priceMantissa =
+    typeof ev.priceRaw === "string" && /^-?\d+$/u.test(ev.priceRaw) ? ev.priceRaw : undefined;
+  if (!priceMantissa) return null;
+  const confMantissa =
+    typeof ev.confRaw === "string" && /^\d+$/u.test(ev.confRaw) ? ev.confRaw : "0";
+  const tsUs = String(ev.publishTime * 1_000_000);
+  return {
+    channelTimestampUs: tsUs,
+    feedUpdateTimestampUs: tsUs,
+    price: { mantissa: priceMantissa, exponent: expo },
+    confidence: { mantissa: confMantissa, exponent: expo },
+  };
+}
+
+function normalizeRecords(parsed: unknown): ProofRecordLike[] {
+  if (Array.isArray(parsed)) return parsed as ProofRecordLike[];
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    Array.isArray((parsed as { rounds?: unknown }).rounds)
+  ) {
+    const out: ProofRecordLike[] = [];
+    for (const rec of (parsed as { rounds: RoundEngineRecordLike[] }).rounds) {
+      if (typeof rec.endTs !== "number" || typeof rec.T !== "number") continue;
+      const isoId = new Date(rec.T * 1000).toISOString().replace(".000Z", "Z");
+      out.push({
+        pair: rec.pair ?? "SOL/USD",
+        roundId: isoId,
+        status: rec.status,
+        rule: { closeAtUs: String(rec.endTs * 1_000_000) },
+        resolution: {
+          resolveTx: rec.resolveSignature ? { signature: rec.resolveSignature } : null,
+        },
+        evidence: {
+          open: toRoundEngineEvidence(rec.open),
+          close: toRoundEngineEvidence(rec.close),
+        },
+      });
+    }
+    return out;
+  }
+  throw new Error("proof store is neither a JSON array nor a round-engine rounds store");
+}
+
 export async function loadProofs(): Promise<ProofIndex> {
-  if (!PROOF_STORE_PATH) return NOT_CONFIGURED;
+  const proofPath = process.env.ODDSAY_PROOF_STORE || PROOF_STORE_PATH;
+  if (!proofPath) return NOT_CONFIGURED;
   try {
-    const stats = await stat(PROOF_STORE_PATH);
-    if (cache && cache.mtimeMs === stats.mtimeMs) return cache.index;
-    const raw = JSON.parse(await readFile(PROOF_STORE_PATH, "utf8")) as ProofRecordLike[];
-    if (!Array.isArray(raw)) throw new Error("proof store is not a JSON array");
+    const stats = await stat(proofPath);
+    if (cache && cache.filePath === proofPath && cache.mtimeMs === stats.mtimeMs) {
+      return cache.index;
+    }
+    const raw = normalizeRecords(JSON.parse(await readFile(proofPath, "utf8")));
     const byCloseTs = new Map<number, IndexedPythView>();
     const byRoundId = new Map<string, IndexedPythView>();
     const byPairRoundId = new Map<string, IndexedPythView>();
@@ -251,14 +320,14 @@ export async function loadProofs(): Promise<ProofIndex> {
     }
     const index: ProofIndex = {
       configured: true,
-      rounds: byPairCloseTs.size,
+      rounds: Math.max(byPairCloseTs.size, byPairRoundId.size),
       note: "Decision-proof store loaded.",
       byCloseTs,
       byRoundId,
       byPairRoundId,
       byPairCloseTs,
     };
-    cache = { mtimeMs: stats.mtimeMs, index };
+    cache = { filePath: proofPath, mtimeMs: stats.mtimeMs, index };
     return index;
   } catch {
     return NOT_READABLE;

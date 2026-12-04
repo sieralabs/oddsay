@@ -70,6 +70,7 @@ import PerpShieldPanel from "@/components/PerpShieldPanel";
 import AiMarketBrief from "@/components/AiMarketBrief";
 import ReplayPanel from "@/components/ReplayPanel";
 import { PartnerTicker } from "@/components/ShowcaseSections";
+import ProtocolTelemetryStrip from "@/components/ProtocolTelemetryStrip";
 import SiteFooter from "@/components/SiteFooter";
 
 const TRADED_KEY = "oddsay-traded-markets";
@@ -1565,6 +1566,7 @@ export default function TradeApp() {
         );
         const txReceipt: TxReceipt = {
           kind: "swap" as const,
+          pair: activeRound.pair ?? selectedPair,
           signature: signature as string,
           side,
           expectedTokensMicro: q.out,
@@ -1763,6 +1765,7 @@ export default function TradeApp() {
         const received = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
         const txReceipt: TxReceipt = {
           kind: "claim" as const,
+          pair: p.pair ?? selectedPair,
           signature: signature as string,
           actualTokens: p.tickets,
           payoutMusdc: p.payoutMusdc,
@@ -2291,6 +2294,8 @@ export default function TradeApp() {
         </section>
 
         <PartnerTicker />
+
+        <ProtocolTelemetryStrip onSelectPair={selectPair} />
 
         <div className="workstation-frame" id="live-desk">
           <div className="ws-chrome">

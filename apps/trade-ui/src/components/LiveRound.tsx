@@ -97,7 +97,15 @@ export default function LiveRound({
           {customMarket
             ? "Custom market · unverified outcome"
             : `${pair} · Will close ≥ open?`}{" "}
-          <span className={`badge ${round ? "live" : "net"}`}>{round ? "LIVE" : "PENDING"}</span>
+          <span
+            className={`badge ${round ? "live" : !customMarket && (spotUnavailable || spot?.status === "stale") ? "down" : "net"}`}
+          >
+            {round
+              ? "LIVE"
+              : !customMarket && (spotUnavailable || spot?.status === "stale")
+                ? "VOID"
+                : "PENDING"}
+          </span>
         </span>
         <span className="market-rule-chip">
           {round ? (round.oddsayRound ? "UP ≥ Strike" : "Custom Market") : "900s Epoch"}
@@ -142,7 +150,9 @@ export default function LiveRound({
             {customMarket
               ? "(not applicable)"
               : spot?.status === "stale"
-                ? "(off-hours)"
+                ? pair === "XAU/USD" || pair === "EUR/USD"
+                  ? "(off-hours)"
+                  : "(stale)"
                 : spotUnavailable
                   ? "(unavailable)"
                   : "(live)"}
@@ -284,7 +294,7 @@ export default function LiveRound({
               : spotUnavailable
                 ? `${pair} has no usable devnet Pyth Receiver oracle yet — quotes stay disabled rather than substituting another price.`
                 : spot?.status === "stale"
-                  ? `${pair} Pyth oracle is stale/off-hours — quotes stay disabled rather than substituting another price.`
+                  ? `${pair} Pyth oracle is ${pair === "XAU/USD" || pair === "EUR/USD" ? "stale/off-hours" : "stale on devnet"} — quotes stay disabled rather than substituting another price.`
                   : expired
                     ? "Window closed — waiting for the next 15m round at the UTC quarter-hour boundary."
                     : `Keeper opening this 15m ${pair} market on devnet — quotes unlock automatically once initialized.`
@@ -294,7 +304,7 @@ export default function LiveRound({
                 ? spotUnavailable
                   ? `${pair} has no usable devnet Pyth Receiver oracle yet — quotes stay disabled rather than substituting another price.`
                   : spot?.status === "stale"
-                    ? `${pair} Pyth oracle is stale/off-hours — quotes stay disabled rather than substituting another price.`
+                    ? `${pair} Pyth oracle is ${pair === "XAU/USD" || pair === "EUR/USD" ? "stale/off-hours" : "stale on devnet"} — quotes stay disabled rather than substituting another price.`
                     : `Syncing the canonical ${pair} Pyth oracle before enabling quotes.`
                 : "Enter an amount above 0 mUSDC to calculate exact token quotes.";
           return (
