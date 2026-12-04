@@ -143,7 +143,7 @@ export default function MobileTabBar() {
           <li className="mobile-tab-cell">
             <button
               type="button"
-              onClick={() => jumpTo("perp-shield-panel", "shield")}
+              onClick={() => jumpTo("perp-shield", "shield")}
               className={`mobile-tab-btn ${pathname === "/" && activeTab === "shield" ? "active" : ""}`}
             >
               <svg

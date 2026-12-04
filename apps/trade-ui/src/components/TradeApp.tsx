@@ -2556,20 +2556,18 @@ export default function TradeApp() {
               <div className="cockpit-side">
                 <div id="perp-shield">
                   {!activeRound || activeRound.oddsayRound ? (
-                    <div id="perp-shield-panel">
-                      <PerpShieldPanel
-                        key={selectedPair}
-                        round={activeRound}
-                        roundStatus={
-                          records?.rounds.find((r) => r.market === activeRound?.pda)?.status ?? null
-                        }
-                        pair={selectedPair}
-                        oracleLive={oracleLive}
-                        strike={strike}
-                        loading={updatedAt === null && pollError === null}
-                        onPrefill={onPrefill}
-                      />
-                    </div>
+                    <PerpShieldPanel
+                      key={selectedPair}
+                      round={activeRound}
+                      roundStatus={
+                        records?.rounds.find((r) => r.market === activeRound?.pda)?.status ?? null
+                      }
+                      pair={selectedPair}
+                      oracleLive={oracleLive}
+                      strike={strike}
+                      loading={updatedAt === null && pollError === null}
+                      onPrefill={onPrefill}
+                    />
                   ) : (
                     <section className="card" aria-label="Perp Shield unavailable">
                       <div className="card-title">Perp Shield</div>

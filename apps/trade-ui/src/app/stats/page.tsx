@@ -26,7 +26,7 @@ export default function StatsPage() {
         <nav className="topbar-nav" aria-label="Stats navigation">
           <Link href="/#market-terminal">Terminal</Link>
           <Link href="/#live-round">Trade</Link>
-          <Link href="/#perp-shield-panel">Shield</Link>
+          <Link href="/#perp-shield">Shield</Link>
           <Link href="/docs">Docs</Link>
         </nav>
 
