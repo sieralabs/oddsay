@@ -56,6 +56,22 @@ export async function confirmHttp(
     if (lastValidBlockHeight !== undefined) {
       const height = await conn.getBlockHeight("confirmed").catch(() => 0);
       if (height > lastValidBlockHeight + 8) {
+        // The height read and the status read are separate RPC calls: the
+        // transaction may have landed between them. Expiry only proves no NEW
+        // inclusion — a transaction already inside a block still finalizes.
+        // Re-read once before deciding: confirmed/finalized is a success,
+        // "processed" means it is inside a block so keep waiting, and only a
+        // still-null status is genuinely never-landed.
+        const recheck = await conn.getSignatureStatuses([signature]).catch(() => null);
+        const st2 = recheck?.value[0];
+        if (st2?.err) throw new Error(`transaction failed: ${JSON.stringify(st2.err)}`);
+        if (st2?.confirmationStatus === "confirmed" || st2?.confirmationStatus === "finalized") {
+          return;
+        }
+        if (st2?.confirmationStatus === "processed") {
+          await sleep(700);
+          continue;
+        }
         throw new Error(`transaction expired before confirmation: ${signature}`);
       }
     }

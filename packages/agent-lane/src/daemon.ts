@@ -147,6 +147,8 @@ interface ParticipationState {
   sizeUsdc?: number;
   signature?: string;
   commitmentSha256?: string;
+  poolQuoteOutMicro?: number;
+  receiptsPending?: boolean;
   reason?: string;
   at: number;
   claimed?: boolean;
@@ -246,14 +248,20 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         ) {
           st.decision = "traded";
           st.reason = `${st.reason ?? ""} reconciled-after-submit`.trim();
-          // Evidence first, state upgrade last: a crash between them leaves
-          // the record still "submitted", so the next tick rewrites the same
-          // receipts (writeCanonical is deterministic, the scoreboard row is
-          // keyed by round+agent) and then commits the upgrade. The reverse
-          // order could strand a traded record without its evidence chain.
+          // Evidence before the state upgrade where possible, but a receipt
+          // write failure must never bar the claim path: the fill receipt is
+          // audit, the claim is money. On failure the state still upgrades
+          // with receiptsPending, and every later tick retries the evidence.
           const key = file.replace(/\.json$/, "");
-          writeCanonical(join(cfg.receiptsDir, `${key}-fill.json`), { ...st });
-          updateScoreboard(cfg.receiptsDir, st);
+          try {
+            writeCanonical(join(cfg.receiptsDir, `${key}-fill.json`), { ...st });
+            updateScoreboard(cfg.receiptsDir, st);
+          } catch (err) {
+            st.receiptsPending = true;
+            log(
+              `${st.agent} round ${st.roundId}: receipt write failed, flagged for repair: ${err}`,
+            );
+          }
           writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
           log(`${st.agent} round ${st.roundId}: submitted swap reconciled as TRADED`);
         } else if (status?.err) {
@@ -272,6 +280,19 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         }
       }
       if (st.decision !== "traded" || st.claimed || !st.side) continue;
+      if (st.receiptsPending) {
+        try {
+          const key = file.replace(/\.json$/, "");
+          writeCanonical(join(cfg.receiptsDir, `${key}-fill.json`), { ...st });
+          updateScoreboard(cfg.receiptsDir, st);
+          st.receiptsPending = false;
+          writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
+          log(`${st.agent} round ${st.roundId}: receipt evidence repaired`);
+        } catch {
+          // Still unwritable — retry next tick; the claim path below proceeds
+          // regardless because evidence must never block money recovery.
+        }
+      }
       const round = settled.find((r) => r.roundId === st.roundId);
       if (!round) continue;
       const won =
@@ -494,6 +515,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
             sizeUsdc: cfg.sizeUsdc,
             signature: sig,
             commitmentSha256,
+            poolQuoteOutMicro: quote.out,
             at: nowSec(),
           };
           writeFileAtomic(stateFile, JSON.stringify(pending, null, 2));
