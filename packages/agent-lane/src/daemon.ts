@@ -129,7 +129,11 @@ interface ParticipationState {
   roundId: string;
   agent: AgentId;
   market: string;
-  decision: "traded" | "skipped";
+  // "submitted" is the crash-safe intermediate: the swap transaction was
+  // accepted by the network for processing but confirmation never finished
+  // (process death, or a throw before the state upgrade). It is reconciled
+  // at the start of every tick into either "traded" or "skipped".
+  decision: "traded" | "skipped" | "submitted";
   side?: Side;
   pUp?: number;
   poolUp?: number;
@@ -195,6 +199,39 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
   for (const file of readdirSync(cfg.stateDir).filter((f) => f.endsWith(".json"))) {
     try {
       const st = JSON.parse(readFileSync(join(cfg.stateDir, file), "utf8")) as ParticipationState;
+      if (st.decision === "submitted" && st.signature) {
+        // A previous tick submitted this swap but never recorded the outcome.
+        // Reconcile: confirmed/finalized upgrades to traded; a definite error
+        // or a round that settled with the signature still unknown means the
+        // transaction expired long before settlement and never landed.
+        const status = await conn
+          .getSignatureStatuses([st.signature])
+          .then((r) => r.value[0])
+          .catch(() => null);
+        if (
+          status &&
+          !status.err &&
+          (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")
+        ) {
+          st.decision = "traded";
+          st.reason = `${st.reason ?? ""} reconciled-after-submit`.trim();
+          writeFileSync(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
+          log(`${st.agent} round ${st.roundId}: submitted swap reconciled as TRADED`);
+        } else if (status?.err) {
+          st.decision = "skipped";
+          st.reason = `reconciled: transaction failed ${JSON.stringify(status.err).slice(0, 80)}`;
+          writeFileSync(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
+          continue;
+        } else {
+          const round = settled.find((r) => r.roundId === st.roundId);
+          if (round) {
+            st.decision = "skipped";
+            st.reason = "reconciled: submitted transaction never confirmed before settlement";
+            writeFileSync(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
+          }
+          continue;
+        }
+      }
       if (st.decision !== "traded" || st.claimed || !st.side) continue;
       const round = settled.find((r) => r.roundId === st.roundId);
       if (!round) continue;
@@ -406,6 +443,22 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         const commitmentSha256 = sha256Hex(canonicalJson(commitment));
 
         const direction = side === "UP" ? "usdcToYes" : "usdcToNo";
+        const onSubmitted = (sig: string) => {
+          const pending: ParticipationState = {
+            roundId: round.roundId,
+            agent,
+            market: round.market,
+            decision: "submitted",
+            side,
+            pUp: round6(pUp ?? 0.5),
+            poolUp: round6(pool.price),
+            sizeUsdc: cfg.sizeUsdc,
+            signature: sig,
+            commitmentSha256,
+            at: nowSec(),
+          };
+          writeFileSync(stateFile, JSON.stringify(pending, null, 2));
+        };
         const signature = await swapHttp(
           client,
           conn,
@@ -414,6 +467,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
           direction,
           amountInMicro,
           minOut,
+          onSubmitted,
         );
         const st: ParticipationState = {
           roundId: round.roundId,
@@ -455,6 +509,11 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
               2,
             ),
           );
+        } else {
+          // A "submitted" record exists: the swap is live on-chain and its
+          // confirmation threw. Reconciliation on the next tick decides —
+          // never downgrade it to a terminal skip here.
+          log(`${agent} round ${round.roundId}: submitted swap pending reconciliation next tick`);
         }
       }
     }

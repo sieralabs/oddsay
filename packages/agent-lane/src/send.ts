@@ -38,8 +38,14 @@ export async function confirmHttp(
   conn: Connection,
   signature: string,
   lastValidBlockHeight?: number,
-  timeoutMs = 25_000,
+  timeoutMs = 180_000,
 ): Promise<void> {
+  // When the blockhash expiry height is known it is the ONLY honest terminal
+  // condition short of confirmation: before it passes the transaction may
+  // still land, after it the transaction never can. Giving up earlier on a
+  // wall-clock timeout (the previous behaviour) misclassified live swaps as
+  // failed and orphaned real positions. The timeout survives purely as a
+  // backstop for a stalled devnet and is far wider than blockhash validity.
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const statuses = await conn.getSignatureStatuses([signature]);
@@ -62,6 +68,7 @@ export async function sendIxsHttp(
   conn: Connection,
   payer: Keypair,
   ixs: TransactionInstruction[],
+  onSubmitted?: (signature: string) => void,
 ): Promise<string> {
   const tx = new Transaction().add(...ixs);
   tx.feePayer = payer.publicKey;
@@ -71,6 +78,10 @@ export async function sendIxsHttp(
   const signature = await conn.sendRawTransaction(tx.serialize(), {
     preflightCommitment: "confirmed",
   });
+  // The transaction is live from this point: even if confirmation later
+  // throws or the process dies, the signature must survive somewhere
+  // structured so the position can be reconciled.
+  onSubmitted?.(signature);
   await confirmHttp(conn, signature, latest.lastValidBlockHeight);
   return signature;
 }
@@ -105,6 +116,7 @@ export async function swapHttp(
   direction: SwapDirection,
   amountInMicro: number,
   minOutputMicro: number,
+  onSubmitted?: (signature: string) => void,
 ): Promise<string> {
   const signer = payer.publicKey;
   const m = await client.fetchMarket(market);
@@ -127,7 +139,7 @@ export async function swapHttp(
     amountIn: amountInMicro,
     minOutput: minOutputMicro,
   });
-  return sendIxsHttp(conn, payer, [computeBudgetIx(CU.HEAVY), ...pre, ix]);
+  return sendIxsHttp(conn, payer, [computeBudgetIx(CU.HEAVY), ...pre, ix], onSubmitted);
 }
 
 /** Mirror of the sdk's send.claimWinnings, minus the WebSocket confirmation. */

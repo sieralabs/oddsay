@@ -115,6 +115,7 @@ class StatsCollector {
   private newestProcessed = new Map<string, string>();
   /** Transactions that returned null from getTransaction, by attempt count. */
   private unavailable = new Map<string, number>();
+  private scanIncomplete = new Set<string>();
   /**
    * Signatures given up on after MAX_NULL_TX_RETRIES null responses, kept
    * separate from successfully indexed ones so a cutover to a different RPC
@@ -269,10 +270,14 @@ class StatsCollector {
           break;
         }
       }
+      // An incomplete scan (any transaction fetch threw in a previous cycle)
+      // must keep the market eligible even after its claim is recorded —
+      // otherwise the failed transactions would never be retried.
+      const needsRetry = pendingUnavailable || this.scanIncomplete.has(pda);
       return shouldScanMarket(
         { resolved: market.resolved, endTs: market.endTs },
         this.claims.has(pda),
-        pendingUnavailable,
+        needsRetry,
         nowSec,
       );
     });
@@ -313,6 +318,7 @@ class StatsCollector {
     }
 
     let fetchFailures = 0;
+    const failedPdas = new Set<string>();
     await mapWithConcurrency(pending, TX_FETCH_CONCURRENCY, async ({ pda, signature }) => {
       const done = this.processed.get(pda) ?? new Set();
       let tx: unknown = null;
@@ -324,6 +330,7 @@ class StatsCollector {
       } catch {
         // Transient RPC failure: leave unprocessed so the next cycle retries.
         fetchFailures += 1;
+        failedPdas.add(pda);
         return;
       }
       if (!tx) {
@@ -334,6 +341,10 @@ class StatsCollector {
         this.unavailable.set(unavailableKey, misses);
         if (misses >= MAX_NULL_TX_RETRIES) {
           done.add(signature);
+          // Abandoned means terminal: drop the retry entry so it cannot pin
+          // the whole market as scan-eligible forever. The abandoned set
+          // below is what keeps the signature distinguishable.
+          this.unavailable.delete(unavailableKey);
           // Keep abandoned lookups distinguishable from indexed ones so an
           // RPC endpoint cutover can retry them from the cache.
           let market = this.abandoned.get(pda);
@@ -350,7 +361,11 @@ class StatsCollector {
       done.add(signature);
       this.recordTx(pda, signature, tx);
     });
-    for (const { pda } of sigLists) this.processed.set(pda, this.processed.get(pda) ?? new Set());
+    for (const { pda } of sigLists) {
+      this.processed.set(pda, this.processed.get(pda) ?? new Set());
+      if (failedPdas.has(pda)) this.scanIncomplete.add(pda);
+      else this.scanIncomplete.delete(pda);
+    }
     if (fetchFailures === 0) {
       // Advance the `until` cursor to the newest signature fetched per
       // market. Only on a completed cycle: a failed fetch leaves the cursor

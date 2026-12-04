@@ -50,7 +50,14 @@ export const RPC_HEADERS: Record<string, string> = {};
 // Idle polling budget: 3 minutes by default (down from 1) — settled markets
 // are terminal and live rounds only need a handful of polls per 15-minute
 // round. Tests/operators can tighten via env; the floor keeps it sane.
-export const REFRESH_MS = Math.max(15_000, Number(process.env.ODDSAY_STATS_REFRESH_MS ?? 180_000));
+export const REFRESH_MS = (() => {
+  const parsed = Number(process.env.ODDSAY_STATS_REFRESH_MS ?? 180_000);
+  // Non-numeric (e.g. "180_000" is not numeric input), non-finite or oversized
+  // values would collapse the timer to ~1ms and hot-loop the collector — fall
+  // back to the default instead, then apply the floor.
+  const valid = Number.isFinite(parsed) && parsed > 0 && parsed <= 2_147_483_647;
+  return Math.max(valid ? parsed : 180_000, 15_000);
+})();
 
 /** Optional path to the decision-proof JSON store (packages/decision-proof). */
 export const PROOF_STORE_PATH = process.env.ODDSAY_PROOF_STORE ?? "";
