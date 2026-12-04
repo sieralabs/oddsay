@@ -853,8 +853,12 @@ export default function TradeApp() {
   // fail-closed here instead of relying on a prior positive snapshot.
   const recheckOracleAdmission = useCallback(
     async (pair: SupportedPair) => {
+      const watermarkAtStart = admissionObservedAtRef.current[pair] ?? 0;
       try {
-        const r = await fetch(`/api/spot?pair=${encodeURIComponent(pair)}`, { cache: "no-store" });
+        const r = await fetch(`/api/spot?pair=${encodeURIComponent(pair)}&fresh=1`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(7_000),
+        });
         const data = (await r.json().catch(() => null)) as
           | (PythSpot & { status?: "live" | "stale" | "unavailable" })
           | { error?: string; pair?: SupportedPair; status?: "unavailable"; generatedAt?: number }
@@ -868,13 +872,19 @@ export default function TradeApp() {
           }
         }
         if (!r.ok || data.status === "unavailable" || "error" in data) {
-          const nextAdmission = { ...oracleAdmissionByPairRef.current };
-          delete nextAdmission[pair];
-          oracleAdmissionByPairRef.current = nextAdmission;
-          setOracleAdmissionByPair(nextAdmission);
+          if (typeof data.generatedAt === "number" && Number.isFinite(data.generatedAt)) {
+            const nextAdmission = { ...oracleAdmissionByPairRef.current };
+            delete nextAdmission[pair];
+            oracleAdmissionByPairRef.current = nextAdmission;
+            setOracleAdmissionByPair(nextAdmission);
+          }
           return false;
         }
         if (!("price" in data) || typeof data.price !== "number") return false;
+        if (legacySolResponse && (admissionObservedAtRef.current[pair] ?? 0) !== watermarkAtStart) {
+          const current = oracleAdmissionByPairRef.current[pair];
+          return current ? spotSnapshotLive(current, pair, Math.floor(Date.now() / 1000)) : false;
+        }
         oracleAdmissionByPairRef.current = {
           ...oracleAdmissionByPairRef.current,
           [pair]: data as PythSpot,

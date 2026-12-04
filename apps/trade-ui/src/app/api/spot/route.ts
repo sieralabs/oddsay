@@ -21,6 +21,7 @@ export const runtime = "nodejs";
 const PRICE_UPDATE_V2_DISC = "22f123639d7ef4cd";
 const CACHE_MS = 3_000;
 const RPC_TIMEOUT_MS = 5_000;
+const BATCH_FAILURE_COOLDOWN_MS = 3_000;
 
 export interface SpotResponse {
   pair: SupportedPair;
@@ -45,6 +46,7 @@ const inflightSpot = new Map<SupportedPair, Promise<SpotResponse>>();
 const spotFailureAt = new Map<SupportedPair, number>();
 const cachedAllSpot = new Map<string, { expiresAt: number; data: SpotMap }>();
 const inflightAllSpot = new Map<string, Promise<SpotMap>>();
+let batchFailureAt = 0;
 
 function formatScaled(raw: bigint, expo: number): string {
   const neg = raw < 0n;
@@ -165,10 +167,13 @@ function runtimePairConfig(cfg: TradePairConfig): TradePairConfig {
   return override ? { ...cfg, pythAccount: override } : cfg;
 }
 
-async function fetchSpot(cfg: TradePairConfig): Promise<SpotResponse> {
+async function fetchSpot(
+  cfg: TradePairConfig,
+  options: { fresh?: boolean } = {},
+): Promise<SpotResponse> {
   if (!cfg.available) throw new Error(`${cfg.pair} oracle unavailable on devnet`);
   const hit = cachedSpot.get(cfg.pair);
-  if (hit && hit.expiresAt > Date.now()) return hit.data;
+  if (!options.fresh && hit && hit.expiresAt > Date.now()) return hit.data;
   let promise = inflightSpot.get(cfg.pair);
   if (!promise) {
     promise = rpcAccountInfo(runtimePairConfig(cfg).pythAccount)
@@ -196,9 +201,13 @@ async function fetchAllSpots(): Promise<SpotMap> {
   if (hit && hit.expiresAt > Date.now()) return hit.data;
   let promise = inflightAllSpot.get(key);
   if (!promise) {
+    if (Date.now() - batchFailureAt < BATCH_FAILURE_COOLDOWN_MS) {
+      throw new Error("Pyth batch account transport cooldown");
+    }
     promise = (async () => {
       const entries = new Map<SupportedPair, SpotEntry>();
       const needsRead: TradePairConfig[] = [];
+      const pendingSingles: Array<{ cfg: TradePairConfig; promise: Promise<SpotResponse> }> = [];
       for (const baseCfg of TRADE_PAIRS) {
         const cfg = runtimePairConfig(baseCfg);
         if (!cfg.available) {
@@ -216,7 +225,9 @@ async function fetchAllSpots(): Promise<SpotMap> {
         ) {
           entries.set(cfg.pair, singleHit.data);
         } else {
-          needsRead.push(cfg);
+          const pending = inflightSpot.get(cfg.pair);
+          if (pending) pendingSingles.push({ cfg, promise: pending });
+          else needsRead.push(cfg);
         }
       }
 
@@ -224,10 +235,13 @@ async function fetchAllSpots(): Promise<SpotMap> {
         let encodedByPair = new Map<SupportedPair, string | null>();
         try {
           const encoded = await rpcMultipleAccountInfo(needsRead.map((cfg) => cfg.pythAccount));
+          batchFailureAt = 0;
           encodedByPair = new Map(encoded.map((value, i) => [needsRead[i].pair, value]));
         } catch {
           // Transport failure is not pair-specific oracle evidence. Let the
-          // aggregate request fail instead of manufacturing negative rows.
+          // aggregate request fail instead of manufacturing negative rows, and
+          // bound repeated upstream retries during an outage.
+          batchFailureAt = Date.now();
           throw new Error("Pyth batch account transport failed");
         }
         for (const cfg of needsRead) {
@@ -239,6 +253,14 @@ async function fetchAllSpots(): Promise<SpotMap> {
           } catch {
             entries.set(cfg.pair, spotError(cfg.pair));
           }
+        }
+      }
+
+      for (const { cfg, promise: pending } of pendingSingles) {
+        try {
+          entries.set(cfg.pair, await pending);
+        } catch {
+          entries.set(cfg.pair, spotError(cfg.pair));
         }
       }
 
@@ -288,7 +310,8 @@ export async function GET(req: Request) {
     );
   }
   try {
-    const spot = withCurrentAge(await fetchSpot(pairConfig(pair)));
+    const fresh = new URL(req.url).searchParams.get("fresh") === "1";
+    const spot = withCurrentAge(await fetchSpot(pairConfig(pair), { fresh }));
     // Legacy clients call /api/spot without a pair/version parameter and treat
     // any numeric price in a successful response as live. Preserve live SOL
     // compatibility for them, but never encode a stale snapshot as a successful
