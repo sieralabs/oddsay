@@ -180,7 +180,11 @@ export function evidenceMatchesPair(
   pair: SupportedPair,
 ): boolean {
   if (!evidence) return false;
-  return evidence.feedId.toLowerCase().replace(/^0x/, "") === pairConfig(pair).feedId;
+  const feed = evidence.feedId.toLowerCase().replace(/^0x/, "");
+  // Early SOL-only operator records used the legacy numeric SOL feed marker
+  // "5". Accept it only in the SOL namespace; non-SOL pairs always require
+  // their canonical hex Pyth feed id.
+  return feed === pairConfig(pair).feedId || (pair === "SOL/USD" && feed === "5");
 }
 
 /**

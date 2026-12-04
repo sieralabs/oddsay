@@ -49,7 +49,7 @@ import {
   shortAddress,
   sideOfWinner,
 } from "@/lib/rounds";
-import { trustedOpenEvidenceFor, type RoundsResponse } from "@/lib/replay";
+import { inferRecordPair, trustedOpenEvidenceFor, type RoundsResponse } from "@/lib/replay";
 import {
   marketIdForRound,
   normalizePairParam,
@@ -1214,7 +1214,20 @@ export default function TradeApp() {
         if (body && !stop) {
           const legacySolRecords = selectedPair === "SOL/USD" && body.pair === undefined;
           if (body.pair === selectedPair || legacySolRecords) {
-            setRecords({ ...body, pair: selectedPair });
+            // During a mixed backend rollback a legacy response can be
+            // unfiltered. Re-filter every informational row client-side before
+            // assigning the selected-pair label to the response.
+            const matchesPair = (round: { pair?: unknown; name?: unknown; marketId?: unknown }) =>
+              inferRecordPair(round) === selectedPair;
+            setRecords({
+              ...body,
+              pair: selectedPair,
+              rounds: Array.isArray(body.rounds) ? body.rounds.filter(matchesPair) : [],
+              missingExample:
+                body.missingExample && matchesPair(body.missingExample)
+                  ? body.missingExample
+                  : null,
+            });
           }
         }
       } catch {

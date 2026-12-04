@@ -31,6 +31,7 @@ const {
   missingDataExample,
   openEvidenceFor,
   trustedOpenEvidenceFor,
+  evidenceMatchesPair,
 } = await import(join(root, "src/lib/replay.ts"));
 const { receiptFromWalletDeltas, solscanTx, tokenBalanceMicros } = await import(
   join(root, "src/lib/receipt.ts")
@@ -434,6 +435,18 @@ test("oracle pause, direct-link pair binding, and shared rounds loading are enfo
   assert.match(tradeApp, /pair === selectedPair\) continue/);
   assert.match(spotRoute, /generatedAt: Date\.now\(\)/);
   assert.match(tradeApp, /legacySolRecords/);
+  assert.match(tradeApp, /inferRecordPair\(round\) === selectedPair/);
+});
+
+test("legacy numeric SOL feed marker remains valid only inside the SOL namespace", () => {
+  const evidence = {
+    price: "100",
+    publishTime: 1_800_000_000,
+    feedId: "5",
+    account: "legacy",
+  };
+  assert.equal(evidenceMatchesPair(evidence, "SOL/USD"), true);
+  assert.equal(evidenceMatchesPair(evidence, "BTC/USD"), false);
 });
 
 test("strict replay settlement rejects close evidence from another pair feed", () => {
