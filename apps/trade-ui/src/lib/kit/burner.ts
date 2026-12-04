@@ -231,6 +231,30 @@ export type FundResult =
  * Never throws: a refusal (e.g. 1 claim per wallet per hour) comes back as
  * `{ funded: false, reason }` so the UI can show it.
  */
+async function requestStarterMusdc(owner: PublicKey): Promise<FundResult> {
+  try {
+    const res = await fetch("/api/starter-musdc", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ wallet: owner.toBase58() }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { funded: false, reason: body.error ?? `starter-musdc ${res.status}` };
+    }
+    if (body.funded && body.signature) {
+      return { funded: true, signature: body.signature, usdc: body.amountMusdc ?? 50, sol: 0 };
+    }
+    if (body.skipped === "sufficient_balance") {
+      return { funded: true, signature: "", usdc: 0, sol: 0 };
+    }
+    return { funded: false, reason: body.error ?? "starter-musdc skipped" };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { funded: false, reason: `starter-musdc unreachable (${msg})` };
+  }
+}
+
 export async function fundBurner(connection: Connection, owner: PublicKey): Promise<FundResult> {
   try {
     const res = await fetch(DEVNET.faucetUrl, {
@@ -240,13 +264,16 @@ export async function fundBurner(connection: Connection, owner: PublicKey): Prom
     });
     const body = await res.json();
     if (!res.ok) {
+      const fallback = await requestStarterMusdc(owner);
+      if (fallback.funded) return fallback;
       const retry = Number(res.headers.get("Retry-After")) || undefined;
       return { funded: false, reason: body.error ?? `faucet ${res.status}`, retryAfterSecs: retry };
     }
     await connection.confirmTransaction(body.signature, "confirmed");
     return { funded: true, signature: body.signature, usdc: body.amount, sol: body.sol ?? 0 };
   } catch (e) {
-    // fetch() only throws on network / CORS failures, with a cryptic message.
+    const fallback = await requestStarterMusdc(owner);
+    if (fallback.funded) return fallback;
     const msg = e instanceof Error ? e.message : String(e);
     return { funded: false, reason: `faucet unreachable (${msg})` };
   }

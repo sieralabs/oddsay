@@ -36,6 +36,16 @@ interface CompactStats {
     syncStatus: string;
     lastSyncAt: string | null;
   };
+  recentSwaps?: Array<{
+    signature: string;
+    blockTime: number | null;
+    wallet: string;
+    marketPda: string;
+    direction: "usdcToYes" | "usdcToNo";
+    amountInRaw: string;
+    pair: string;
+    cohort: "builder" | "agent" | "external";
+  }>;
 }
 
 let cached: { at: number; payload: CompactStats } | null = null;
@@ -54,6 +64,7 @@ async function fetchStatsJson(url: string): Promise<CompactStats | null> {
       totals: raw.totals,
       pairs: raw.pairs,
       collector: raw.collector,
+      recentSwaps: Array.isArray(raw.recentSwaps) ? raw.recentSwaps.slice(0, 25) : [],
     };
   } catch {
     return null;

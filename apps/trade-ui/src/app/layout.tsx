@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import MobileTabBar from "@/components/MobileTabBar";
 
 // Fonts are vendored woff2 files (OFL-licensed, sourced from the fontsource
 // project) so builds never depend on fetching Google Fonts at compile time —
@@ -49,7 +50,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang="en"
       className={`${inter.variable} ${spaceGrotesk.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable}`}
     >
-      <body>{children}</body>
+      <body>
+        {children}
+        <MobileTabBar />
+      </body>
     </html>
   );
 }

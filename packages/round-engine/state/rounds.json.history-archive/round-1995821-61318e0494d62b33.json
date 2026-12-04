@@ -1,0 +1,24 @@
+{
+  "schema": "oddsay-history-archive-v1",
+  "roundId": 1995821,
+  "reason": "routine-save",
+  "archivedAt": 1796293320895,
+  "entries": [
+    {
+      "ts": 1796293312432,
+      "event": "history-truncated",
+      "detail": "dropped 2 oldest history entries after cap 100",
+      "prevHash": "",
+      "hash": "23a6930c37cb469c1d10654c9ea666a900b33e5392a60919bbf770c8d7ef1a50"
+    },
+    {
+      "ts": 1796239839319,
+      "event": "error",
+      "detail": "open oracle write proof is missing or invalid; refusing to sign resolution",
+      "prevHash": "33d4da0008674c16b721f20e227dfe649afe3fb84cb616e3df78d8d01ec75567",
+      "hash": "d05a83ee1aeb76c5ac16ac51eec4e72dc5b7871c0c5c8cd6a8e4ced86b10e512",
+      "count": 5322,
+      "lastAt": 1796286752276
+    }
+  ]
+}

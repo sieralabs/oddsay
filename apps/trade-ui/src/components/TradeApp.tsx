@@ -67,6 +67,7 @@ import LiveRound from "@/components/LiveRound";
 import ReceiptCard from "@/components/ReceiptCard";
 import ClaimPanel from "@/components/ClaimPanel";
 import PerpShieldPanel from "@/components/PerpShieldPanel";
+import RoundSessionFeed from "@/components/RoundSessionFeed";
 import AiMarketBrief from "@/components/AiMarketBrief";
 import ReplayPanel from "@/components/ReplayPanel";
 import { PartnerTicker } from "@/components/ShowcaseSections";
@@ -2508,11 +2509,13 @@ export default function TradeApp() {
 
             {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
 
-            <MarketSelector
-              selectedPair={selectedPair}
-              onSelectPair={selectPair}
-              availability={pairAvailability}
-            />
+            <div id="market-terminal">
+              <MarketSelector
+                selectedPair={selectedPair}
+                onSelectPair={selectPair}
+                availability={pairAvailability}
+              />
+            </div>
 
             <div className="cockpit">
               <div className="cockpit-main">
@@ -2553,18 +2556,20 @@ export default function TradeApp() {
               <div className="cockpit-side">
                 <div id="perp-shield">
                   {!activeRound || activeRound.oddsayRound ? (
-                    <PerpShieldPanel
-                      key={selectedPair}
-                      round={activeRound}
-                      roundStatus={
-                        records?.rounds.find((r) => r.market === activeRound?.pda)?.status ?? null
-                      }
-                      pair={selectedPair}
-                      oracleLive={oracleLive}
-                      strike={strike}
-                      loading={updatedAt === null && pollError === null}
-                      onPrefill={onPrefill}
-                    />
+                    <div id="perp-shield-panel">
+                      <PerpShieldPanel
+                        key={selectedPair}
+                        round={activeRound}
+                        roundStatus={
+                          records?.rounds.find((r) => r.market === activeRound?.pda)?.status ?? null
+                        }
+                        pair={selectedPair}
+                        oracleLive={oracleLive}
+                        strike={strike}
+                        loading={updatedAt === null && pollError === null}
+                        onPrefill={onPrefill}
+                      />
+                    </div>
                   ) : (
                     <section className="card" aria-label="Perp Shield unavailable">
                       <div className="card-title">Perp Shield</div>
@@ -2627,6 +2632,15 @@ export default function TradeApp() {
                 error={claimError}
                 receipts={receipts}
                 onClaim={claim}
+              />
+            </div>
+
+            <div className="brief-full-row">
+              <RoundSessionFeed
+                key={`feed-${selectedPair}`}
+                pair={selectedPair}
+                activeMarket={activeRound?.pda ?? null}
+                walletAddress={publicKey?.toBase58() ?? null}
               />
             </div>
 
