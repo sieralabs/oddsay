@@ -67,6 +67,7 @@ import LiveRound from "@/components/LiveRound";
 import ReceiptCard from "@/components/ReceiptCard";
 import ClaimPanel from "@/components/ClaimPanel";
 import PerpShieldPanel from "@/components/PerpShieldPanel";
+import RoundSessionFeed from "@/components/RoundSessionFeed";
 import AiMarketBrief from "@/components/AiMarketBrief";
 import ReplayPanel from "@/components/ReplayPanel";
 import { PartnerTicker } from "@/components/ShowcaseSections";
@@ -2627,6 +2628,15 @@ export default function TradeApp() {
                 error={claimError}
                 receipts={receipts}
                 onClaim={claim}
+              />
+            </div>
+
+            <div className="brief-full-row">
+              <RoundSessionFeed
+                key={`feed-${selectedPair}`}
+                pair={selectedPair}
+                activeMarket={activeRound?.pda ?? null}
+                walletAddress={publicKey?.toBase58() ?? null}
               />
             </div>
 
