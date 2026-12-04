@@ -15,6 +15,7 @@ import {
   Transaction,
   TransactionInstruction,
 } from "@solana/web3.js";
+import bs58 from "bs58";
 import {
   createAssociatedTokenAccountInstruction,
   getAssociatedTokenAddressSync,
@@ -75,13 +76,18 @@ export async function sendIxsHttp(
   const latest = await conn.getLatestBlockhash("confirmed");
   tx.recentBlockhash = latest.blockhash;
   tx.sign(payer);
-  const signature = await conn.sendRawTransaction(tx.serialize(), {
+  // The signature is fixed the moment the transaction is signed — persist it
+  // BEFORE broadcast, not after. A crash between broadcast and a post-hoc
+  // callback would lose a live position with no recovery owner; a crash here
+  // instead leaves a submitted record for a transaction that never went out,
+  // which reconciliation harmlessly retires once the round settles.
+  if (!tx.signature) throw new Error("transaction unsigned after sign()");
+  const signature = bs58.encode(tx.signature);
+  onSubmitted?.(signature);
+  const returned = await conn.sendRawTransaction(tx.serialize(), {
     preflightCommitment: "confirmed",
   });
-  // The transaction is live from this point: even if confirmation later
-  // throws or the process dies, the signature must survive somewhere
-  // structured so the position can be reconciled.
-  onSubmitted?.(signature);
+  if (returned !== signature) throw new Error(`signature mismatch on broadcast: ${returned}`);
   await confirmHttp(conn, signature, latest.lastValidBlockHeight);
   return signature;
 }

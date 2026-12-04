@@ -246,12 +246,15 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         ) {
           st.decision = "traded";
           st.reason = `${st.reason ?? ""} reconciled-after-submit`.trim();
-          writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
-          // Same evidence chain as a normally confirmed trade — otherwise a
-          // reconciled position would miss its fill receipt and scoreboard row.
+          // Evidence first, state upgrade last: a crash between them leaves
+          // the record still "submitted", so the next tick rewrites the same
+          // receipts (writeCanonical is deterministic, the scoreboard row is
+          // keyed by round+agent) and then commits the upgrade. The reverse
+          // order could strand a traded record without its evidence chain.
           const key = file.replace(/\.json$/, "");
           writeCanonical(join(cfg.receiptsDir, `${key}-fill.json`), { ...st });
           updateScoreboard(cfg.receiptsDir, st);
+          writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
           log(`${st.agent} round ${st.roundId}: submitted swap reconciled as TRADED`);
         } else if (status?.err) {
           st.decision = "skipped";
