@@ -1089,7 +1089,9 @@ export default function TradeApp() {
     let active = true;
     const loadAllSpots = () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      void fetch("/api/spot?pair=all", { cache: "no-store" })
+      void fetch(`/api/spot?pair=all&exclude=${encodeURIComponent(selectedPair)}`, {
+        cache: "no-store",
+      })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (!active || !data || typeof data !== "object" || !data.spots) return;
