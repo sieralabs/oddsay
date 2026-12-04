@@ -848,6 +848,46 @@ export default function TradeApp() {
     return spotSnapshotLive(snapshot, pair, Math.floor(Date.now() / 1000));
   }, []);
 
+  // Force one dedicated, ordered oracle observation immediately before wallet
+  // handoff. Unlike the background pollers, transport/gateway failure is
+  // fail-closed here instead of relying on a prior positive snapshot.
+  const recheckOracleAdmission = useCallback(
+    async (pair: SupportedPair) => {
+      try {
+        const r = await fetch(`/api/spot?pair=${encodeURIComponent(pair)}`, { cache: "no-store" });
+        const data = (await r.json().catch(() => null)) as
+          | (PythSpot & { status?: "live" | "stale" | "unavailable" })
+          | { error?: string; pair?: SupportedPair; status?: "unavailable"; generatedAt?: number }
+          | null;
+        const legacySolResponse = pair === "SOL/USD" && data?.pair === undefined;
+        if (!data || (!legacySolResponse && data.pair !== pair)) return false;
+        if (typeof data.generatedAt === "number" && Number.isFinite(data.generatedAt)) {
+          if (!acceptAdmissionSpotObservation(pair, data.generatedAt)) {
+            const current = oracleAdmissionByPairRef.current[pair];
+            return current ? spotSnapshotLive(current, pair, Math.floor(Date.now() / 1000)) : false;
+          }
+        }
+        if (!r.ok || data.status === "unavailable" || "error" in data) {
+          const nextAdmission = { ...oracleAdmissionByPairRef.current };
+          delete nextAdmission[pair];
+          oracleAdmissionByPairRef.current = nextAdmission;
+          setOracleAdmissionByPair(nextAdmission);
+          return false;
+        }
+        if (!("price" in data) || typeof data.price !== "number") return false;
+        oracleAdmissionByPairRef.current = {
+          ...oracleAdmissionByPairRef.current,
+          [pair]: data as PythSpot,
+        };
+        setOracleAdmissionByPair(oracleAdmissionByPairRef.current);
+        return spotSnapshotLive(data as PythSpot, pair, Math.floor(Date.now() / 1000));
+      } catch {
+        return false;
+      }
+    },
+    [acceptAdmissionSpotObservation],
+  );
+
   useEffect(() => {
     receiptsRef.current = receipts;
   }, [receipts]);
@@ -1406,6 +1446,7 @@ export default function TradeApp() {
       const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
       const ticketMint = side === "UP" ? readClient.yesMint(pda) : readClient.noMint(pda);
       walletMutationBusy.current = true;
+      setBuyOraclePair(oraclePair);
       let releaseSubmissionLock: () => void;
       try {
         releaseSubmissionLock = await acquireSubmissionLock(walletAtStart.toBase58());
@@ -1414,9 +1455,9 @@ export default function TradeApp() {
         setActionError(
           `Could not take the wallet submission lock: ${e instanceof Error ? e.message : String(e)}`,
         );
+        setBuyOraclePair(null);
         return;
       }
-      setBuyOraclePair(oraclePair);
       let signature: string | null = null;
       let sendReturned = false;
       let persistedIntent: UncertainTransaction | null = null;
@@ -1459,11 +1500,14 @@ export default function TradeApp() {
           // baseline metadata is best-effort
         }
 
-        if (activeRound.oddsayRound && !oracleLiveNow(oraclePair)) {
-          setActionError(
-            `${oraclePair} oracle is not live; trading is paused rather than substituting another price.`,
-          );
-          return;
+        if (activeRound.oddsayRound) {
+          const oracleCurrent = await recheckOracleAdmission(oraclePair);
+          if (!oracleCurrent || !oracleLiveNow(oraclePair)) {
+            setActionError(
+              `${oraclePair} oracle is not live; trading is paused rather than substituting another price.`,
+            );
+            return;
+          }
         }
 
         // Persist the intended market before submission so a reload during the
@@ -1613,6 +1657,7 @@ export default function TradeApp() {
       uncertainTx,
       oracleLive,
       oracleLiveNow,
+      recheckOracleAdmission,
       selectedPair,
     ],
   );

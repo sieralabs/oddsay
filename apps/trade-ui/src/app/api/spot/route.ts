@@ -42,6 +42,7 @@ type SpotEntry =
 type SpotMap = Partial<Record<SupportedPair, SpotEntry>>;
 const cachedSpot = new Map<SupportedPair, { expiresAt: number; data: SpotResponse }>();
 const inflightSpot = new Map<SupportedPair, Promise<SpotResponse>>();
+const spotFailureAt = new Map<SupportedPair, number>();
 const cachedAllSpot = new Map<string, { expiresAt: number; data: SpotMap }>();
 const inflightAllSpot = new Map<string, Promise<SpotMap>>();
 
@@ -173,8 +174,13 @@ async function fetchSpot(cfg: TradePairConfig): Promise<SpotResponse> {
     promise = rpcAccountInfo(runtimePairConfig(cfg).pythAccount)
       .then((encoded) => {
         const data = decodePythAccount(encoded, runtimePairConfig(cfg));
+        spotFailureAt.delete(cfg.pair);
         cachedSpot.set(cfg.pair, { expiresAt: Date.now() + CACHE_MS, data });
         return data;
+      })
+      .catch((e) => {
+        spotFailureAt.set(cfg.pair, Date.now());
+        throw e;
       })
       .finally(() => {
         if (inflightSpot.get(cfg.pair) === promise) inflightSpot.delete(cfg.pair);
@@ -184,8 +190,8 @@ async function fetchSpot(cfg: TradePairConfig): Promise<SpotResponse> {
   return promise;
 }
 
-async function fetchAllSpots(exclude?: SupportedPair): Promise<SpotMap> {
-  const key = exclude ?? "all";
+async function fetchAllSpots(): Promise<SpotMap> {
+  const key = "all";
   const hit = cachedAllSpot.get(key);
   if (hit && hit.expiresAt > Date.now()) return hit.data;
   let promise = inflightAllSpot.get(key);
@@ -195,7 +201,6 @@ async function fetchAllSpots(exclude?: SupportedPair): Promise<SpotMap> {
       const needsRead: TradePairConfig[] = [];
       for (const baseCfg of TRADE_PAIRS) {
         const cfg = runtimePairConfig(baseCfg);
-        if (cfg.pair === exclude) continue;
         if (!cfg.available) {
           entries.set(cfg.pair, spotError(cfg.pair));
           continue;
@@ -204,7 +209,11 @@ async function fetchAllSpots(exclude?: SupportedPair): Promise<SpotMap> {
         // still uses the dedicated endpoint; this only avoids duplicate upstream
         // work for the lower-frequency all-pair display read.
         const singleHit = cachedSpot.get(cfg.pair);
-        if (singleHit && Date.now() - singleHit.data.generatedAt < 10_000) {
+        if (
+          singleHit &&
+          Date.now() - singleHit.data.generatedAt < 10_000 &&
+          (spotFailureAt.get(cfg.pair) ?? 0) <= singleHit.data.generatedAt
+        ) {
           entries.set(cfg.pair, singleHit.data);
         } else {
           needsRead.push(cfg);
@@ -227,10 +236,6 @@ async function fetchAllSpots(exclude?: SupportedPair): Promise<SpotMap> {
             if (!encoded) throw new Error("Pyth account empty");
             const decoded = decodePythAccount(encoded, cfg);
             entries.set(cfg.pair, decoded);
-            const existing = cachedSpot.get(cfg.pair);
-            if (!existing || existing.data.generatedAt <= decoded.generatedAt) {
-              cachedSpot.set(cfg.pair, { expiresAt: Date.now() + CACHE_MS, data: decoded });
-            }
           } catch {
             entries.set(cfg.pair, spotError(cfg.pair));
           }
@@ -267,7 +272,7 @@ export async function GET(req: Request) {
   if (pairParam === "all") {
     const excludeParam = new URL(req.url).searchParams.get("exclude");
     const exclude = isSupportedPair(excludeParam) ? excludeParam : undefined;
-    const cached = await fetchAllSpots(exclude);
+    const cached = await fetchAllSpots();
     const spots = Object.fromEntries(
       Object.entries(cached)
         .filter(([pair]) => pair !== exclude)
