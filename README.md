@@ -14,6 +14,13 @@ ODDSAY brings non-custodial, 15-minute price protection and micro-duration hedgi
 
 It turns a prediction-market ticket into short-term downside protection for SOL perpetuals traders. You hold SOL and you are afraid the price drops in the next 15 minutes — you buy a DOWN ticket. If the price closes below the open, the ticket pays. No margin, no liquidation of the hedge, no central counterparty. Every round settles on-chain against Pyth and produces an auditable Decision Proof.
 
+## Why ODDSAY
+
+- **Problem:** Spot holders and perp traders get wiped out by sudden 15-minute volatility spikes, while existing perps expose users to liquidation and orderbook AMMs lack liquidity on short-expiry binary markets.
+- **Solution:** Continuous 900-second UTC prediction/hedging rounds (:00 / :15 / :30 / :45) powered by a Gaussian-CDF pm-AMM curve — quoting two-sided UP/DOWN liquidity from second zero with bounded max loss (your upfront ticket premium).
+- **Why Solana:** Sub-second finality makes deterministic 15-minute epochs (96 rounds/day per asset) viable on-chain with negligible gas and verifiable Pyth Receiver settlement proofs.
+- **Unit economics:** 2% upfront protocol fee displayed before wallet approval; 0% claim fee — every winning share redeems for 1.000000 mUSDC directly from the market vault.
+
 ## Links
 
 - **Live Terminal:** https://oddsay.sieralabs.com
@@ -32,13 +39,6 @@ No jumps, no faked steps. This is the exact flow a judge can repeat live in abou
 4. **Claim.** Redeem a winning ticket for 1 mUSDC per ticket. **Claim fee: 0%.**
 5. **Decision Proof.** Every resolved round shows its Pyth open/close evidence plus Solscan links to the resolve transaction and the claim transaction. A round with missing close evidence stays **PENDING** — it is never filled with a later or invented price.
 6. **Stats (supporting shot).** On-chain totals at [oddsay-stats.sieralabs.com](https://oddsay-stats.sieralabs.com): settled rounds and swaps, volume and fees. Honest numbers — the wallet count includes test and dev wallets (burner wallets created while testing, the builder and the agents), so it is **not** presented as a count of human users.
-
-## Why Solana & market thesis
-
-- **Problem:** Spot holders and perp traders get wiped out by sudden 15-minute volatility spikes, while existing perps expose users to liquidation and orderbook AMMs lack liquidity on short-expiry binary markets.
-- **Solution:** Continuous 900-second UTC prediction/hedging rounds (:00 / :15 / :30 / :45) powered by a Gaussian-CDF pm-AMM curve — quoting two-sided UP/DOWN liquidity from second zero with bounded max loss (your upfront ticket premium).
-- **Why Solana:** Sub-second finality makes deterministic 15-minute epochs (96 rounds/day per asset) viable on-chain with negligible gas and verifiable Pyth Receiver settlement proofs.
-- **Clear unit economics:** 2% upfront protocol fee displayed before wallet approval; 0% claim fee — every winning share redeems for 1.000000 mUSDC directly from the market vault.
 
 ## What is new in this hackathon build
 
@@ -99,9 +99,9 @@ npm run start -w apps/trade-ui
 
 Environment (all optional — see `apps/trade-ui/README.md` for the full table):
 
-| Variable | Meaning |
-| --- | --- |
-| `NEXT_PUBLIC_ODDSAY_RPC` | RPC endpoint (default `https://api.devnet.solana.com`) |
+| Variable                                   | Meaning                                                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `NEXT_PUBLIC_ODDSAY_RPC`                   | RPC endpoint (default `https://api.devnet.solana.com`)                                           |
 | `ODDSAY_ROUNDS_FILE` / `ODDSAY_ROUNDS_URL` | Round data for the REPLAY panel (without it, the panel falls back to a clearly labelled fixture) |
 
 Tests:
