@@ -1,3 +1,5 @@
+[![ODDSAY — 15-min non-custodial price protection on Solana (live demo)](https://img.youtube.com/vi/zAMLbkt5mKc/maxresdefault.jpg)](https://www.youtube.com/watch?v=zAMLbkt5mKc)
+
 # ODDSAY
 
 > **15-minute SOL price protection that Solana itself doesn't offer.**
