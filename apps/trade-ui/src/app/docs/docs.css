@@ -24,32 +24,58 @@
 .gb-nav-in {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   min-height: 54px;
-  padding: 6px 12px 6px 14px;
+  padding: 8px 14px;
 }
 
-.gb-search {
-  flex: 1 1 auto;
+.gb-nav .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  text-decoration: none;
+  color: #f4f7ff;
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.gb-nav .brand svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.gb-nav .gb-search {
+  flex: 1 1 200px;
+  min-width: 0;
   max-width: 380px;
   position: relative;
 }
 
-.gb-search input {
+.gb-nav .gb-search input[type="search"] {
   width: 100%;
+  min-height: 36px;
   height: 36px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.05);
+  box-shadow: none;
   color: #f4f7ff;
-  padding: 0 54px 0 32px;
+  font-family: inherit;
+  font-weight: 500;
+  padding: 0 40px 0 32px;
   font-size: 13px;
   outline: none;
+  -webkit-appearance: none;
+  appearance: none;
 }
 
-.gb-search input:focus {
+.gb-nav .gb-search input[type="search"]:focus {
   border-color: rgba(20, 241, 149, 0.55);
   background: rgba(20, 241, 149, 0.06);
+  box-shadow: none;
 }
 
 .gb-search input::placeholder {
@@ -455,11 +481,22 @@
   .gb-nav {
     border-radius: 16px;
   }
+  .gb-nav-in {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 12px;
+  }
   .gb-actions {
     display: none;
   }
   .gb-burger {
     display: inline-flex;
+    margin-left: auto;
+  }
+  .gb-nav .gb-search {
+    order: 3;
+    flex: 1 1 100%;
+    max-width: none;
   }
   .gb-shell {
     grid-template-columns: minmax(0, 1fr);

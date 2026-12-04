@@ -214,7 +214,7 @@ export default function DocsClient() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search docs (e.g. pm-AMM, Pyth, API, faucet)..."
+              placeholder="Search docs..."
               aria-label="Search ODDSAY documentation"
             />
             <kbd>/</kbd>
