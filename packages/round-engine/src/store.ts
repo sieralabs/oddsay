@@ -334,7 +334,7 @@ export class RoundStore {
    * to other fields instead of overwriting them from a stale whole-record copy.
    */
   updateRound(
-    roundId: number,
+    roundRef: Pick<RoundRecord, "pair" | "roundId">,
     mutator: (round: RoundRecord) => boolean,
   ): { changed: boolean; round: RoundRecord } {
     let result: { changed: boolean; round: RoundRecord } | undefined;
@@ -343,8 +343,18 @@ export class RoundStore {
         ? this.readValidFile()
         : ({ version: 2, updatedAt: 0, rounds: [] } as RoundsFile);
       disk.version = 2;
-      const idx = disk.rounds.findIndex((r) => r.roundId === roundId);
-      if (idx < 0) throw new Error(`round ${roundId} missing from ${this.file}`);
+      // roundId alone is NOT an identity in multi-pair stores: every pair
+      // shares the same roundId for one boundary. Matching by roundId only
+      // silently mutated the alphabetically-first pair (BTC/USD) for SOL/XAU
+      // closes — evidence landed on the wrong market or never landed at all.
+      const idx = disk.rounds.findIndex(
+        (r) => r.roundId === roundRef.roundId && pairOf(r) === pairOf(roundRef),
+      );
+      if (idx < 0) {
+        throw new Error(
+          `round ${roundRef.roundId} (${pairOf(roundRef)}) missing from ${this.file}`,
+        );
+      }
       const current = disk.rounds[idx];
       const working = structuredClone(current);
       const changed = mutator(working);
@@ -356,7 +366,7 @@ export class RoundStore {
       verifyOrRepairHistory(working);
       const compaction = compactHistoryEntriesDetailed(working.history);
       if (compaction.dropped.length) {
-        this.tryArchiveDroppedHistory(roundId, compaction.dropped, "atomic-update");
+        this.tryArchiveDroppedHistory(roundRef.roundId, compaction.dropped, "atomic-update");
       }
       working.history = compaction.entries;
       verifyOrRepairHistory(working);

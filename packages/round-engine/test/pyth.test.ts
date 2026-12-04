@@ -179,6 +179,88 @@ test("write proof parser accepts the exact push/post_update payload and rejects 
   );
 });
 
+test("direct receiver writes (BTC/XAU third-party shape) verify without push-oracle wrapper", () => {
+  const feed = Buffer.from(FEED, "hex");
+  const msg = Buffer.alloc(85);
+  msg[0] = 0;
+  feed.copy(msg, 1);
+  msg.writeBigInt64BE(15_012_345_678n, 33);
+  msg.writeBigUInt64BE(1234n, 41);
+  msg.writeInt32BE(-8, 49);
+  msg.writeBigInt64BE(1_800_000_001n, 53);
+  msg.writeBigInt64BE(1_800_000_000n, 61);
+  msg.writeBigInt64BE(15_012_345_678n, 69);
+  msg.writeBigUInt64BE(99n, 77);
+  const outerData = Buffer.concat([
+    Buffer.from("855fcfaf0b4f762c", "hex"),
+    Buffer.from([85, 0, 0, 0]),
+    msg,
+  ]);
+  const account = ORACLE_ACCOUNT;
+  const accounts = Array.from({ length: 7 }, () => "11111111111111111111111111111111");
+  accounts[4] = account;
+  accounts[6] = WRITE_AUTHORITY;
+  // No push-oracle program anywhere, no inner instructions: the writer calls
+  // the receiver's post_update directly, as BTC/USD and XAU/USD devnet writes do.
+  const tx = {
+    slot: 42,
+    meta: { err: null, innerInstructions: [] },
+    transaction: {
+      message: {
+        instructions: [
+          {
+            programId: PYTH_RECEIVER_PROGRAM_ID.toBase58(),
+            accounts,
+            data: encodeBase58(outerData),
+          },
+        ],
+      },
+    },
+  };
+  const evidence = {
+    feedId: FEED,
+    account,
+    writeAuthority: WRITE_AUTHORITY,
+    priceRaw: "15012345678",
+    confRaw: "1234",
+    emaPriceRaw: "15012345678",
+    emaConfRaw: "99",
+    expo: -8,
+    publishTime: 1_800_000_001,
+    prevPublishTime: 1_800_000_000,
+    postedSlot: 42,
+  };
+  assert.deepEqual(verifyPythWriteTransaction(tx, evidence as never), { ok: true });
+
+  const substituted = { ...evidence, priceRaw: "15012345679" };
+  assert.equal(
+    (verifyPythWriteTransaction(tx, substituted as never) as { reason?: string }).reason,
+    "write payload price mismatch",
+  );
+
+  // A direct write to a different price account must never satisfy the proof.
+  const otherAccounts = [...accounts];
+  otherAccounts[4] = "11111111111111111111111111111111";
+  const wrongAccountTx = {
+    ...tx,
+    transaction: {
+      message: {
+        instructions: [
+          {
+            programId: PYTH_RECEIVER_PROGRAM_ID.toBase58(),
+            accounts: otherAccounts,
+            data: encodeBase58(outerData),
+          },
+        ],
+      },
+    },
+  };
+  assert.equal(
+    (verifyPythWriteTransaction(wrongAccountTx, evidence as never) as { reason?: string }).reason,
+    "receiver post_update write not found in either write shape",
+  );
+});
+
 function proofTxFixture() {
   const feed = Buffer.from(FEED, "hex");
   const msg = Buffer.alloc(85);

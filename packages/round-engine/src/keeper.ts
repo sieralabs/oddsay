@@ -127,9 +127,9 @@ export interface KeeperOptions {
 
 export interface PassResult {
   touched: string[];
-  failures: Record<number, string>;
+  failures: Record<string, string>;
   /** Rounds whose local object was stale; they are reloaded on the next pass. */
-  conflicts: number[];
+  conflicts: string[];
 }
 
 function maxSlot(...values: (number | undefined)[]): number | undefined {
@@ -258,12 +258,15 @@ export class Keeper {
     // time-critical close capture. Store writes remain serialized by RoundStore.
     // Partition before processing: a round newly voided by processOne must not be
     // selected for a second recovery attempt later in this same pass.
+    // Identity is the pair-composite key, not the bare roundId: ETH/USD voids
+    // exist at nearly every roundId, and keying by roundId alone serialised
+    // every healthy pair at that boundary behind the void lane.
     const alreadyVoid = new Set(
-      candidates.filter((rec) => rec.status === "void").map((rec) => rec.roundId),
+      candidates.filter((rec) => rec.status === "void").map((rec) => this.keyOf(rec)),
     );
-    const settlementPending = candidates.filter((rec) => !alreadyVoid.has(rec.roundId));
+    const settlementPending = candidates.filter((rec) => !alreadyVoid.has(this.keyOf(rec)));
     await Promise.all(settlementPending.map((rec) => processOne(rec)));
-    for (const rec of candidates.filter((rec) => alreadyVoid.has(rec.roundId))) {
+    for (const rec of candidates.filter((rec) => alreadyVoid.has(this.keyOf(rec)))) {
       await processOne(rec);
     }
     return result;
@@ -276,14 +279,14 @@ export class Keeper {
     now = Math.floor(Date.now() / 1000),
   ): void {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[keeper] error on #${rec.roundId}: ${msg}`);
+    console.error(`[keeper] error on ${this.keyOf(rec)}: ${msg}`);
     if (msg.includes("round store conflict")) {
       // Drop the stale object. The next pass reloads the newer round instead of
       // compounding the conflict by writing an error through the old revision.
-      result.conflicts.push(rec.roundId);
+      result.conflicts.push(this.keyOf(rec));
       return;
     }
-    result.failures[rec.roundId] = msg;
+    result.failures[this.keyOf(rec)] = msg;
     try {
       if (err instanceof OracleWriteProofError) {
         this.noteOracleProofFailure(rec, msg, now, err.transient);
@@ -294,7 +297,7 @@ export class Keeper {
       }
     } catch (saveErr) {
       const saveMsg = saveErr instanceof Error ? saveErr.message : String(saveErr);
-      if (saveMsg.includes("round store conflict")) result.conflicts.push(rec.roundId);
+      if (saveMsg.includes("round store conflict")) result.conflicts.push(this.keyOf(rec));
       else throw saveErr;
     }
   }
@@ -901,7 +904,7 @@ export class Keeper {
       return false; // keep retrying inside CLOSE_WINDOW
     }
 
-    const update = this.store.updateRound(rec.roundId, (fresh) => {
+    const update = this.store.updateRound(rec, (fresh) => {
       if (fresh.status !== "open" || fresh.close) return false;
       fresh.close = close;
       this.attestEvidence(fresh, "close", close);

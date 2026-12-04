@@ -65,7 +65,41 @@ function decodeMessage(data: string): Buffer | undefined {
   return msg[0] === 0 ? msg : undefined;
 }
 
-/** Verify the exact push/post_update write for one captured receiver snapshot. */
+/** Field-by-field verification of one decoded 85-byte post_update payload. */
+function payloadMismatch(candidateMsg: Buffer, evidence: PriceEvidence): string | undefined {
+  const feed = candidateMsg.subarray(1, 33).toString("hex");
+  const fields = [
+    ["feed", feed === evidence.feedId],
+    ["price", candidateMsg.readBigInt64BE(33).toString() === evidence.priceRaw],
+    ["conf", candidateMsg.readBigUInt64BE(41).toString() === evidence.confRaw],
+    ["expo", candidateMsg.readInt32BE(49) === evidence.expo],
+    ["publish", Number(candidateMsg.readBigInt64BE(53)) === evidence.publishTime],
+    ["prevPublish", Number(candidateMsg.readBigInt64BE(61)) === evidence.prevPublishTime],
+    [
+      "emaPrice",
+      evidence.emaPriceRaw !== undefined &&
+        candidateMsg.readBigInt64BE(69).toString() === evidence.emaPriceRaw,
+    ],
+    [
+      "emaConf",
+      evidence.emaConfRaw !== undefined &&
+        candidateMsg.readBigUInt64BE(77).toString() === evidence.emaConfRaw,
+    ],
+  ] as const;
+  return fields.find(([, ok]) => !ok)?.[0];
+}
+
+/**
+ * Verify the exact post_update write for one captured receiver snapshot.
+ * Two on-chain write shapes are legitimate on devnet:
+ *  - push-oracle envelope: outer update_price_feed to the push oracle program
+ *    wrapping an inner CPI post_update into the receiver (SOL/USD writes), or
+ *  - direct envelope: an outer post_update instruction straight to the
+ *    receiver program, no push-oracle wrapper — how the third-party writers
+ *    publish BTC/USD and XAU/USD on devnet. Rejecting it stranded every
+ *    multi-asset resolution at the write-proof gate.
+ * Both shapes are verified field-by-field against the same 85-byte payload.
+ */
 export function verifyPythWriteTransaction(
   tx: WriteProofTransaction,
   evidence: PriceEvidence,
@@ -74,6 +108,28 @@ export function verifyPythWriteTransaction(
     return { ok: false, reason: "transaction slot does not match evidence postedSlot" };
   }
   if (tx.meta?.err) return { ok: false, reason: "write transaction failed" };
+
+  let mismatchReason = "write payload mismatch";
+  let sawCandidate = false;
+
+  // Shape 1: direct outer post_update to the receiver program.
+  for (const ix of tx.transaction.message.instructions) {
+    if (
+      ix.programId !== PYTH_RECEIVER_PROGRAM_ID.toBase58() ||
+      ix.accounts?.[4] !== evidence.account ||
+      ix.accounts?.[6] !== evidence.writeAuthority
+    ) {
+      continue;
+    }
+    const msg = decodeMessage(ix.data ?? "");
+    if (!msg) continue;
+    sawCandidate = true;
+    const bad = payloadMismatch(msg, evidence);
+    if (!bad) return { ok: true };
+    mismatchReason = `write payload ${bad} mismatch`;
+  }
+
+  // Shape 2: push-oracle outer wrapping an inner CPI post_update.
   const outerCandidates = tx.transaction.message.instructions
     .map((ix, index) => ({ ix, index }))
     .filter(({ ix }) => {
@@ -88,10 +144,6 @@ export function verifyPythWriteTransaction(
         return false;
       }
     });
-  if (!outerCandidates.length)
-    return { ok: false, reason: "outer update_price_feed write not found" };
-  let sawInnerCandidate = false;
-  let mismatchReason = "write payload mismatch";
   for (const { index } of outerCandidates) {
     const innerCandidates =
       tx.meta?.innerInstructions
@@ -107,33 +159,14 @@ export function verifyPythWriteTransaction(
           return decodeMessage(ix.data ?? "") !== undefined;
         }) ?? [];
     for (const inner of innerCandidates) {
-      sawInnerCandidate = true;
-      const candidateMsg = decodeMessage(inner.data ?? "")!;
-      const feed = candidateMsg.subarray(1, 33).toString("hex");
-      const fields = [
-        ["feed", feed === evidence.feedId],
-        ["price", candidateMsg.readBigInt64BE(33).toString() === evidence.priceRaw],
-        ["conf", candidateMsg.readBigUInt64BE(41).toString() === evidence.confRaw],
-        ["expo", candidateMsg.readInt32BE(49) === evidence.expo],
-        ["publish", Number(candidateMsg.readBigInt64BE(53)) === evidence.publishTime],
-        ["prevPublish", Number(candidateMsg.readBigInt64BE(61)) === evidence.prevPublishTime],
-        [
-          "emaPrice",
-          evidence.emaPriceRaw !== undefined &&
-            candidateMsg.readBigInt64BE(69).toString() === evidence.emaPriceRaw,
-        ],
-        [
-          "emaConf",
-          evidence.emaConfRaw !== undefined &&
-            candidateMsg.readBigUInt64BE(77).toString() === evidence.emaConfRaw,
-        ],
-      ] as const;
-      const bad = fields.find(([, ok]) => !ok)?.[0];
+      sawCandidate = true;
+      const bad = payloadMismatch(decodeMessage(inner.data ?? "")!, evidence);
       if (!bad) return { ok: true };
       mismatchReason = `write payload ${bad} mismatch`;
     }
   }
-  if (!sawInnerCandidate)
-    return { ok: false, reason: "inner receiver post_update write not found" };
+  if (!sawCandidate) {
+    return { ok: false, reason: "receiver post_update write not found in either write shape" };
+  }
   return { ok: false, reason: mismatchReason };
 }

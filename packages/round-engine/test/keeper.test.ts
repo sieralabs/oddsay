@@ -10,7 +10,7 @@ import type { KeeperOptions } from "../src/keeper";
 import { MarketOps } from "../src/market";
 import { PythDevnetSource } from "../src/pyth";
 import { RoundStore } from "../src/store";
-import { PriceEvidence, RoundRecord, Side, priceDecimal } from "../src/rounds";
+import { PriceEvidence, RoundRecord, Side, priceDecimal, roundKey } from "../src/rounds";
 import {
   COLLATERAL_MINT,
   TX_EXPIRY_GRACE_BLOCKS,
@@ -425,13 +425,13 @@ test("transaction expiry grace keeps automatic and manual swaps uncertain before
     ops.height = 100 + TX_EXPIRY_GRACE_BLOCKS;
 
     const uncertain = await keeper.pass(r.T + 10, r.roundId);
-    assert.equal(uncertain.failures[r.roundId], undefined);
+    assert.equal(uncertain.failures[roundKey(r.pair, r.roundId)], undefined);
     assert.equal(store.get(r.roundId)!.pendingTradeSignature, "sig-auto-old");
     assert.equal(ops.tradeAttempts, 0, "automatic pending survives inside expiry grace");
 
     ops.height = 100 + TX_EXPIRY_GRACE_BLOCKS + 1;
     const expired = await keeper.pass(r.T + 11, r.roundId);
-    assert.equal(expired.failures[r.roundId], undefined);
+    assert.equal(expired.failures[roundKey(r.pair, r.roundId)], undefined);
     assert.equal(store.get(r.roundId)!.pendingTradeSignature, undefined);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -536,7 +536,7 @@ test("manual and automatic pending swaps mutually exclude new submissions", asyn
     ops.height = 50;
     ops.statuses["sig-manual-pending"] = null;
     const pass = await keeper.pass(r.T + 10, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     assert.equal(ops.tradeAttempts, 0, "live manual pending blocks automatic submission");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -572,7 +572,7 @@ test("void recovery adopts a market that became resolved on-chain", async () => 
     ops.setOnchain(r.marketId, r.endTs, true, 1);
 
     const pass = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     const after = store.get(r.roundId)!;
     assert.equal(after.status, "resolved");
     assert.equal(after.winner, "yes");
@@ -626,7 +626,7 @@ test("overlapping service passes do not let a slow round starve another round's 
 
     assert.equal(pyth.closeCalls, 0, "the first pass runs before the close window opens");
     const second = await keeper.dispatchPass(closing.endTs + 1);
-    assert.equal(second.failures[closing.roundId], undefined);
+    assert.equal(second.failures[roundKey(closing.pair, closing.roundId)], undefined);
     assert.equal(pyth.closeCalls, 1, "close capture must start despite the unrelated slow round");
     assert.equal(store.get(closing.roundId)!.status, "closed");
     assert.equal(slowEntered, true);
@@ -673,7 +673,7 @@ test("a round captures its close while its own swap submission is still in fligh
     assert.equal(tradeEntered, true);
 
     const second = await keeper.dispatchPass(r.endTs + 1, r.roundId);
-    assert.equal(second.failures[r.roundId], undefined);
+    assert.equal(second.failures[roundKey(r.pair, r.roundId)], undefined);
     const closed = store.get(r.roundId)!;
     assert.equal(closed.status, "closed");
     assert.equal(closed.close?.publishTime, r.endTs + 1);
@@ -736,7 +736,7 @@ test("the stored open evidence policy survives keeper restarts with different op
       { tradeMusdc: 1, seedRaw: 10_000_000n, openToleranceSecs: 15 },
     );
     const pass = await restarted.pass(r.endTs + 2, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     assert.equal(store.get(r.roundId)!.status, "resolved");
     assert.deepEqual(ops.resolved, ["yes"]);
   } finally {
@@ -754,7 +754,7 @@ test("existing-market adoption recovers exact create and seed evidence", async (
     ops.recoveredSeedEvidence = { signature: "sig-create-seed", slot: 777, seedRaw: "10000000" };
 
     const pass = await keeper.pass(r.T + 1, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     const after = store.get(r.roundId)!;
     assert.equal(after.status, "open");
     assert.equal(after.seedSignature, "sig-create-seed");
@@ -778,7 +778,10 @@ test("existing-market adoption retries instead of adopting without verified seed
     ops.setOnchain(r.marketId, r.endTs, false, 0);
 
     const pass = await keeper.pass(r.T + 1, r.roundId);
-    assert.match(pass.failures[r.roundId] ?? "", /verified create\+seed evidence unavailable/);
+    assert.match(
+      pass.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /verified create\+seed evidence unavailable/,
+    );
     assert.equal(store.get(r.roundId)!.status, "pending");
     assert.equal(store.get(r.roundId)!.seedSignature, undefined);
   } finally {
@@ -800,7 +803,7 @@ test("residual reads use the confirmed seed slot as their LP visibility floor", 
     ops.slots["sig-seed"] = 555;
 
     const pass = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     assert.equal(store.get(r.roundId)!.seedSlot, 555);
     assert.equal(ops.residualFloors[0], 555);
   } finally {
@@ -824,7 +827,7 @@ test("zero residuals still floor post-claim balance reads at the LP observation 
     ops.lpObservationSlot = 700;
 
     const pass = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     assert.equal(ops.claimCalls[0], 700);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -848,7 +851,7 @@ test("a round that never held tokens completes as claimed instead of retrying fo
     ops.claimReturnsZero = true;
 
     const pass = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     const after = store.get(queued.roundId) as RoundRecord;
     assert.equal(after.status, "claimed");
     assert.match(after.claimNote ?? "", /no token position held/);
@@ -876,7 +879,7 @@ test("a zero read after a confirmed trade still retries instead of parking as cl
 
     const pass = await keeper.pass(r.endTs + 1, r.roundId);
     assert.ok(
-      pass.failures[r.roundId],
+      pass.failures[roundKey(r.pair, r.roundId)],
       "confirmed trade evidence must block the no-position shortcut",
     );
     const after = store.get(queued.roundId) as RoundRecord;
@@ -901,7 +904,7 @@ test("a verified full void withdrawal bypasses LP residuals and floors winnings 
     ops.setOnchain(r.marketId, r.endTs, true, 1);
 
     const pass = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     assert.equal(ops.residualFloors.length, 0, "fully withdrawn LP must not be required");
     assert.equal(ops.claimCalls[0], 650);
   } finally {
@@ -921,7 +924,10 @@ test("missing seed evidence stops residual recovery instead of parking as claime
     ops.setOnchain(r.marketId, r.endTs, true, 1);
 
     const pass = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.match(pass.failures[r.roundId] ?? "", /seed transaction evidence missing/);
+    assert.match(
+      pass.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /seed transaction evidence missing/,
+    );
     assert.equal(store.get(r.roundId)!.status, "resolved");
     assert.equal(ops.residualClaims, 0);
     assert.equal(ops.claims, 0);
@@ -1356,7 +1362,10 @@ test("residual slot lag keeps round resolved across restart until RPC catches up
 
     // Pass 1: residual confirms at slot 500, but claim sees lagging RPC slot 499 -> stays resolved.
     const pass1 = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.match(pass1.failures[r.roundId] ?? "", /behind required transaction slot 500/);
+    assert.match(
+      pass1.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /behind required transaction slot 500/,
+    );
     const after1 = store.get(r.roundId)!;
     assert.equal(after1.status, "resolved");
     assert.equal(after1.residualSignature, "sig-residual");
@@ -1372,7 +1381,10 @@ test("residual slot lag keeps round resolved across restart until RPC catches up
       { tradeMusdc: 1, seedRaw: 10_000_000n },
     );
     const pass2 = await restarted.pass(r.endTs + 2, r.roundId);
-    assert.match(pass2.failures[r.roundId] ?? "", /behind required transaction slot 500/);
+    assert.match(
+      pass2.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /behind required transaction slot 500/,
+    );
     assert.equal(restartedStore.get(r.roundId)!.status, "resolved");
     assert.equal(ops.residualClaims, 1, "must not resubmit residual claim");
 
@@ -1380,12 +1392,15 @@ test("residual slot lag keeps round resolved across restart until RPC catches up
     // position-minting residual. A verified external claim is required.
     ops.viewSlot = 500;
     const unproven = await restarted.pass(r.endTs + 3, r.roundId);
-    assert.match(unproven.failures[r.roundId] ?? "", /no verified external claim/);
+    assert.match(
+      unproven.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /no verified external claim/,
+    );
     assert.equal(restartedStore.get(r.roundId)!.status, "resolved");
 
     ops.externalClaim = { signature: "sig-external-residual", slot: 500 };
     const pass4 = await restarted.pass(r.endTs + 4, r.roundId);
-    assert.equal(pass4.failures[r.roundId], undefined);
+    assert.equal(pass4.failures[roundKey(r.pair, r.roundId)], undefined);
     const after4 = restartedStore.get(r.roundId)!;
     assert.equal(after4.status, "claimed");
     assert.equal(after4.claimSignature, "sig-external-residual");
@@ -1414,7 +1429,10 @@ test("void recovery enforces withdrawal slot visibility including adopted withdr
 
     // Pass 1: adopts confirmed withdrawal at slot 700, RPC lags -> stays pending, keeps void reason.
     const pass1 = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.match(pass1.failures[r.roundId] ?? "", /behind required transaction slot 700/);
+    assert.match(
+      pass1.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /behind required transaction slot 700/,
+    );
     const after1 = store.get(r.roundId)!;
     assert.equal(after1.voidRecoveryPending, true);
     assert.equal(after1.voidWithdrawSignature, "sig-void-w");
@@ -1428,7 +1446,7 @@ test("void recovery enforces withdrawal slot visibility including adopted withdr
     // Pass 2: RPC catches up to slot 700 -> completes cleanly and clears voidRecoveryError only.
     ops.viewSlot = 700;
     const pass2 = await keeper.pass(r.endTs + 2, r.roundId);
-    assert.equal(pass2.failures[r.roundId], undefined);
+    assert.equal(pass2.failures[roundKey(r.pair, r.roundId)], undefined);
     const after2 = store.get(r.roundId)!;
     assert.equal(after2.voidRecoveryPending, false);
     assert.equal(after2.voidRecoveryError, undefined);
@@ -1460,7 +1478,7 @@ test("void recovery skips duplicate redemption when pendingVoidRedeemSignature c
     ops.statuses["sig-void-r"] = { err: null, confirmationStatus: "confirmed", slot: 705 };
 
     const result = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.equal(result.failures[r.roundId], undefined);
+    assert.equal(result.failures[roundKey(r.pair, r.roundId)], undefined);
     const after = store.get(r.roundId)!;
     assert.equal(after.voidRecoveryPending, false);
     assert.equal(after.voidRedeemSignature, "sig-void-r");
@@ -1731,7 +1749,7 @@ test("void path keeps reconciling a submitted pending swap without delaying void
     };
     ops.viewSlot = 600;
     const pass2 = await keeper.pass(r.endTs + 70, r.roundId);
-    assert.equal(pass2.failures[r.roundId], undefined);
+    assert.equal(pass2.failures[roundKey(r.pair, r.roundId)], undefined);
     const after2 = store.get(r.roundId)!;
     assert.equal(after2.status, "void");
     assert.equal(after2.voidRecoveryPending, false);
@@ -1761,7 +1779,10 @@ test("resolve rejects raw price evidence that disagrees with sealed open-price h
     store.save(r);
 
     const result = await keeper.pass(queued.endTs + 2, queued.roundId);
-    assert.match(result.failures[queued.roundId] ?? "", /does not match sealed history entry/);
+    assert.match(
+      result.failures[roundKey(queued.pair, queued.roundId)] ?? "",
+      /does not match sealed history entry/,
+    );
     assert.equal(ops.resolved.length, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1784,7 +1805,10 @@ test("resolve rejects non-integer publish timestamps restored from state", async
     ops.setOnchain(r.marketId, r.endTs);
 
     const result = await keeper.pass(r.endTs + 2, r.roundId);
-    assert.match(result.failures[r.roundId] ?? "", /publish time is not a safe integer/);
+    assert.match(
+      result.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /publish time is not a safe integer/,
+    );
     assert.equal(ops.resolved.length, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1924,7 +1948,7 @@ test("void recovery errors do not overwrite the terminal settlement reason", asy
     const after = store.get(r.roundId)!;
     assert.equal(after.reason, "close window missed");
     assert.equal(after.voidRecoveryError, "rpc withdrawal explosion");
-    assert.match(result.failures[r.roundId] ?? "", /rpc withdrawal explosion/);
+    assert.match(result.failures[roundKey(r.pair, r.roundId)] ?? "", /rpc withdrawal explosion/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -2091,13 +2115,16 @@ test("claim balance reads require a slot that includes a late-reconciled swap", 
     ops.viewSlot = 599;
 
     const pass1 = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.match(pass1.failures[r.roundId] ?? "", /behind required transaction slot 600/);
+    assert.match(
+      pass1.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /behind required transaction slot 600/,
+    );
     assert.equal(store.get(r.roundId)!.status, "resolved");
 
     ops.viewSlot = 600;
     const pass2 = await keeper.pass(r.endTs + 2, r.roundId);
     assert.match(
-      pass2.failures[r.roundId] ?? "",
+      pass2.failures[roundKey(r.pair, r.roundId)] ?? "",
       /no token position after a confirmed swap at slot 600/,
     );
     assert.equal(
@@ -2108,7 +2135,7 @@ test("claim balance reads require a slot that includes a late-reconciled swap", 
 
     ops.claimReturnsZero = false;
     const pass3 = await keeper.pass(r.endTs + 3, r.roundId);
-    assert.equal(pass3.failures[r.roundId], undefined);
+    assert.equal(pass3.failures[roundKey(r.pair, r.roundId)], undefined);
     const after = store.get(r.roundId)!;
     assert.equal(after.status, "claimed");
     assert.deepEqual(after.tradeSignatures, ["sig-late-swap"]);
@@ -2139,13 +2166,16 @@ test("a verified external claim is adopted only at or after the position floor",
     ops.externalClaim = { signature: "sig-external-claim", slot: 599 };
 
     const tooEarly = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.match(tooEarly.failures[r.roundId] ?? "", /no verified external claim/);
+    assert.match(
+      tooEarly.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /no verified external claim/,
+    );
     assert.equal(store.get(r.roundId)!.status, "resolved");
     assert.equal(store.get(r.roundId)!.claimSignature, undefined);
 
     ops.externalClaim = { signature: "sig-external-claim", slot: 600 };
     const adopted = await keeper.pass(r.endTs + 2, r.roundId);
-    assert.equal(adopted.failures[r.roundId], undefined);
+    assert.equal(adopted.failures[roundKey(r.pair, r.roundId)], undefined);
     const after = store.get(r.roundId)!;
     assert.equal(after.status, "claimed");
     assert.equal(after.claimSignature, "sig-external-claim");
@@ -2176,7 +2206,7 @@ test("a verified external claim can settle residual-only positions", async () =>
     ops.externalClaim = { signature: "sig-external-residual-claim", slot: 600 };
 
     const pass = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     const after = store.get(r.roundId)!;
     assert.equal(after.status, "claimed");
     assert.equal(after.claimSignature, "sig-external-residual-claim");
@@ -2203,7 +2233,10 @@ test("a confirmed swap without a visible slot stays pending instead of being ado
     ops.statuses["sig-no-slot"] = { err: null, confirmationStatus: "confirmed" };
 
     const pass = await keeper.pass(r.T + 2, r.roundId);
-    assert.match(pass.failures[r.roundId] ?? "", /slot unavailable for confirmed swap/);
+    assert.match(
+      pass.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /slot unavailable for confirmed swap/,
+    );
     const after = store.get(r.roundId)!;
     assert.equal(after.pendingTradeSignature, "sig-no-slot");
     assert.equal(after.pendingTradeSide, "yes");
@@ -2242,13 +2275,16 @@ test("manual swap slots are included in claim balance floors", async () => {
     ops.slots["sig-manual-floor"] = undefined;
 
     const pass1 = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.match(pass1.failures[r.roundId] ?? "", /slot unavailable for confirmed manual swap/);
+    assert.match(
+      pass1.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /slot unavailable for confirmed manual swap/,
+    );
     assert.equal(store.get(r.roundId)!.status, "resolved");
     assert.equal(ops.claimCalls.length, 0);
 
     ops.slots["sig-manual-floor"] = 650;
     const pass2 = await keeper.pass(r.endTs + 2, r.roundId);
-    assert.equal(pass2.failures[r.roundId], undefined);
+    assert.equal(pass2.failures[roundKey(r.pair, r.roundId)], undefined);
     const after = store.get(r.roundId)!;
     assert.equal(after.status, "claimed");
     assert.equal(after.manualTrades?.[0].slot, 650);
@@ -2292,7 +2328,7 @@ test("keeper reconciles pending manual swaps before using their slot as a claim 
     ops.viewSlot = 650;
 
     const pass = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     const after = store.get(r.roundId)!;
     assert.equal(after.status, "claimed");
     assert.equal(after.manualTrades?.[0].status, "confirmed");
@@ -2320,7 +2356,7 @@ test("newly voided rounds are not retried for recovery twice in one pass", async
     pyth.close = undefined;
 
     const pass = await keeper.pass(r.endTs + 66, r.roundId);
-    assert.match(pass.failures[r.roundId] ?? "", /first recovery attempt failed/);
+    assert.match(pass.failures[roundKey(r.pair, r.roundId)] ?? "", /first recovery attempt failed/);
     assert.equal(store.get(r.roundId)!.status, "void");
     assert.equal(
       ops.recoverVoidCalls.length,
@@ -2347,7 +2383,7 @@ test("void recovery omits pair amounts when redemption skips balance reads", asy
     ops.setOnchain(r.marketId, r.endTs);
 
     const pass = await keeper.pass(r.endTs + 1, r.roundId);
-    assert.equal(pass.failures[r.roundId], undefined);
+    assert.equal(pass.failures[roundKey(r.pair, r.roundId)], undefined);
     const after = store.get(r.roundId)!;
     const complete = after.history
       .filter((entry) => entry.event === "void-recovery-complete")
@@ -2384,7 +2420,10 @@ test("resolution is not signed when oracle write proof cannot be verified", asyn
     pyth.proofAvailable = false;
 
     const result = await keeper.pass(r.endTs + 2, r.roundId);
-    assert.match(result.failures[r.roundId] ?? "", /oracle write proof is missing or invalid/);
+    assert.match(
+      result.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /oracle write proof is missing or invalid/,
+    );
     assert.equal(ops.resolved.length, 0);
     assert.equal(store.get(r.roundId)!.status, "closed");
   } finally {
@@ -2408,19 +2447,25 @@ test("oracle proof failures backoff, deduplicate identical errors, and halt afte
     pyth.proofAvailable = false;
 
     const first = await keeper.pass(r.endTs + 2, r.roundId);
-    assert.match(first.failures[r.roundId] ?? "", /oracle write proof is missing or invalid/);
+    assert.match(
+      first.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /oracle write proof is missing or invalid/,
+    );
     let current = store.get(r.roundId)!;
     assert.equal(current.oracleProofAttempts, 1);
     assert.equal(current.oracleProofRetryAfterTs, r.endTs + 2 + 60);
 
     const quiet = await keeper.pass(r.endTs + 10, r.roundId);
-    assert.equal(quiet.failures[r.roundId], undefined);
+    assert.equal(quiet.failures[roundKey(r.pair, r.roundId)], undefined);
     current = store.get(r.roundId)!;
     assert.equal(current.oracleProofAttempts, 1);
     assert.equal(current.history.filter((h) => h.event === "error").length, 1);
 
     const second = await keeper.pass(r.endTs + 63, r.roundId);
-    assert.match(second.failures[r.roundId] ?? "", /oracle write proof is missing or invalid/);
+    assert.match(
+      second.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /oracle write proof is missing or invalid/,
+    );
     current = store.get(r.roundId)!;
     assert.equal(current.oracleProofAttempts, 2);
     assert.equal(current.oracleProofRetryAfterTs, r.endTs + 63 + 120);
@@ -2431,7 +2476,10 @@ test("oracle proof failures backoff, deduplicate identical errors, and halt afte
 
     const haltNow = r.endTs + ORACLE_PROOF_TTL_SECS;
     const halted = await keeper.pass(haltNow, r.roundId);
-    assert.match(halted.failures[r.roundId] ?? "", /oracle write proof is missing or invalid/);
+    assert.match(
+      halted.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /oracle write proof is missing or invalid/,
+    );
     current = store.get(r.roundId)!;
     assert.equal(current.status, "unresolvable");
     assert.equal(current.oracleProofHaltedTs, haltNow);
@@ -2441,7 +2489,7 @@ test("oracle proof failures backoff, deduplicate identical errors, and halt afte
     const historyLength = current.history.length;
 
     const terminal = await keeper.pass(haltNow + 100, r.roundId);
-    assert.equal(terminal.failures[r.roundId], undefined);
+    assert.equal(terminal.failures[roundKey(r.pair, r.roundId)], undefined);
     assert.equal(store.get(r.roundId)!.status, "unresolvable");
     assert.equal(store.get(r.roundId)!.history.length, historyLength);
     assert.equal(ops.resolved.length, 0);
@@ -2478,7 +2526,7 @@ test("inconclusive oracle proof lookups back off without consuming the terminal 
 
     const now = r.endTs + ORACLE_PROOF_TTL_SECS + 100;
     const pass = await keeper.pass(now, r.roundId);
-    assert.match(pass.failures[r.roundId] ?? "", /temporarily inconclusive/);
+    assert.match(pass.failures[roundKey(r.pair, r.roundId)] ?? "", /temporarily inconclusive/);
     const current = store.get(r.roundId)!;
     assert.equal(current.status, "closed");
     assert.equal(current.oracleProofAttempts, undefined);
@@ -2512,7 +2560,7 @@ test("an unresolvable round resolves on a sparse rescue after oracle proof recov
     pyth.proofAvailable = true;
     const early = await keeper.pass(haltNow + 100, r.roundId);
     assert.equal(ops.resolved.length, 0);
-    assert.equal(early.failures[r.roundId], undefined);
+    assert.equal(early.failures[roundKey(r.pair, r.roundId)], undefined);
 
     await keeper.pass(haltNow + ORACLE_PROOF_TTL_SECS + 1, r.roundId);
     const current = store.get(r.roundId)!;
@@ -2547,7 +2595,7 @@ test("a failed rescue broadcast restores the retryable closed status", async () 
     pyth.proofAvailable = true;
     ops.resolveError = "broadcast unavailable";
     const pass = await keeper.pass(haltNow + ORACLE_PROOF_TTL_SECS + 1, r.roundId);
-    assert.match(pass.failures[r.roundId] ?? "", /broadcast unavailable/);
+    assert.match(pass.failures[roundKey(r.pair, r.roundId)] ?? "", /broadcast unavailable/);
     const current = store.get(r.roundId)!;
     assert.equal(current.status, "closed");
     assert.equal(current.pendingResolveSignature, "sig-resolve");
@@ -2604,7 +2652,7 @@ test("oracle evidence substitution after capture is rejected by the builder atte
     store.save(r);
     const result = await keeper.pass(r.endTs + 2, r.roundId);
     assert.match(
-      result.failures[r.roundId] ?? "",
+      result.failures[roundKey(r.pair, r.roundId)] ?? "",
       /close evidence attestation is missing or invalid/,
     );
     assert.equal(ops.resolved.length, 0);
@@ -2630,7 +2678,10 @@ test("settlement evidence must match legacy sealed history and duplicates are re
     // Legacy sealed entry whose decimal disagrees with the evidence.
     store.log(store.get(r.roundId)!, "open-price", `160.00000000 @ ${r.T}`);
     const legacy = await keeper.pass(r.endTs + 2, r.roundId);
-    assert.match(legacy.failures[r.roundId] ?? "", /does not match sealed history entry/);
+    assert.match(
+      legacy.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /does not match sealed history entry/,
+    );
     assert.equal(ops.resolved.length, 0);
 
     // A second open-price entry is tamper evidence by itself.
@@ -2642,7 +2693,10 @@ test("settlement evidence must match legacy sealed history and duplicates are re
       `150.00000000 @ ${r.T} raw=15000000000 expo=-8 sha256=${"0".repeat(64)}`,
     );
     const dup = await keeper.pass(r.endTs + 3, r.roundId);
-    assert.match(dup.failures[r.roundId] ?? "", /duplicate open-price history entries/);
+    assert.match(
+      dup.failures[roundKey(r.pair, r.roundId)] ?? "",
+      /duplicate open-price history entries/,
+    );
     assert.equal(ops.resolved.length, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -20,7 +20,7 @@ import {
 } from "./market";
 import { PythDevnetSource } from "./pyth";
 import { RoundStore } from "./store";
-import { ManualTradeIntent, RoundRecord, Side, recompute, roundLabel } from "./rounds";
+import { ManualTradeIntent, RoundRecord, Side, recompute, roundKey, roundLabel } from "./rounds";
 import {
   COLLATERAL_MINT,
   KEYPAIR_PATH,
@@ -828,9 +828,10 @@ async function main(): Promise<void> {
       store.save(rec);
     }
     const pass = await keeper.pass(undefined, roundId);
-    if (pass.failures[roundId] || pass.conflicts.includes(roundId)) {
+    const key = roundKey(rec.pair, roundId);
+    if (pass.failures[key] || pass.conflicts.includes(key)) {
       console.error(
-        `advance failed for round ${roundId}: ${pass.failures[roundId] ?? "store revision conflict"}`,
+        `advance failed for round ${roundId}: ${pass.failures[key] ?? "store revision conflict"}`,
       );
       process.exitCode = 1;
       return;
@@ -867,14 +868,15 @@ async function main(): Promise<void> {
     }
     const keeper = new Keeper(ops, new PythDevnetSource(createConnection()), store, {});
     let result = await keeper.pass(undefined, roundId);
-    if (result.conflicts.includes(roundId)) {
+    const key = roundKey(rec.pair, roundId);
+    if (result.conflicts.includes(key)) {
       // Retry once against the reloaded store; confirmed transactions are not
       // resubmitted because their exact signatures are reconciled first.
       result = await keeper.pass(undefined, roundId);
     }
     store.load();
     const fresh = store.get(roundId) ?? rec;
-    const failure = result.failures[roundId];
+    const failure = result.failures[key];
     console.log(
       JSON.stringify(
         {
@@ -894,7 +896,7 @@ async function main(): Promise<void> {
     );
     if (
       failure ||
-      result.conflicts.includes(roundId) ||
+      result.conflicts.includes(key) ||
       fresh.voidRecoveryPending ||
       fresh.pendingTradeSide
     ) {
