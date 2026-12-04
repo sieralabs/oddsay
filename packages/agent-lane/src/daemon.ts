@@ -11,7 +11,14 @@
  *  - the daemon must never crash on a transient round state: every round and
  *    every agent is isolated in its own try/catch.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Connection, PublicKey } from "@solana/web3.js";
 import type { PmAmmClient } from "@pm-amm/sdk";
@@ -149,6 +156,18 @@ interface ParticipationState {
 const logLine = (msg: string) => console.log(`[${new Date().toISOString()}] [lane] ${msg}`);
 
 /**
+ * State records gate both idempotency and claim recovery, so a half-written
+ * file is worse than a missing one: the JSON parse failure skips the round
+ * forever. Write to a sibling temp file and rename atomically — a crash then
+ * leaves either the previous complete record or the new one, never a partial.
+ */
+function writeFileAtomic(file: string, data: string): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, data, "utf8");
+  renameSync(tmp, file);
+}
+
+/**
  * One shared connection for the whole daemon lifetime. Creating a Connection
  * per 30s tick used to leak a permanent rpc-websockets reconnect loop per tick
  * the moment any send/confirm touched it; submission is now HTTP-only and the
@@ -204,10 +223,22 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         // Reconcile: confirmed/finalized upgrades to traded; a definite error
         // or a round that settled with the signature still unknown means the
         // transaction expired long before settlement and never landed.
+        let statusErrored = false;
         const status = await conn
-          .getSignatureStatuses([st.signature])
+          // searchTransactionHistory: after a restart the recent-status cache
+          // no longer covers the signature — without this a finalized swap
+          // reads as null and would be misfiled as never-landed.
+          .getSignatureStatuses([st.signature], { searchTransactionHistory: true })
           .then((r) => r.value[0])
-          .catch(() => null);
+          .catch(() => {
+            statusErrored = true;
+            return null;
+          });
+        if (statusErrored) {
+          // A failed RPC read proves nothing about the transaction — retry
+          // next tick rather than deciding on a network error.
+          continue;
+        }
         if (
           status &&
           !status.err &&
@@ -215,19 +246,24 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         ) {
           st.decision = "traded";
           st.reason = `${st.reason ?? ""} reconciled-after-submit`.trim();
-          writeFileSync(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
+          writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
+          // Same evidence chain as a normally confirmed trade — otherwise a
+          // reconciled position would miss its fill receipt and scoreboard row.
+          const key = file.replace(/\.json$/, "");
+          writeCanonical(join(cfg.receiptsDir, `${key}-fill.json`), { ...st });
+          updateScoreboard(cfg.receiptsDir, st);
           log(`${st.agent} round ${st.roundId}: submitted swap reconciled as TRADED`);
         } else if (status?.err) {
           st.decision = "skipped";
           st.reason = `reconciled: transaction failed ${JSON.stringify(status.err).slice(0, 80)}`;
-          writeFileSync(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
+          writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
           continue;
         } else {
           const round = settled.find((r) => r.roundId === st.roundId);
           if (round) {
             st.decision = "skipped";
             st.reason = "reconciled: submitted transaction never confirmed before settlement";
-            writeFileSync(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
+            writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
           }
           continue;
         }
@@ -241,7 +277,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
       if (!won) {
         st.claimed = true;
         st.reason = `${st.reason ?? ""} lost-${round.winner}`.trim();
-        writeFileSync(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
+        writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
         log(`${st.agent} round ${st.roundId}: position lost (${round.winner}), no claim`);
         continue;
       }
@@ -253,7 +289,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
       );
       st.claimed = true;
       st.claimSignature = sig;
-      writeFileSync(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
+      writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
       writeCanonical(join(cfg.receiptsDir, `${st.roundId}-${st.agent}-claim.json`), {
         roundId: st.roundId,
         agent: st.agent,
@@ -309,7 +345,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         }
         if (idx < MIN_CANDLES) {
           log(`${agent} round ${round.roundId}: insufficient candle history, skip`);
-          writeFileSync(
+          writeFileAtomic(
             stateFile,
             JSON.stringify(
               {
@@ -333,7 +369,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         const pool = marketState(market, nowSec());
         if (pool.secondsLeft < 60) {
           log(`${agent} round ${round.roundId}: only ${pool.secondsLeft}s left, skip`);
-          writeFileSync(
+          writeFileAtomic(
             stateFile,
             JSON.stringify(
               {
@@ -356,7 +392,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         let rationale = "";
         if (agent === "A") {
           if (!model) {
-            writeFileSync(
+            writeFileAtomic(
               stateFile,
               JSON.stringify(
                 {
@@ -398,7 +434,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
 
         const bal = await balances(conn, new PublicKey(pubkeys[agent]));
         if ((bal.usdc ?? 0) < cfg.sizeUsdc || bal.sol < 0.002) {
-          writeFileSync(
+          writeFileAtomic(
             stateFile,
             JSON.stringify(
               {
@@ -457,7 +493,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
             commitmentSha256,
             at: nowSec(),
           };
-          writeFileSync(stateFile, JSON.stringify(pending, null, 2));
+          writeFileAtomic(stateFile, JSON.stringify(pending, null, 2));
         };
         const signature = await swapHttp(
           client,
@@ -482,7 +518,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
           commitmentSha256,
           at: nowSec(),
         };
-        writeFileSync(stateFile, JSON.stringify(st, null, 2));
+        writeFileAtomic(stateFile, JSON.stringify(st, null, 2));
         writeCanonical(join(cfg.receiptsDir, `${key}-fill.json`), {
           ...st,
           poolQuoteOutMicro: quote.out,
@@ -494,7 +530,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
       } catch (err) {
         log(`${agent} round ${round.roundId} error: ${err instanceof Error ? err.message : err}`);
         if (!existsSync(stateFile)) {
-          writeFileSync(
+          writeFileAtomic(
             stateFile,
             JSON.stringify(
               {
@@ -534,7 +570,7 @@ function updateScoreboard(receiptsDir: string, st: ParticipationState): void {
     board.rounds.push(row);
   }
   row[st.agent] = { side: st.side, sizeUsdc: st.sizeUsdc, signature: st.signature, pUp: st.pUp };
-  writeFileSync(file, JSON.stringify(board, null, 2));
+  writeFileAtomic(file, JSON.stringify(board, null, 2));
 }
 
 export async function runDaemon(cfg: DaemonConfig): Promise<void> {

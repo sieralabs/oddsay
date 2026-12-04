@@ -74,6 +74,10 @@ interface CacheShape {
   newestProcessed?: Array<[string, string]>;
   /** Signatures given up on after repeated null getTransaction responses. */
   abandoned?: Array<[string, string[]]>;
+  /** Null-response retry counts for lookups neither indexed nor abandoned yet. */
+  unavailable?: Array<[string, number]>;
+  /** Markets whose last scan threw partway — must stay retry-eligible. */
+  scanIncomplete?: string[];
   swaps: SwapRecord[];
   liquidity: LpRecord[];
   resolves: Array<[string, ResolveRecord]>;
@@ -759,7 +763,14 @@ class StatsCollector {
           const done = this.processed.get(pda);
           if (done) for (const sig of market) done.add(sig);
         }
+        // Pending-null retry counts are endpoint-specific for the same reason
+        // abandoned markers are: a different endpoint may serve the lookup.
+        this.unavailable = new Map(raw.unavailable ?? []);
       }
+      // Incomplete scans are endpoint-independent retry obligations: without
+      // restoring them a restart could retire a partially indexed market the
+      // moment its claim is recorded, silently dropping the missing swaps.
+      this.scanIncomplete = new Set(raw.scanIncomplete ?? []);
       this.swaps = raw.swaps ?? [];
       this.liquidity = raw.liquidity ?? [];
       this.resolves = new Map(raw.resolves ?? []);
@@ -788,6 +799,8 @@ class StatsCollector {
           return [pda, market ? [...set].filter((sig) => !market.has(sig)) : [...set]];
         }),
         abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
+        unavailable: [...this.unavailable.entries()],
+        scanIncomplete: [...this.scanIncomplete],
         newestProcessed: [...this.newestProcessed.entries()],
         swaps: [...this.swaps],
         liquidity: [...this.liquidity],
