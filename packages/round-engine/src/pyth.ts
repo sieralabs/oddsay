@@ -273,8 +273,16 @@ export class PythDevnetSource {
       return "invalid";
     };
     try {
-      if (evidence.writeTxSignature) {
-        const direct = await verifyTx(evidence.writeTxSignature);
+      // Direct candidates first: the signature recorded when verification
+      // previously succeeded, AND the capture-time write signature. The
+      // capture-time signature is the exact write transaction observed with
+      // the snapshot — without it, verification of third-party-written feeds
+      // depends entirely on scanning account history, which the write falls
+      // out of as newer writes pile up (or when history is pruned). The full
+      // payload is still verified field-by-field either way.
+      for (const candidate of [evidence.writeTxSignature, evidence.signature]) {
+        if (!candidate) continue;
+        const direct = await verifyTx(candidate);
         if (typeof direct === "object") return { state: "verified", ...direct };
       }
       let before: string | undefined;
