@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 export default function MobileTabBar() {
   const pathname = usePathname() ?? "/";
   const [moreOpen, setMoreOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"terminal" | "shield" | "trade" | "stats">("trade");
+  const [activeTab, setActiveTab] = useState<"home" | "shield" | "trade" | "stats">("home");
   const sheetRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -23,11 +23,11 @@ export default function MobileTabBar() {
     return () => document.removeEventListener("keydown", onKey);
   }, [moreOpen]);
 
-  const jumpTo = (id: string, tab: "terminal" | "shield" | "trade" | "stats") => {
+  const jumpTo = (id: string, tab: "home" | "shield" | "trade" | "stats") => {
     setMoreOpen(false);
     setActiveTab(tab);
     if (pathname !== "/") {
-      window.location.href = `/#${id}`;
+      window.location.href = id === "top" ? "/" : `/#${id}`;
       return;
     }
     const el = document.getElementById(id);
@@ -54,11 +54,11 @@ export default function MobileTabBar() {
       >
         <div aria-hidden="true" className="mobile-sheet-handle" />
         <nav aria-label="More ODDSAY sections" className="mobile-sheet-nav">
-          <button type="button" onClick={() => jumpTo("claim-panel", "terminal")} className="mobile-sheet-item">
+          <button type="button" onClick={() => jumpTo("claim-panel", "trade")} className="mobile-sheet-item">
             <span className="mobile-sheet-dot" />
             <span>Claim Winnings &amp; Receipts</span>
           </button>
-          <button type="button" onClick={() => jumpTo("replay-panel", "terminal")} className="mobile-sheet-item">
+          <button type="button" onClick={() => jumpTo("replay-panel", "trade")} className="mobile-sheet-item">
             <span className="mobile-sheet-dot" />
             <span>Decision Proof &amp; Replay</span>
           </button>
@@ -86,14 +86,14 @@ export default function MobileTabBar() {
           <li className="mobile-tab-cell">
             <button
               type="button"
-              onClick={() => jumpTo("market-terminal", "terminal")}
-              className={`mobile-tab-btn ${pathname === "/" && activeTab === "terminal" ? "active" : ""}`}
+              onClick={() => jumpTo("top", "home")}
+              className={`mobile-tab-btn ${pathname === "/" && activeTab === "home" ? "active" : ""}`}
             >
               <svg viewBox="0 0 24 24" className="mobile-tab-icon" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 3v18h18" />
-                <path d="m19 9-5 5-4-4-3 3" />
+                <path d="M3 10.5 12 3l9 7.5" />
+                <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
               </svg>
-              <span>Terminal</span>
+              <span>Home</span>
             </button>
           </li>
 
