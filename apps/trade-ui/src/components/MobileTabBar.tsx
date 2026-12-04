@@ -23,7 +23,7 @@ export default function MobileTabBar() {
     return () => document.removeEventListener("keydown", onKey);
   }, [moreOpen]);
 
-  const jumpTo = (id: string, tab: "terminal" | "shield" | "trade") => {
+  const jumpTo = (id: string, tab: "terminal" | "shield" | "trade" | "stats") => {
     setMoreOpen(false);
     setActiveTab(tab);
     if (pathname !== "/") {
@@ -86,7 +86,7 @@ export default function MobileTabBar() {
           <li className="mobile-tab-cell">
             <button
               type="button"
-              onClick={() => jumpTo("terminal", "terminal")}
+              onClick={() => jumpTo("live-desk", "terminal")}
               className={`mobile-tab-btn ${pathname === "/" && activeTab === "terminal" ? "active" : ""}`}
             >
               <svg viewBox="0 0 24 24" className="mobile-tab-icon" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -127,9 +127,10 @@ export default function MobileTabBar() {
           </li>
 
           <li className="mobile-tab-cell">
-            <a
-              href="https://oddsay-stats.sieralabs.com/"
-              className="mobile-tab-btn"
+            <button
+              type="button"
+              onClick={() => jumpTo("telemetry-stats", "stats")}
+              className={`mobile-tab-btn ${pathname === "/" && activeTab === "stats" ? "active" : ""}`}
             >
               <svg viewBox="0 0 24 24" className="mobile-tab-icon" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="18" y1="20" x2="18" y2="10" />
@@ -137,7 +138,7 @@ export default function MobileTabBar() {
                 <line x1="6" y1="20" x2="6" y2="14" />
               </svg>
               <span>Stats</span>
-            </a>
+            </button>
           </li>
 
           <li className="mobile-tab-cell">
