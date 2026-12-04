@@ -3,6 +3,7 @@
  */
 import type { MarketAccount } from "@pm-amm/sdk";
 import type { MarketState } from "./kit/pm-amm-helpers";
+import type { SupportedPair } from "./pairs";
 
 /** One pm-AMM market as the UI sees it, plus its ODDSAY classification. */
 export interface RoundView {
@@ -16,6 +17,8 @@ export interface RoundView {
   oddsayRound: boolean;
   /** True when the view comes from the ?market= direct link, not discovery. */
   directLink: boolean;
+  /** Supported ODDSAY pair namespace inferred strictly from marketId; null for custom markets. */
+  pair: SupportedPair | null;
 }
 
 /** A confirmed swap or claim, ready to render with a Solscan link. */
@@ -54,10 +57,17 @@ export interface ClaimablePosition {
   tickets: number;
   payoutMusdc: number;
   oddsayRound: boolean;
+  pair: SupportedPair | null;
 }
 
 /** Live on-chain Pyth spot snapshot. */
 export interface PythSpot {
+  pair?: SupportedPair;
+  status?: "live" | "stale";
+  ageSecs?: number;
+  staleAfterSecs?: number;
+  generatedAt?: number;
+  feedId?: string;
   price: number;
   priceStr: string;
   conf: number;
@@ -75,4 +85,5 @@ export interface HeldPosition {
   tickets: number;
   maxPayoutMusdc: number;
   oddsayRound: boolean;
+  pair: SupportedPair | null;
 }

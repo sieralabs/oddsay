@@ -1,3 +1,11 @@
+import {
+  isSupportedPair,
+  marketIdForRound,
+  pairConfig,
+  pairForMarketId,
+  type SupportedPair,
+} from "./pairs";
+
 /**
  * ODDSAY round records for the REPLAY panel.
  *
@@ -31,6 +39,10 @@ export interface ReplayEvidence {
 
 export interface ReplayRound {
   roundId: number;
+  /** On-chain market id when the operator record carries it. */
+  marketId?: number;
+  /** Canonical ODDSAY pair namespace; legacy SOL records may omit it upstream. */
+  pair?: SupportedPair;
   /** Round open boundary (unix seconds). */
   T: number;
   endTs: number;
@@ -43,6 +55,13 @@ export interface ReplayRound {
   close?: ReplayEvidence;
   resolveSignature?: string;
   claimSignature?: string;
+}
+
+export interface PairRoundStatus {
+  pair: SupportedPair;
+  activeRoundId: number | null;
+  activeStatus: string | null;
+  records: number;
 }
 
 export interface RoundsResponse {
@@ -58,6 +77,10 @@ export interface RoundsResponse {
   missingExample: ReplayRound | null;
   /** True when `missingExample` came from the labelled bundled fixture. */
   missingExampleFixture: boolean;
+  /** Pair selected by the request (or the SOL/USD default). */
+  pair?: SupportedPair;
+  /** Per-pair visibility across the full operator record set, before filtering. */
+  pairs?: PairRoundStatus[];
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
@@ -77,6 +100,28 @@ function unixSeconds(v: unknown): number | undefined {
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+/** Infer a record's pair without ever crossing another pair's namespace. */
+export function inferRecordPair(input: {
+  pair?: unknown;
+  name?: unknown;
+  marketId?: unknown;
+}): SupportedPair {
+  if (typeof input.pair === "string" && isSupportedPair(input.pair)) return input.pair;
+  if (typeof input.name === "string") {
+    const match = input.name.match(
+      /ODDSAY\s+(SOL\/USD|BTC\/USD|ETH\/USD|XAU\/USD|EUR\/USD)\s+15m/i,
+    );
+    if (match && isSupportedPair(match[1].toUpperCase()))
+      return match[1].toUpperCase() as SupportedPair;
+  }
+  const marketId = num(input.marketId);
+  if (marketId !== undefined) {
+    const byMarket = pairForMarketId(marketId);
+    if (byMarket) return byMarket;
+  }
+  return "SOL/USD";
 }
 
 function evidence(v: unknown): ReplayEvidence | undefined {
@@ -103,8 +148,13 @@ export function normalizeRound(v: unknown): ReplayRound | null {
   const roundId = num(v.roundId);
   if (T === undefined || endTs === undefined || roundId === undefined) return null;
   if (Math.floor(T / 900) !== roundId || T % 900 !== 0 || endTs - T !== 900) return null;
+  const marketId = num(v.marketId);
+  const pair = inferRecordPair({ pair: v.pair, name: v.name, marketId });
+  if (marketId !== undefined && marketId !== marketIdForRound(pair, roundId)) return null;
   return {
     roundId,
+    marketId,
+    pair,
     T,
     endTs,
     market: str(v.market) ?? "",
@@ -124,21 +174,37 @@ export function sortRounds(rounds: ReplayRound[]): ReplayRound[] {
   return [...rounds].sort((a, b) => b.endTs - a.endTs);
 }
 
+/** True when evidence belongs to the canonical feed for the selected pair. */
+export function evidenceMatchesPair(
+  evidence: ReplayEvidence | undefined,
+  pair: SupportedPair,
+): boolean {
+  if (!evidence) return false;
+  const feed = evidence.feedId.toLowerCase().replace(/^0x/, "");
+  // Early SOL-only operator records used the legacy numeric SOL feed marker
+  // "5". Accept it only in the SOL namespace; non-SOL pairs always require
+  // their canonical hex Pyth feed id.
+  return feed === pairConfig(pair).feedId || (pair === "SOL/USD" && feed === "5");
+}
+
 /**
  * The last RESOLVED round for the replay card: newest round that the operator
  * resolved with close evidence on chain. `resolvedLike` also accepts the
  * older "closed + winner" phrasing so the card survives schema drift, but it
  * never accepts a pending round as evidence-complete.
  */
-export function lastResolved(rounds: ReplayRound[]): ReplayRound | null {
+export function lastResolved(rounds: ReplayRound[], pair?: SupportedPair): ReplayRound | null {
   const recognizedWinner = (winner: ReplayRound["winner"]) =>
     winner === "yes" || winner === "no" || winner === "UP" || winner === "DOWN";
   const done = (r: ReplayRound) =>
+    (pair === undefined || (r.pair ?? "SOL/USD") === pair) &&
     (r.status === "resolved" ||
       r.status === "claimed" ||
       (r.status === "closed" && recognizedWinner(r.winner))) &&
     Boolean(r.close) &&
-    Boolean(r.resolveSignature);
+    Boolean(r.resolveSignature) &&
+    (pair === undefined ||
+      (evidenceMatchesPair(r.close, pair) && (!r.open || evidenceMatchesPair(r.open, pair))));
   return sortRounds(rounds).find(done) ?? null;
 }
 
@@ -171,21 +237,21 @@ export function openEvidenceFor(
   return round.open ?? null;
 }
 
-const PYTH_LEGACY_SOL_USD_FEED = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d";
 const OPEN_PUBLISH_LEAD_SECS = 15;
 const OPEN_PUBLISH_GRACE_SECS = 60;
 
-/** Open evidence only when it is the expected SOL/USD Pyth feed at the round opening. */
+/** Open evidence only when it is the expected pair Pyth feed at the round opening. */
 export function trustedOpenEvidenceFor(
   rounds: ReplayRound[],
   roundId: number,
   market?: string,
+  pair: SupportedPair = "SOL/USD",
 ): ReplayEvidence | null {
-  const round = rounds.find((r) => r.roundId === roundId);
-  const open = openEvidenceFor(rounds, roundId, market);
+  const round = rounds.find((r) => r.roundId === roundId && (r.pair ?? "SOL/USD") === pair);
+  const open =
+    round && (market === undefined || round.market === market) ? (round.open ?? null) : null;
   if (!round || !open) return null;
-  const feed = open.feedId.toLowerCase().replace(/^0x/, "");
-  const validFeed = feed === PYTH_LEGACY_SOL_USD_FEED || feed === "5";
+  const validFeed = evidenceMatchesPair(open, pair);
   const validTime =
     open.publishTime >= round.T - OPEN_PUBLISH_LEAD_SECS &&
     open.publishTime <= round.T + OPEN_PUBLISH_GRACE_SECS;

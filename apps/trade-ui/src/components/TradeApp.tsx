@@ -49,7 +49,15 @@ import {
   shortAddress,
   sideOfWinner,
 } from "@/lib/rounds";
-import { trustedOpenEvidenceFor, type RoundsResponse } from "@/lib/replay";
+import { inferRecordPair, trustedOpenEvidenceFor, type RoundsResponse } from "@/lib/replay";
+import {
+  marketIdForRound,
+  normalizePairParam,
+  pairConfig,
+  pairForMarketId,
+  TRADE_PAIRS,
+  type SupportedPair,
+} from "@/lib/pairs";
 import { receiptFromWalletDeltas, transactionTokenDeltas } from "@/lib/receipt";
 import type { ClaimablePosition, HeldPosition, PythSpot, RoundView, TxReceipt } from "@/lib/views";
 import type { ShieldPrefill } from "@/components/PerpShieldPanel";
@@ -68,6 +76,7 @@ const TRADED_KEY = "oddsay-traded-markets";
 const UNCERTAIN_TX_KEY = "oddsay-uncertain-transaction";
 const RECOVERY_OUTCOME_KEY = "oddsay-recovery-outcome";
 const POLL_MS = 15_000;
+const ORACLE_RECHECK_TIMEOUT_MS = 12_000;
 const UNSIGNED_RECOVERY_WAIT_MS = 5 * 60_000;
 const MAX_HISTORY_PAGES = 20;
 const BLOCK_TIME_SKEW_MS = 60_000;
@@ -147,6 +156,22 @@ function isCustomMarketConsentValid(
     consent.market === round.pda &&
     consent.authority === round.account.authority.toBase58()
   );
+}
+
+function spotSnapshotLive(snapshot: PythSpot, pair: SupportedPair, nowSecs: number): boolean {
+  // A server-classified stale snapshot cannot become fresh again for the same
+  // publishTime; live snapshots still age out locally between oracle polls.
+  if (snapshot.status === "stale") return false;
+  const configuredBudget = snapshot.staleAfterSecs ?? pairConfig(pair).staleAfterSecs;
+  // Pairless legacy SOL responses have no server observation timestamp and
+  // come from a producer whose own freshness ceiling was 120 seconds. Apply
+  // that ceiling locally because its later timestamp-less 503 cannot be ordered
+  // against an already accepted snapshot.
+  const budget =
+    pair === "SOL/USD" && snapshot.generatedAt === undefined
+      ? Math.min(configuredBudget, 120)
+      : configuredBudget;
+  return nowSecs - snapshot.publishTime <= budget;
 }
 
 function matchesDiscriminator(bytes: Uint8Array, expected: readonly number[]): boolean {
@@ -353,6 +378,7 @@ async function fetchWalletPositions(
           // integer-ticket reference case.
           payoutMusdc: round6(tickets * TICKET_PAYOUT_MUSDC),
           oddsayRound: v.oddsayRound,
+          pair: v.pair,
         });
       }
     } else {
@@ -372,6 +398,7 @@ async function fetchWalletPositions(
           tickets: upTickets,
           maxPayoutMusdc: round6(upTickets * TICKET_PAYOUT_MUSDC),
           oddsayRound: v.oddsayRound,
+          pair: v.pair,
         });
       }
       if (downTickets > 0) {
@@ -384,6 +411,7 @@ async function fetchWalletPositions(
           tickets: downTickets,
           maxPayoutMusdc: round6(downTickets * TICKET_PAYOUT_MUSDC),
           oddsayRound: v.oddsayRound,
+          pair: v.pair,
         });
       }
     }
@@ -682,7 +710,7 @@ export default function TradeApp() {
   );
 
   const params = useSearchParams();
-  const override = useMemo(() => {
+  const rawOverride = useMemo(() => {
     const raw = params.get("market");
     if (!raw) return null;
     try {
@@ -691,7 +719,68 @@ export default function TradeApp() {
       return null;
     }
   }, [params]);
+  const [overrideCleared, setOverrideCleared] = useState(false);
+  const override = overrideCleared ? null : rawOverride;
   const overridePda = override?.toBase58() ?? null;
+  const [selectedPair, setSelectedPair] = useState<SupportedPair>(() =>
+    normalizePairParam(params.get("pair")),
+  );
+  const [spotsByPair, setSpotsByPair] = useState<Partial<Record<SupportedPair, PythSpot>>>({});
+  const [spotStatusByPair, setSpotStatusByPair] = useState<
+    Partial<Record<SupportedPair, "live" | "stale" | "unavailable" | "unknown">>
+  >({});
+  const spotsByPairRef = useRef(spotsByPair);
+  const spotStatusByPairRef = useRef(spotStatusByPair);
+  const [oracleAdmissionByPair, setOracleAdmissionByPair] = useState<
+    Partial<Record<SupportedPair, PythSpot>>
+  >({});
+  const oracleAdmissionByPairRef = useRef(oracleAdmissionByPair);
+
+  useEffect(() => {
+    const next = normalizePairParam(params.get("pair"));
+    setSelectedPair((current) => (current === next ? current : next));
+  }, [params]);
+
+  const selectPair = useCallback((pair: SupportedPair) => {
+    setSelectedPair(pair);
+    // Pair selection is an explicit exit from direct-market deep-link mode;
+    // otherwise a verified SOL override could still receive a BTC-labelled buy.
+    setOverrideCleared(true);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("pair", pair);
+      url.searchParams.delete("market");
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${url.pathname}${url.search}${url.hash}`,
+      );
+    } catch {
+      // URL sync is progressive enhancement; pair state still switches locally.
+    }
+  }, []);
+
+  useEffect(() => {
+    setOverrideCleared(false);
+  }, [rawOverride]);
+
+  const spotObservedAtRef = useRef<Partial<Record<SupportedPair, number>>>({});
+  const admissionObservedAtRef = useRef<Partial<Record<SupportedPair, number>>>({});
+  const acceptSpotObservation = useCallback((pair: SupportedPair, observedAt: number) => {
+    const previous = spotObservedAtRef.current[pair] ?? 0;
+    if (observedAt < previous) return false;
+    spotObservedAtRef.current[pair] = observedAt;
+    return true;
+  }, []);
+  // Dedicated admission observations have their own watermark. Selector-batch
+  // observations may refresh display labels, but must not reject or otherwise
+  // order the dedicated reads that control verified-buy admission.
+  const acceptAdmissionSpotObservation = useCallback((pair: SupportedPair, observedAt: number) => {
+    const previous = admissionObservedAtRef.current[pair] ?? 0;
+    if (observedAt < previous) return false;
+    admissionObservedAtRef.current[pair] = observedAt;
+    return true;
+  }, []);
 
   const [rounds, setRounds] = useState<RoundView[]>([]);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
@@ -708,13 +797,13 @@ export default function TradeApp() {
   const [receipts, setReceipts] = useState<TxReceipt[]>([]);
   const [claimable, setClaimable] = useState<ClaimablePosition[]>([]);
   const [heldPositions, setHeldPositions] = useState<HeldPosition[]>([]);
-  const [spot, setSpot] = useState<PythSpot | null>(null);
   const [quickstartOpen, setQuickstartOpen] = useState(false);
   const [hasHeldPositions, setHasHeldPositions] = useState(false);
   const [unclassifiedTokenCount, setUnclassifiedTokenCount] = useState(0);
   const [claimScanState, setClaimScanState] = useState<"idle" | "scanning" | "ok">("idle");
   const debug = params.get("debug") === "1";
   const [buyBusy, setBuyBusy] = useState<"UP" | "DOWN" | null>(null);
+  const [buyOraclePair, setBuyOraclePair] = useState<SupportedPair | null>(null);
   const [claimBusy, setClaimBusy] = useState<string | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -735,6 +824,80 @@ export default function TradeApp() {
   const publicKeyRef = useRef(publicKey);
   const roundsRef = useRef(rounds);
   const receiptsRef = useRef(receipts);
+  const rawSpot = spotsByPair[selectedPair] ?? null;
+  const spot = useMemo(() => {
+    if (!rawSpot) return null;
+    const ageSecs = Math.max(0, nowSecs - rawSpot.publishTime);
+    return {
+      ...rawSpot,
+      ageSecs,
+      status: spotSnapshotLive(rawSpot, selectedPair, nowSecs) ? "live" : "stale",
+    } satisfies PythSpot;
+  }, [rawSpot, nowSecs, selectedPair]);
+
+  const admissionSpot = oracleAdmissionByPair[selectedPair] ?? null;
+  const oracleLive =
+    admissionSpot !== null && spotSnapshotLive(admissionSpot, selectedPair, nowSecs);
+
+  // A buy transaction can remain in progress across oracle polls. This
+  // callback reads the newest accepted snapshots rather than the value captured
+  // when the button was clicked. The refs are updated synchronously by the poll
+  // handlers, before React state is committed.
+  const oracleLiveNow = useCallback((pair: SupportedPair) => {
+    const snapshot = oracleAdmissionByPairRef.current[pair];
+    if (!snapshot) return false;
+    return spotSnapshotLive(snapshot, pair, Math.floor(Date.now() / 1000));
+  }, []);
+
+  // Force one dedicated, ordered oracle observation immediately before wallet
+  // handoff. Unlike the background pollers, transport/gateway failure is
+  // fail-closed here instead of relying on a prior positive snapshot.
+  const recheckOracleAdmission = useCallback(
+    async (pair: SupportedPair) => {
+      const watermarkAtStart = admissionObservedAtRef.current[pair] ?? 0;
+      try {
+        const r = await fetch(`/api/spot?pair=${encodeURIComponent(pair)}&fresh=1`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(ORACLE_RECHECK_TIMEOUT_MS),
+        });
+        const data = (await r.json().catch(() => null)) as
+          | (PythSpot & { status?: "live" | "stale" | "unavailable" })
+          | { error?: string; pair?: SupportedPair; status?: "unavailable"; generatedAt?: number }
+          | null;
+        const legacySolResponse = pair === "SOL/USD" && data?.pair === undefined;
+        if (!data || (!legacySolResponse && data.pair !== pair)) return false;
+        if (typeof data.generatedAt === "number" && Number.isFinite(data.generatedAt)) {
+          if (!acceptAdmissionSpotObservation(pair, data.generatedAt)) {
+            const current = oracleAdmissionByPairRef.current[pair];
+            return current ? spotSnapshotLive(current, pair, Math.floor(Date.now() / 1000)) : false;
+          }
+        }
+        if (!r.ok || data.status === "unavailable" || "error" in data) {
+          if (typeof data.generatedAt === "number" && Number.isFinite(data.generatedAt)) {
+            const nextAdmission = { ...oracleAdmissionByPairRef.current };
+            delete nextAdmission[pair];
+            oracleAdmissionByPairRef.current = nextAdmission;
+            setOracleAdmissionByPair(nextAdmission);
+          }
+          return false;
+        }
+        if (!("price" in data) || typeof data.price !== "number") return false;
+        if (legacySolResponse && (admissionObservedAtRef.current[pair] ?? 0) !== watermarkAtStart) {
+          const current = oracleAdmissionByPairRef.current[pair];
+          return current ? spotSnapshotLive(current, pair, Math.floor(Date.now() / 1000)) : false;
+        }
+        oracleAdmissionByPairRef.current = {
+          ...oracleAdmissionByPairRef.current,
+          [pair]: data as PythSpot,
+        };
+        setOracleAdmissionByPair(oracleAdmissionByPairRef.current);
+        return spotSnapshotLive(data as PythSpot, pair, Math.floor(Date.now() / 1000));
+      } catch {
+        return false;
+      }
+    },
+    [acceptAdmissionSpotObservation],
+  );
 
   useEffect(() => {
     receiptsRef.current = receipts;
@@ -850,7 +1013,9 @@ export default function TradeApp() {
       const { roundId } = currentRoundWindow(now);
       const ids: number[] = [];
       for (let i = ROUND_LOOKBACK; i >= 0; i--) ids.push(roundId - i);
-      const gridPdas = ids.map((id) => readClient.marketPda(id));
+      const gridPdas = ids.flatMap((id) =>
+        TRADE_PAIRS.map((cfg) => readClient.marketPda(marketIdForRound(cfg.pair, id))),
+      );
       const extra = [...loadTraded(), ...(override ? [override.toBase58()] : [])].filter(
         (p, i, a) => a.indexOf(p) === i,
       );
@@ -868,15 +1033,18 @@ export default function TradeApp() {
       targets.forEach((pda, i) => {
         const m = accounts[i];
         if (!m) return;
+        const marketId = Number(m.marketId);
+        const pair = pairForMarketId(marketId);
         views.push({
           pda: pda.toBase58(),
-          marketId: Number(m.marketId),
+          marketId,
           startTs: Number(m.startTs),
           endTs: Number(m.endTs),
           account: m,
           state: marketState(m),
-          oddsayRound: isOddsayRound(m, BUILDER_WALLET.toBase58(), now),
+          oddsayRound: pair !== null && isOddsayRound(m, BUILDER_WALLET.toBase58(), now, pair),
           directLink: override ? pda.equals(override) : false,
+          pair,
         });
       });
       setRounds(views);
@@ -927,25 +1095,139 @@ export default function TradeApp() {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const loadSpot = () => {
+    const watchedPairs = [
+      ...new Set([selectedPair, ...(buyOraclePair ? [buyOraclePair] : [])] as SupportedPair[]),
+    ];
+    const loadSpot = (pair: SupportedPair) => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      void fetch("/api/spot", { cache: "no-store" })
-        .then((r) => (r.ok ? (r.json() as Promise<PythSpot>) : null))
-        .then((data) => {
-          if (!active) return;
-          if (data && typeof data.price === "number") setSpot(data);
-          else setSpot((cur) => (cur && Date.now() / 1000 - cur.publishTime > 120 ? null : cur));
+      void fetch(`/api/spot?pair=${encodeURIComponent(pair)}`, { cache: "no-store" })
+        .then(async (r) => {
+          const data = (await r.json().catch(() => null)) as
+            | (PythSpot & { status?: "live" | "stale" | "unavailable" })
+            | { error?: string; pair?: SupportedPair; status?: "unavailable"; generatedAt?: number }
+            | null;
+          const invalidateSpot = () => {
+            // A current unavailable/error response invalidates the pair snapshot
+            // immediately in both render state and the running-transaction ref.
+            const nextSpots = { ...spotsByPairRef.current };
+            delete nextSpots[pair];
+            spotsByPairRef.current = nextSpots;
+            const nextAdmission = { ...oracleAdmissionByPairRef.current };
+            delete nextAdmission[pair];
+            oracleAdmissionByPairRef.current = nextAdmission;
+            setOracleAdmissionByPair(nextAdmission);
+            spotStatusByPairRef.current = {
+              ...spotStatusByPairRef.current,
+              [pair]: "unavailable",
+            };
+            setSpotsByPair(nextSpots);
+            setSpotStatusByPair(spotStatusByPairRef.current);
+          };
+          const legacySolResponse = pair === "SOL/USD" && data?.pair === undefined;
+          if (data && !legacySolResponse && data.pair !== pair) return;
+          if (data && typeof data.generatedAt === "number" && Number.isFinite(data.generatedAt)) {
+            if (!acceptAdmissionSpotObservation(pair, data.generatedAt)) return;
+          }
+          if (!r.ok) {
+            // Intermediary/gateway failures can arrive without the structured
+            // server timestamp. Those transport errors are not ordered oracle
+            // observations and must not erase a newer accepted live snapshot.
+            if (!data || typeof data.generatedAt !== "number" || !Number.isFinite(data.generatedAt))
+              return;
+            invalidateSpot();
+            return;
+          }
+          if (!data) return;
+          if (data.status === "unavailable" || "error" in data) {
+            invalidateSpot();
+            return;
+          }
+          // Positive and negative snapshots are ordered by server observation
+          // time across dedicated admission polls.
+          if ("price" in data && typeof data.price === "number") {
+            spotsByPairRef.current = {
+              ...spotsByPairRef.current,
+              [pair]: data as PythSpot,
+            };
+            oracleAdmissionByPairRef.current = {
+              ...oracleAdmissionByPairRef.current,
+              [pair]: data as PythSpot,
+            };
+            setOracleAdmissionByPair(oracleAdmissionByPairRef.current);
+            spotStatusByPairRef.current = {
+              ...spotStatusByPairRef.current,
+              [pair]: data.status ?? "live",
+            };
+            setSpotsByPair(spotsByPairRef.current);
+            setSpotStatusByPair(spotStatusByPairRef.current);
+          }
         })
         .catch(() => {});
     };
-    loadSpot();
-    const spotTimer = setInterval(loadSpot, 5_000);
+    const loadWatchedSpots = () => {
+      for (const pair of watchedPairs) loadSpot(pair);
+    };
+    loadWatchedSpots();
+    const spotTimer = setInterval(loadWatchedSpots, 5_000);
     return () => {
-      active = false;
+      // Clearing the interval must not discard an already-started dedicated
+      // response: after a pair switch that response may still own admission
+      // for an in-flight buy. It is keyed by pair and ordered by generatedAt.
       clearInterval(spotTimer);
     };
-  }, []);
+  }, [selectedPair, buyOraclePair, acceptAdmissionSpotObservation]);
+
+  // A lower-frequency all-pair oracle read drives truthful market-selector
+  // PENDING/OFF-HOURS labels without fabricating prices for inactive pairs.
+  useEffect(() => {
+    let active = true;
+    const loadAllSpots = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void fetch(`/api/spot?pair=all&exclude=${encodeURIComponent(selectedPair)}`, {
+        cache: "no-store",
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!active || !data || typeof data !== "object" || !data.spots) return;
+          const updates: Partial<Record<SupportedPair, PythSpot>> = {};
+          const removals: SupportedPair[] = [];
+          const statuses: Partial<
+            Record<SupportedPair, "live" | "stale" | "unavailable" | "unknown">
+          > = {};
+          for (const cfg of TRADE_PAIRS) {
+            // The dedicated selected-pair poller is the only writer allowed to
+            // control verified-buy admission for that pair; the batch refreshes
+            // selector status for the other pairs only.
+            if (cfg.pair === selectedPair) continue;
+            const spot = data.spots[cfg.pair];
+            if (spot && typeof spot.generatedAt === "number" && Number.isFinite(spot.generatedAt)) {
+              if (!acceptSpotObservation(cfg.pair, spot.generatedAt)) continue;
+            }
+            const validSnapshot = spot && typeof spot.price === "number" && spot.pair === cfg.pair;
+            if (validSnapshot) {
+              updates[cfg.pair] = spot as PythSpot;
+              statuses[cfg.pair] = spot.status === "stale" ? "stale" : "live";
+            } else {
+              removals.push(cfg.pair);
+              statuses[cfg.pair] = "unavailable";
+            }
+          }
+          const nextSpots = { ...spotsByPairRef.current, ...updates };
+          for (const pair of removals) delete nextSpots[pair];
+          spotsByPairRef.current = nextSpots;
+          spotStatusByPairRef.current = { ...spotStatusByPairRef.current, ...statuses };
+          setSpotsByPair(nextSpots);
+          setSpotStatusByPair(spotStatusByPairRef.current);
+        })
+        .catch(() => {});
+    };
+    loadAllSpots();
+    const timer = setInterval(loadAllSpots, 30_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [acceptSpotObservation, selectedPair]);
 
   useEffect(() => {
     poll();
@@ -966,9 +1248,33 @@ export default function TradeApp() {
     const live = rounds.filter(
       (v) => !v.state.resolved && v.state.secondsLeft > 0 && v.startTs <= nowSecs,
     );
-    if (overridePda) return live.find((v) => v.pda === overridePda) ?? null;
-    return live.find((v) => v.oddsayRound) ?? null;
-  }, [rounds, overridePda, nowSecs]);
+    if (overridePda) {
+      const linked = live.find((v) => v.pda === overridePda) ?? null;
+      // Never expose a verified override under a mismatched pair label, even
+      // for the single render before the deep-link pair synchronization effect.
+      if (linked?.oddsayRound && linked.pair && linked.pair !== selectedPair) return null;
+      return linked;
+    }
+    return live.find((v) => v.oddsayRound && v.pair === selectedPair) ?? null;
+  }, [rounds, overridePda, nowSecs, selectedPair]);
+
+  useEffect(() => {
+    if (!overridePda) return;
+    const linked = rounds.find((v) => v.pda === overridePda);
+    if (!linked?.oddsayRound || !linked.pair || linked.pair === selectedPair) return;
+    setSelectedPair(linked.pair);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("pair", linked.pair);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${url.pathname}${url.search}${url.hash}`,
+      );
+    } catch {
+      // deep-link state is already correct locally even when URL sync is unavailable
+    }
+  }, [rounds, overridePda, selectedPair]);
 
   const activeRoundPda = activeRound?.pda ?? null;
 
@@ -977,8 +1283,29 @@ export default function TradeApp() {
     let stop = false;
     const load = async () => {
       try {
-        const res = await fetch("/api/rounds", { cache: "no-store" });
-        if (res.ok && !stop) setRecords((await res.json()) as RoundsResponse);
+        const res = await fetch(`/api/rounds?pair=${encodeURIComponent(selectedPair)}`, {
+          cache: "no-store",
+        });
+        const body = res.ok ? ((await res.json()) as RoundsResponse) : null;
+        if (body && !stop) {
+          const legacySolRecords = selectedPair === "SOL/USD" && body.pair === undefined;
+          if (body.pair === selectedPair || legacySolRecords) {
+            // During a mixed backend rollback a legacy response can be
+            // unfiltered. Re-filter every informational row client-side before
+            // assigning the selected-pair label to the response.
+            const matchesPair = (round: { pair?: unknown; name?: unknown; marketId?: unknown }) =>
+              inferRecordPair(round) === selectedPair;
+            setRecords({
+              ...body,
+              pair: selectedPair,
+              rounds: Array.isArray(body.rounds) ? body.rounds.filter(matchesPair) : [],
+              missingExample:
+                body.missingExample && matchesPair(body.missingExample)
+                  ? body.missingExample
+                  : null,
+            });
+          }
+        }
       } catch {
         // keep the previous records; the panel labels the source
       }
@@ -989,7 +1316,7 @@ export default function TradeApp() {
       stop = true;
       clearInterval(id);
     };
-  }, [activeRoundPda]);
+  }, [activeRoundPda, selectedPair]);
   const activeRoundAuthority = activeRound?.account.authority.toBase58() ?? null;
   const previousRoundPdaRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1013,8 +1340,10 @@ export default function TradeApp() {
 
   const resolvedRounds = useMemo(
     () =>
-      rounds.filter((v) => v.state.resolved && v.state.winner).sort((a, b) => b.endTs - a.endTs),
-    [rounds],
+      rounds
+        .filter((v) => v.state.resolved && v.state.winner && v.pair === selectedPair)
+        .sort((a, b) => b.endTs - a.endTs),
+    [rounds, selectedPair],
   );
 
   const roundWindow = useMemo(() => currentRoundWindow(nowSecs), [nowSecs]);
@@ -1024,9 +1353,16 @@ export default function TradeApp() {
       records.rounds,
       roundIdAt(activeRound.endTs - ROUND_SECS),
       activeRound.pda,
+      selectedPair,
     );
     return open ? open.price : null;
-  }, [activeRound, records]);
+  }, [activeRound, records, selectedPair]);
+
+  useEffect(() => {
+    setGuard(null);
+    setActionError(null);
+    setRecords((current) => (current?.pair === selectedPair ? current : null));
+  }, [selectedPair]);
 
   const activeGuard = useMemo(() => {
     if (!guard || !activeRound || !publicKey) return null;
@@ -1041,6 +1377,45 @@ export default function TradeApp() {
     const [, walletResult] = await Promise.allSettled([poll(), refreshWallet()]);
     return walletResult.status === "fulfilled" && walletResult.value === true;
   }, [poll, refreshWallet]);
+
+  const pairClaimable = useMemo(
+    () => claimable.filter((p) => p.pair === selectedPair || p.pair === null),
+    [claimable, selectedPair],
+  );
+  const pairHeldPositions = useMemo(
+    () => heldPositions.filter((p) => p.pair === selectedPair || p.pair === null),
+    [heldPositions, selectedPair],
+  );
+  const pairAvailability = useMemo(() => {
+    const out: Record<
+      string,
+      { activeRoundId: number | null; spotStatus?: "live" | "stale" | "unavailable" | "unknown" }
+    > = {};
+    for (const cfg of TRADE_PAIRS) {
+      // On-chain round discovery is authoritative for the LIVE pill; operator
+      // records are only a fallback while the first scan is still in flight.
+      const discovered = rounds.find(
+        (v) =>
+          v.pair === cfg.pair &&
+          v.oddsayRound &&
+          !v.state.resolved &&
+          v.state.secondsLeft > 0 &&
+          v.startTs <= nowSecs,
+      );
+      const status = records?.pairs?.find((p) => p.pair === cfg.pair);
+      out[cfg.pair] = {
+        activeRoundId: discovered?.marketId ?? status?.activeRoundId ?? null,
+        spotStatus: (() => {
+          const snapshot = spotsByPair[cfg.pair];
+          if (snapshot) {
+            return spotSnapshotLive(snapshot, cfg.pair, nowSecs) ? "live" : "stale";
+          }
+          return spotStatusByPair[cfg.pair] ?? "unknown";
+        })(),
+      };
+    }
+    return out;
+  }, [rounds, nowSecs, records, spotsByPair, spotStatusByPair]);
 
   const buy = useCallback(
     async (side: "UP" | "DOWN") => {
@@ -1060,6 +1435,19 @@ export default function TradeApp() {
         );
         return;
       }
+      if (activeRound.oddsayRound && activeRound.pair && activeRound.pair !== selectedPair) {
+        setActionError(
+          `Selected pair ${selectedPair} does not control verified ${activeRound.pair} market ${activeRound.pda}; pair synchronization is required before buying.`,
+        );
+        return;
+      }
+      const oraclePair = activeRound.pair ?? selectedPair;
+      if (activeRound.oddsayRound && !oracleLive) {
+        setActionError(
+          `${oraclePair} oracle is not live; trading is paused rather than substituting another price.`,
+        );
+        return;
+      }
       const amount = Number(amountStr);
       if (!Number.isFinite(amount) || amount <= 0) return;
       const amountIn = Math.round(amount * Number(MICROS));
@@ -1069,6 +1457,7 @@ export default function TradeApp() {
       const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
       const ticketMint = side === "UP" ? readClient.yesMint(pda) : readClient.noMint(pda);
       walletMutationBusy.current = true;
+      setBuyOraclePair(oraclePair);
       let releaseSubmissionLock: () => void;
       try {
         releaseSubmissionLock = await acquireSubmissionLock(walletAtStart.toBase58());
@@ -1077,6 +1466,7 @@ export default function TradeApp() {
         setActionError(
           `Could not take the wallet submission lock: ${e instanceof Error ? e.message : String(e)}`,
         );
+        setBuyOraclePair(null);
         return;
       }
       let signature: string | null = null;
@@ -1119,6 +1509,16 @@ export default function TradeApp() {
           }
         } catch {
           // baseline metadata is best-effort
+        }
+
+        if (activeRound.oddsayRound) {
+          const oracleCurrent = await recheckOracleAdmission(oraclePair);
+          if (!oracleCurrent || !oracleLiveNow(oraclePair)) {
+            setActionError(
+              `${oraclePair} oracle is not live; trading is paused rather than substituting another price.`,
+            );
+            return;
+          }
         }
 
         // Persist the intended market before submission so a reload during the
@@ -1251,6 +1651,7 @@ export default function TradeApp() {
         releaseSubmissionLock();
         walletMutationBusy.current = false;
         setBuyBusy(null);
+        setBuyOraclePair(null);
       }
     },
     [
@@ -1265,6 +1666,10 @@ export default function TradeApp() {
       connection,
       refreshAll,
       uncertainTx,
+      oracleLive,
+      oracleLiveNow,
+      recheckOracleAdmission,
+      selectedPair,
     ],
   );
 
@@ -1841,7 +2246,7 @@ export default function TradeApp() {
         <section className="hero-stage" id="top">
           <span className="hero-eyebrow">
             <span className="live-dot" aria-hidden="true" />
-            SOL/USD · 15-Minute UTC Prediction Markets · Pyth Oracle
+            {selectedPair} · 15-Minute UTC Prediction Markets · Pyth Oracle
           </span>
           <h1>
             ODDSAY{" "}
@@ -1854,9 +2259,9 @@ export default function TradeApp() {
             <span className="serif-it grad-text">protection markets</span>
           </h1>
           <p className="tagline">
-            Hedge simulated SOL perpetual exposure in deterministic 15-minute rounds on Solana
-            devnet — fixed all-in pm-AMM quotes upfront, browser burner ready, and verifiable Pyth
-            settlement proof on every round.
+            Hedge simulated {pairConfig(selectedPair).base} perpetual exposure in deterministic
+            15-minute rounds on Solana devnet — fixed all-in pm-AMM quotes upfront, browser burner
+            ready, and verifiable Pyth settlement proof on every round.
           </p>
           <div className="hero-ctas">
             <a className="cta-primary" href="#live-desk">
@@ -2098,7 +2503,11 @@ export default function TradeApp() {
 
             {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
 
-            <MarketSelector />
+            <MarketSelector
+              selectedPair={selectedPair}
+              onSelectPair={selectPair}
+              availability={pairAvailability}
+            />
 
             <div className="cockpit">
               <div className="cockpit-main">
@@ -2106,9 +2515,12 @@ export default function TradeApp() {
                   <LiveRound
                     round={activeRound}
                     roundWindow={roundWindow}
+                    pair={selectedPair}
                     nowSecs={nowSecs}
                     strike={strike}
                     spot={spot}
+                    spotUnavailable={spotStatusByPair[selectedPair] === "unavailable" && !spot}
+                    oracleLive={oracleLive}
                     amountStr={amountStr}
                     onAmountChange={onAmountChange}
                     minTokensGuard={activeGuard}
@@ -2132,12 +2544,25 @@ export default function TradeApp() {
 
               <div className="cockpit-side">
                 <div id="perp-shield">
-                  <PerpShieldPanel
-                    round={activeRound}
-                    strike={strike}
-                    loading={updatedAt === null && pollError === null}
-                    onPrefill={onPrefill}
-                  />
+                  {!activeRound || activeRound.oddsayRound ? (
+                    <PerpShieldPanel
+                      key={selectedPair}
+                      round={activeRound}
+                      pair={selectedPair}
+                      oracleLive={oracleLive}
+                      strike={strike}
+                      loading={updatedAt === null && pollError === null}
+                      onPrefill={onPrefill}
+                    />
+                  ) : (
+                    <section className="card" aria-label="Perp Shield unavailable">
+                      <div className="card-title">Perp Shield</div>
+                      <div className="fine">
+                        Unavailable for this unverified custom market because no canonical asset
+                        pair, strike, or oracle relationship can be verified.
+                      </div>
+                    </section>
+                  )}
                 </div>
               </div>
             </div>
@@ -2160,14 +2585,21 @@ export default function TradeApp() {
 
             <div id="claim-panel" className="claim-full-row">
               <ClaimPanel
-                positions={claimable}
-                heldPositions={heldPositions}
+                positions={pairClaimable}
+                heldPositions={pairHeldPositions}
+                selectedPair={selectedPair}
                 spotPrice={spot?.price ?? null}
+                spotIsLive={spot?.status === "live"}
                 strikeByMarket={Object.fromEntries(
                   rounds
                     .map((r) => {
-                      const s = trustedOpenEvidenceFor(records?.rounds ?? [], r.startTs, r.pda);
-                      const n = s ? Number(s) : NaN;
+                      const s = trustedOpenEvidenceFor(
+                        records?.rounds ?? [],
+                        roundIdAt(r.endTs - ROUND_SECS),
+                        r.pda,
+                        r.pair ?? selectedPair,
+                      );
+                      const n = s ? Number(s.price) : NaN;
                       return Number.isFinite(n) ? ([r.pda, n] as const) : null;
                     })
                     .filter((entry): entry is readonly [string, number] => entry !== null),
@@ -2188,11 +2620,11 @@ export default function TradeApp() {
             </div>
 
             <div className="brief-full-row">
-              <AiMarketBrief />
+              <AiMarketBrief key={selectedPair} pair={selectedPair} />
             </div>
 
             <div id="replay-panel" className="cockpit cockpit-secondary">
-              <ReplayPanel records={records} onChainResolved={resolvedRounds} />
+              <ReplayPanel records={records} pair={selectedPair} onChainResolved={resolvedRounds} />
             </div>
           </div>
         </div>

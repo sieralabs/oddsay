@@ -23,6 +23,7 @@ import {
   type ReplayRound,
   type RoundsResponse,
 } from "@/lib/replay";
+import { DEFAULT_PAIR, normalizePairParam, TRADE_PAIRS, type SupportedPair } from "@/lib/pairs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -33,8 +34,16 @@ const MAX_LOCAL_FILE_BYTES = 64_000_000;
 const UPSTREAM_TIMEOUT_MS = 5_000;
 const SHARED_CACHE_MS = 5_000;
 
-let sharedCache: { expiresAt: number; body: RoundsResponse } | null = null;
-let sharedInflight: Promise<RoundsResponse> | null = null;
+const sharedCache = new Map<SupportedPair, { expiresAt: number; body: RoundsResponse }>();
+const sharedInflight = new Map<SupportedPair, Promise<RoundsResponse>>();
+interface SharedRoundsSource {
+  source: string;
+  fixture: boolean;
+  allNormalized: ReplayRound[];
+}
+
+let rawCache: { expiresAt: number; value: SharedRoundsSource } | null = null;
+let rawInflight: Promise<SharedRoundsSource> | null = null;
 
 function parseJsonText(text: string, maxBytes = MAX_UPSTREAM_BYTES): unknown {
   if (new TextEncoder().encode(text).byteLength > maxBytes) {
@@ -124,6 +133,8 @@ function normalizedRounds(raw: unknown): ReplayRound[] {
 function missingExampleSummary(round: ReplayRound): ReplayRound {
   return {
     roundId: round.roundId,
+    marketId: round.marketId,
+    pair: round.pair,
     T: round.T,
     endTs: round.endTs,
     market: "",
@@ -132,34 +143,89 @@ function missingExampleSummary(round: ReplayRound): ReplayRound {
   };
 }
 
-async function loadSharedRounds(): Promise<RoundsResponse> {
-  if (sharedCache && sharedCache.expiresAt > Date.now()) return sharedCache.body;
-  sharedInflight ??= (async () => {
-    const { source, fixture, raw } = await loadRaw();
-    const allNormalized = normalizedRounds(raw);
-    const rounds = allNormalized.slice(0, MAX_ROUNDS);
-
-    // Prefer a real operator example even when it is older than the displayed
-    // newest-20 window. Only when operator records have no missing-close example
-    // do we expose the bundled fixture as separate, explicitly-labelled metadata.
-    const operatorMissingExample = fixture ? null : missingDataExample(allNormalized);
-    const missingExampleRaw =
-      operatorMissingExample ?? missingDataExample(normalizedRounds(bundledFixture));
-    const missingExample = missingExampleRaw ? missingExampleSummary(missingExampleRaw) : null;
-    const missingExampleFixture =
-      missingExample !== null && (fixture || operatorMissingExample === null);
-    const body: RoundsResponse = { source, fixture, rounds, missingExample, missingExampleFixture };
-    sharedCache = { expiresAt: Date.now() + SHARED_CACHE_MS, body };
-    return body;
-  })().finally(() => {
-    sharedInflight = null;
-  });
-  return sharedInflight;
+function rowsForPair(rounds: RoundsResponse["rounds"], pair: SupportedPair) {
+  return rounds.filter((r) => (r.pair ?? DEFAULT_PAIR) === pair);
 }
 
-export async function GET() {
+function pairStatuses(allNormalized: RoundsResponse["rounds"], nowSecs: number) {
+  return TRADE_PAIRS.map((cfg) => {
+    const rows = rowsForPair(allNormalized, cfg.pair);
+    const active = rows.find((r) => r.status === "open" && r.market !== "" && r.endTs > nowSecs);
+    return {
+      pair: cfg.pair,
+      activeRoundId: active?.roundId ?? null,
+      activeStatus: active?.status ?? null,
+      records: rows.length,
+    };
+  });
+}
+
+async function loadSharedRaw(): Promise<SharedRoundsSource> {
+  if (rawCache && rawCache.expiresAt > Date.now()) return rawCache.value;
+  if (!rawInflight) {
+    rawInflight = loadRaw()
+      .then((value) => {
+        // Read, JSON parse, and normalization are shared across all supported
+        // pairs; pair fan-out only filters this one normalized snapshot.
+        const shared = {
+          source: value.source,
+          fixture: value.fixture,
+          allNormalized: normalizedRounds(value.raw),
+        };
+        rawCache = { expiresAt: Date.now() + SHARED_CACHE_MS, value: shared };
+        return shared;
+      })
+      .finally(() => {
+        rawInflight = null;
+      });
+  }
+  return rawInflight;
+}
+
+async function loadSharedRounds(pair: SupportedPair): Promise<RoundsResponse> {
+  const hit = sharedCache.get(pair);
+  if (hit && hit.expiresAt > Date.now()) return hit.body;
+  let promise = sharedInflight.get(pair);
+  if (!promise) {
+    promise = (async () => {
+      const { source, fixture, allNormalized } = await loadSharedRaw();
+      const pairRows = rowsForPair(allNormalized, pair);
+      const rounds = pairRows.slice(0, MAX_ROUNDS);
+      const nowSecs = Math.floor(Date.now() / 1000);
+
+      // Prefer a real operator example even when it is older than the displayed
+      // newest-20 window. Only when operator records have no missing-close example
+      // do we expose the bundled fixture as separate, explicitly-labelled metadata.
+      const operatorMissingExample = fixture ? null : missingDataExample(pairRows);
+      const missingExampleRaw =
+        operatorMissingExample ??
+        missingDataExample(rowsForPair(normalizedRounds(bundledFixture), pair));
+      const missingExample = missingExampleRaw ? missingExampleSummary(missingExampleRaw) : null;
+      const missingExampleFixture =
+        missingExample !== null && (fixture || operatorMissingExample === null);
+      const body: RoundsResponse = {
+        source,
+        fixture,
+        rounds,
+        missingExample,
+        missingExampleFixture,
+        pair,
+        pairs: pairStatuses(allNormalized, nowSecs),
+      };
+      sharedCache.set(pair, { expiresAt: Date.now() + SHARED_CACHE_MS, body });
+      return body;
+    })().finally(() => {
+      if (sharedInflight.get(pair) === promise) sharedInflight.delete(pair);
+    });
+    sharedInflight.set(pair, promise);
+  }
+  return promise;
+}
+
+export async function GET(req: Request) {
+  const pair = normalizePairParam(new URL(req.url).searchParams.get("pair"));
   try {
-    const body = await loadSharedRounds();
+    const body = await loadSharedRounds(pair);
     return NextResponse.json(body, { headers: { "cache-control": "no-store" } });
   } catch (e) {
     console.error("GET /api/rounds failed:", e);
@@ -170,6 +236,8 @@ export async function GET() {
         rounds: [],
         missingExample: null,
         missingExampleFixture: false,
+        pair,
+        pairs: [],
       } satisfies RoundsResponse,
       {
         status: 200,

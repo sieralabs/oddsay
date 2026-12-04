@@ -11,6 +11,7 @@ import type { ReplayRound, RoundsResponse } from "@/lib/replay";
 import { lastResolved, missingDataExample } from "@/lib/replay";
 import { roundWindowLabel, shortAddress, sideOfWinner } from "@/lib/rounds";
 import type { RoundView } from "@/lib/views";
+import type { SupportedPair } from "@/lib/pairs";
 
 function iso(sec: number): string {
   return new Date(sec * 1000).toISOString().replace(".000Z", "Z");
@@ -45,6 +46,8 @@ function EvidenceTile({ label, e }: { label: string; e: ReplayRound["open"] }) {
 
 export interface ReplayPanelProps {
   records: RoundsResponse | null;
+  /** Pair currently selected in the trading terminal. */
+  pair: SupportedPair;
   /** On-chain fallback when no operator records are available. */
   onChainResolved: RoundView[];
 }
@@ -61,20 +64,23 @@ function winnerBadgeClass(winner: ReplayRound["winner"]): string {
   return "badge net";
 }
 
-export default function ReplayPanel({ records, onChainResolved }: ReplayPanelProps) {
-  const rounds = records?.rounds ?? [];
-  const resolved = lastResolved(rounds);
+export default function ReplayPanel({ records, pair, onChainResolved }: ReplayPanelProps) {
+  // A response for a previously selected pair must never render under the new
+  // pair while its replacement request is still in flight.
+  const visibleRecords = records?.pair === pair ? records : null;
+  const rounds = visibleRecords?.rounds ?? [];
+  const resolved = lastResolved(rounds, pair);
   const latestMissingExample = missingDataExample(rounds);
-  const missing = latestMissingExample ?? records?.missingExample ?? null;
+  const missing = latestMissingExample ?? visibleRecords?.missingExample ?? null;
   const missingIsFixture =
     missing !== null &&
-    ((latestMissingExample !== null && records?.fixture === true) ||
-      (latestMissingExample === null && records?.missingExampleFixture === true));
+    ((latestMissingExample !== null && visibleRecords?.fixture === true) ||
+      (latestMissingExample === null && visibleRecords?.missingExampleFixture === true));
   const missingIsOperatorHistory =
     missing !== null && latestMissingExample === null && !missingIsFixture;
   let missingExampleNote: string | null = null;
   if (missingIsFixture) {
-    missingExampleNote = records?.fixture
+    missingExampleNote = visibleRecords?.fixture
       ? "Illustrative fixture example; not live operator/oracle data."
       : "Illustrative fixture example (no missing oracle event in the latest 20 operator rounds).";
   } else if (missingIsOperatorHistory) {
@@ -89,8 +95,9 @@ export default function ReplayPanel({ records, onChainResolved }: ReplayPanelPro
           Last resolved round <span className="badge replay">REPLAY</span>
         </div>
         <p className="fine">
-          Replay data is history, not live. Source: {records?.source ?? "loading…"}
-          {records?.fixture ? " — FIXTURE: illustrative numbers, not live oracle data." : ""}
+          Replay data is history, not live. Source:{" "}
+          {visibleRecords?.source ?? `syncing ${pair} records…`}
+          {visibleRecords?.fixture ? " — FIXTURE: illustrative numbers, not live oracle data." : ""}
         </p>
 
         {resolved ? (

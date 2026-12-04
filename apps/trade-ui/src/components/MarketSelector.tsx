@@ -2,11 +2,13 @@
 /**
  * Market pair selector bar displayed inside the trading workstation.
  *
- * Truthful availability labelling: ONLY SOL/USD has live 15-minute devnet
- * rounds today. All other 30 Pyth crypto, FX, and Gold feeds are explicitly
- * marked UNDER LISTING with zero fabricated prices or quotes.
+ * SOL/BTC/ETH/XAU/EUR are wired to the multi-market contract. Their pill is
+ * still dynamic and honest: LIVE only when an active operator round exists,
+ * OFF-HOURS when the selected oracle snapshot is stale, otherwise PENDING.
+ * The remaining catalog feeds stay explicitly LISTING and are not selectable.
  */
 import { useMemo, useState } from "react";
+import { isSupportedPair, pairConfig, type SupportedPair } from "@/lib/pairs";
 
 type MarketCategory = "crypto" | "fx-gold";
 type FilterTab = "featured" | "all" | "live" | MarketCategory;
@@ -19,12 +21,17 @@ export interface MarketCatalogItem {
   tag?: string;
 }
 
+export interface PairAvailability {
+  activeRoundId?: number | null;
+  spotStatus?: "live" | "stale" | "unavailable" | "unknown";
+}
+
 export const MARKET_CATALOG: readonly MarketCatalogItem[] = [
   { pair: "SOL/USD", category: "crypto", status: "live", featured: true },
-  { pair: "BTC/USD", category: "crypto", status: "in-build", featured: true },
-  { pair: "ETH/USD", category: "crypto", status: "in-build", featured: true },
-  { pair: "XAU/USD", category: "fx-gold", status: "in-build", featured: true, tag: "Gold" },
-  { pair: "EUR/USD", category: "fx-gold", status: "in-build", featured: true, tag: "FX" },
+  { pair: "BTC/USD", category: "crypto", status: "live", featured: true },
+  { pair: "ETH/USD", category: "crypto", status: "live", featured: true },
+  { pair: "XAU/USD", category: "fx-gold", status: "live", featured: true, tag: "Gold" },
+  { pair: "EUR/USD", category: "fx-gold", status: "live", featured: true, tag: "FX" },
   { pair: "XRP/USD", category: "crypto", status: "in-build" },
   { pair: "DOGE/USD", category: "crypto", status: "in-build" },
   { pair: "ADA/USD", category: "crypto", status: "in-build" },
@@ -53,10 +60,31 @@ export const MARKET_CATALOG: readonly MarketCatalogItem[] = [
   { pair: "ALGO/USD", category: "crypto", status: "in-build" },
 ] as const;
 
-export default function MarketSelector() {
+function availabilityFor(
+  pair: string,
+  availability: Partial<Record<SupportedPair, PairAvailability>>,
+): { label: string; className: string; live: boolean } {
+  if (!isSupportedPair(pair)) return { label: "LISTING", className: "soon", live: false };
+  const state = availability[pair];
+  if (state?.spotStatus === "stale") {
+    const traditional = pairConfig(pair).assetClass !== "crypto";
+    return { label: traditional ? "OFF-HOURS" : "PENDING", className: "soon", live: false };
+  }
+  if (state?.activeRoundId) return { label: "LIVE", className: "live", live: true };
+  return { label: "PENDING", className: "soon", live: false };
+}
+
+export default function MarketSelector({
+  selectedPair,
+  onSelectPair,
+  availability = {},
+}: {
+  selectedPair: SupportedPair;
+  onSelectPair: (pair: SupportedPair) => void;
+  availability?: Partial<Record<SupportedPair, PairAvailability>>;
+}) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [filter, setFilter] = useState<FilterTab>("featured");
-  const [selectedPair, setSelectedPair] = useState<string>("SOL/USD");
 
   const visible = useMemo(() => {
     if (filter === "featured") return MARKET_CATALOG.filter((m) => m.featured);
@@ -65,10 +93,9 @@ export default function MarketSelector() {
     return MARKET_CATALOG.filter((m) => m.category === filter);
   }, [filter]);
 
-  const previewItem =
-    selectedPair !== "SOL/USD"
-      ? (MARKET_CATALOG.find((m) => m.pair === selectedPair) ?? null)
-      : null;
+  const selectedCatalog = MARKET_CATALOG.find((m) => m.pair === selectedPair) ?? null;
+  const selectedState = availabilityFor(selectedPair, availability);
+  const selectedHasActiveRound = Boolean(availability[selectedPair]?.activeRoundId);
 
   return (
     <section
@@ -80,18 +107,23 @@ export default function MarketSelector() {
           <span className="market-strip-label">Active Market</span>
           <button
             type="button"
-            className={`market-chip live ${selectedPair === "SOL/USD" ? "selected" : ""}`}
-            onClick={() => setSelectedPair("SOL/USD")}
-            title="SOL/USD — Live 15-minute rounds on Solana devnet"
+            className={`market-chip ${selectedState.className} selected`}
+            onClick={() => setDrawerOpen((v) => !v)}
+            title={`${selectedPair} — ${selectedState.label} 15-minute round namespace`}
           >
             <span className="market-chip-left">
-              <span className="live-dot" aria-hidden="true" />
-              <span className="market-chip-pair">SOL/USD</span>
+              {selectedState.live && <span className="live-dot" aria-hidden="true" />}
+              <span className="market-chip-pair">{selectedPair}</span>
+              {selectedCatalog?.tag ? (
+                <span className="market-chip-tag">{selectedCatalog.tag}</span>
+              ) : null}
             </span>
-            <span className="market-chip-pill live">15m LIVE</span>
+            <span className={`market-chip-pill ${selectedState.live ? "live" : ""}`}>
+              {selectedState.label}
+            </span>
           </button>
           <span className="market-strip-sub">
-            Pyth Receiver oracle on Solana devnet · 900s rounds
+            Pyth Receiver oracle on Solana devnet · pair-isolated 900s rounds
           </span>
         </div>
 
@@ -101,7 +133,7 @@ export default function MarketSelector() {
           aria-expanded={drawerOpen}
           onClick={() => setDrawerOpen((v) => !v)}
         >
-          {drawerOpen ? "Hide upcoming feeds (30) ▴" : "Upcoming feeds (30) ▾"}
+          {drawerOpen ? "Hide market directory (31) ▴" : "Market directory (31) ▾"}
         </button>
       </div>
 
@@ -145,26 +177,30 @@ export default function MarketSelector() {
           <div className="market-grid">
             {visible.map((m) => {
               const isSelected = selectedPair === m.pair;
-              const isLive = m.status === "live";
+              const state = availabilityFor(m.pair, availability);
+              const selectable = isSupportedPair(m.pair);
               return (
                 <button
                   key={m.pair}
                   type="button"
-                  className={`market-chip ${isLive ? "live" : "soon"} ${isSelected ? "selected" : ""}`}
-                  onClick={() => setSelectedPair(m.pair)}
+                  className={`market-chip ${state.className} ${isSelected ? "selected" : ""}`}
+                  disabled={!selectable}
+                  onClick={() => {
+                    if (selectable) onSelectPair(m.pair as SupportedPair);
+                  }}
                   title={
-                    isLive
-                      ? "SOL/USD — Live 15-minute rounds on Solana devnet"
+                    selectable
+                      ? `${m.pair}${m.tag ? ` (${m.tag})` : ""} — ${state.label}; pair-isolated 15m rounds`
                       : `${m.pair}${m.tag ? ` (${m.tag})` : ""} — Under listing`
                   }
                 >
                   <span className="market-chip-left">
-                    {isLive && <span className="live-dot" aria-hidden="true" />}
+                    {state.live && <span className="live-dot" aria-hidden="true" />}
                     <span className="market-chip-pair">{m.pair}</span>
                     {m.tag ? <span className="market-chip-tag">{m.tag}</span> : null}
                   </span>
-                  <span className={`market-chip-pill ${isLive ? "live" : ""}`}>
-                    {isLive ? "LIVE" : "LISTING"}
+                  <span className={`market-chip-pill ${state.live ? "live" : ""}`}>
+                    {state.label}
                   </span>
                 </button>
               );
@@ -173,19 +209,22 @@ export default function MarketSelector() {
         </>
       )}
 
-      {previewItem && (
+      {!selectedHasActiveRound && (
         <div className="market-preview-note">
           <span>
-            <strong>
-              {previewItem.pair}
-              {previewItem.tag ? ` (${previewItem.tag})` : ""}
-            </strong>{" "}
-            feed &amp; pm-AMM market are <strong>under listing</strong> (upcoming onboarding). Live
-            quotes and bets below run on <strong>SOL/USD</strong>.
+            {availability[selectedPair]?.spotStatus === "unavailable" ? (
+              <>
+                <strong>{selectedPair}</strong> has no usable devnet Pyth Receiver oracle yet.
+                Quotes stay disabled rather than borrowing another pair&apos;s price or market.
+              </>
+            ) : (
+              <>
+                <strong>{selectedPair}</strong> is wired to its canonical Pyth feed and market
+                namespace, but no active operator round is visible yet. Quotes stay disabled rather
+                than borrowing another pair&apos;s price or market.
+              </>
+            )}
           </span>
-          <button type="button" className="ghost" onClick={() => setSelectedPair("SOL/USD")}>
-            Back to live SOL/USD
-          </button>
         </div>
       )}
     </section>

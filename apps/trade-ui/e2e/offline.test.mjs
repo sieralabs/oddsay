@@ -19,6 +19,8 @@ const { BN } = anchor;
 
 const { currentRoundWindow, formatCountdown, isOddsayRound, roundIdAt, roundWindowLabel } =
   await import(join(root, "src/lib/rounds.ts"));
+const { marketIdForRound, pairForMarketId, roundIdForMarketId, pairConfig, TRADE_PAIRS } =
+  await import(join(root, "src/lib/pairs.ts"));
 const { quoteSwap, minOutput, marketState } = await import(
   join(root, "src/lib/kit/pm-amm-helpers.ts")
 );
@@ -29,6 +31,7 @@ const {
   missingDataExample,
   openEvidenceFor,
   trustedOpenEvidenceFor,
+  evidenceMatchesPair,
 } = await import(join(root, "src/lib/replay.ts"));
 const { receiptFromWalletDeltas, solscanTx, tokenBalanceMicros } = await import(
   join(root, "src/lib/receipt.ts")
@@ -126,6 +129,47 @@ test("round classification: only builder-authority 900 s grid rounds", () => {
     false,
     "not the ODDSAY authority",
   );
+});
+
+test("multi-asset market id contract is pair-namespaced and reversible", () => {
+  const roundId = 2_000_000;
+  assert.equal(marketIdForRound("SOL/USD", roundId), roundId);
+  assert.equal(marketIdForRound("BTC/USD", roundId), 100_000_000 + roundId);
+  assert.equal(marketIdForRound("ETH/USD", roundId), 200_000_000 + roundId);
+  assert.equal(marketIdForRound("XAU/USD", roundId), 300_000_000 + roundId);
+  assert.equal(marketIdForRound("EUR/USD", roundId), 400_000_000 + roundId);
+  for (const cfg of TRADE_PAIRS) {
+    const marketId = marketIdForRound(cfg.pair, roundId);
+    assert.equal(roundIdForMarketId(cfg.pair, marketId), roundId);
+    assert.equal(pairForMarketId(marketId), cfg.pair);
+  }
+  assert.equal(roundIdForMarketId("SOL/USD", 102_000_000), null);
+  assert.equal(pairForMarketId(500_000_000 + roundId), null);
+  assert.equal(TRADE_PAIRS.length, 5);
+});
+
+test("round classification matches the selected pair namespace strictly", () => {
+  const now = 1_800_000_000;
+  const roundId = now / 900;
+  const btc = marketFixture({ marketId: new BN(100_000_000 + roundId) });
+  assert.equal(isOddsayRound(btc, BUILDER, now, "BTC/USD"), true);
+  assert.equal(isOddsayRound(btc, BUILDER, now, "SOL/USD"), false, "no SOL namespace leakage");
+  const sol = marketFixture({ marketId: new BN(roundId) });
+  assert.equal(isOddsayRound(sol, BUILDER, now, "SOL/USD"), true);
+  assert.equal(isOddsayRound(sol, BUILDER, now, "BTC/USD"), false, "no BTC namespace leakage");
+});
+
+test("canonical Pyth Receiver accounts and feed ids mirror the round-engine registry", () => {
+  assert.equal(pairConfig("SOL/USD").pythAccount, "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
+  assert.equal(pairConfig("BTC/USD").pythAccount, "3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N");
+  assert.equal(pairConfig("ETH/USD").pythAccount, "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC");
+  assert.equal(pairConfig("XAU/USD").pythAccount, "5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6");
+  assert.equal(pairConfig("EUR/USD").pythAccount, "11111111111111111111111111111111");
+  for (const cfg of TRADE_PAIRS) assert.match(cfg.feedId, /^[0-9a-f]{64}$/);
+  assert.equal(pairConfig("EUR/USD").available, false, "EUR has no devnet Receiver account");
+  assert.equal(pairConfig("SOL/USD").staleAfterSecs, 300);
+  assert.equal(pairConfig("BTC/USD").staleAfterSecs, 300);
+  assert.equal(pairConfig("XAU/USD").staleAfterSecs, 2700);
 });
 
 test("quoteSwap charges the 2% fee on the USDC leg and minOutput bounds it", () => {
@@ -313,6 +357,154 @@ test("open evidence is keyed by round and verified market", () => {
   assert.equal(trustedOpenEvidenceFor([lateRound], 1, "market-a"), null);
 });
 
+test("trusted open evidence validates the selected pair feed id strictly", () => {
+  const T = 1_800_000_000;
+  const btcOpen = {
+    price: "53412.72913767",
+    publishTime: T,
+    conf: "0",
+    expo: -8,
+    feedId: pairConfig("BTC/USD").feedId,
+    account: pairConfig("BTC/USD").pythAccount,
+  };
+  const round = {
+    roundId: T / 900,
+    T,
+    endTs: T + 900,
+    market: "btc-market",
+    name: "ODDSAY BTC/USD 15m test",
+    status: "open",
+    pair: "BTC/USD",
+    open: btcOpen,
+  };
+  assert.equal(trustedOpenEvidenceFor([round], T / 900, "btc-market", "BTC/USD"), btcOpen);
+  assert.equal(trustedOpenEvidenceFor([round], T / 900, "btc-market", "SOL/USD"), null);
+  const solFed = { ...round, open: { ...btcOpen, feedId: pairConfig("SOL/USD").feedId } };
+  assert.equal(trustedOpenEvidenceFor([solFed], T / 900, "btc-market", "BTC/USD"), null);
+  const inferred = normalizeRound({ ...round, pair: undefined, marketId: 102_000_000 });
+  assert.equal(inferred.pair, "BTC/USD");
+});
+
+test("multi-asset UI invalidates stale pair state and custom-market deep links", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const tradeApp = await readFile(join(root, "src/components/TradeApp.tsx"), "utf8");
+  const replayPanel = await readFile(join(root, "src/components/ReplayPanel.tsx"), "utf8");
+  const aiBrief = await readFile(join(root, "src/components/AiMarketBrief.tsx"), "utf8");
+  const claimPanel = await readFile(join(root, "src/components/ClaimPanel.tsx"), "utf8");
+  assert.match(tradeApp, /url\.searchParams\.delete\("market"\)/);
+  assert.match(tradeApp, /delete nextSpots\[pair\]/);
+  assert.match(tradeApp, /removals\.push\(cfg\.pair\)/);
+  assert.match(tradeApp, /body\.pair === selectedPair/);
+  assert.match(replayPanel, /records\?\.pair === pair \? records : null/);
+  assert.match(aiBrief, /body\.facts\.pair\.pair !== requestPair/);
+  assert.match(claimPanel, /pairPositionLabel\(p\.pair\)/);
+  assert.match(claimPanel, /ORACLE STALE/);
+  assert.match(claimPanel, /spotIsLive/);
+});
+
+test("oracle pause, direct-link pair binding, and shared rounds loading are enforced", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const tradeApp = await readFile(join(root, "src/components/TradeApp.tsx"), "utf8");
+  const liveRound = await readFile(join(root, "src/components/LiveRound.tsx"), "utf8");
+  const roundsRoute = await readFile(join(root, "src/app/api/rounds/route.ts"), "utf8");
+  const spotRoute = await readFile(join(root, "src/app/api/spot/route.ts"), "utf8");
+  assert.match(tradeApp, /acceptSpotObservation/);
+  assert.match(tradeApp, /generatedAt/);
+  assert.match(tradeApp, /activeRound\.pair !== selectedPair/);
+  assert.match(tradeApp, /oracle is not live; trading is paused/);
+  assert.match(liveRound, /!round \|\| !quotesEnabled/);
+  assert.match(roundsRoute, /allNormalized: normalizedRounds\(value\.raw\)/);
+  assert.match(spotRoute, /process\.env\[cfg\.pythAccountEnv\]/);
+  assert.equal(pairConfig("SOL/USD").pythAccountEnv, "ODDSAY_PYTH_SOL_USD_ACCOUNT");
+  assert.equal(pairConfig("BTC/USD").pythAccountEnv, "ODDSAY_PYTH_BTC_USD_ACCOUNT");
+  assert.match(tradeApp, /oracleLiveNow\(oraclePair\)/);
+  assert.match(tradeApp, /legacySolResponse/);
+  assert.match(liveRound, /customMarket \|\| oracleLive/);
+  assert.match(liveRound, /no canonical pair/);
+  assert.match(
+    spotRoute,
+    /pairParam === null && \(spot\.status !== "live" \|\| spot\.ageSecs > 120\)/,
+  );
+  assert.match(spotRoute, /getMultipleAccounts/);
+  assert.match(spotRoute, /fetchAllSpots/);
+  assert.match(spotRoute, /excludeParam/);
+  assert.match(spotRoute, /cachedSpot/);
+  assert.match(spotRoute, /rpcAccountInfo/);
+  assert.match(spotRoute, /pendingSingles/);
+  assert.match(spotRoute, /const key = "all"/);
+  assert.match(spotRoute, /spotFailureAt/);
+  assert.match(spotRoute, /FRESH_CACHE_MS = 1_000/);
+  assert.match(spotRoute, /SPOT_FAILURE_COOLDOWN_MS = 3_000/);
+  assert.match(spotRoute, /oracle read cooldown/);
+  assert.match(spotRoute, /now - hit\.data\.generatedAt < FRESH_CACHE_MS/);
+  assert.match(tradeApp, /oracleAdmissionByPairRef/);
+  assert.match(tradeApp, /acceptAdmissionSpotObservation/);
+  assert.match(tradeApp, /buyOraclePair/);
+  assert.match(tradeApp, /recheckOracleAdmission\(oraclePair\)/);
+  assert.match(tradeApp, /fresh=1/);
+  assert.match(tradeApp, /AbortSignal\.timeout\(ORACLE_RECHECK_TIMEOUT_MS\)/);
+  assert.match(tradeApp, /ORACLE_RECHECK_TIMEOUT_MS = 12_000/);
+  assert.match(tradeApp, /watermarkAtStart/);
+  assert.match(tradeApp, /Math\.min\(configuredBudget, 120\)/);
+  assert.match(tradeApp, /exclude=\$\{encodeURIComponent\(selectedPair\)\}/);
+  assert.match(tradeApp, /pair === selectedPair\) continue/);
+  assert.match(spotRoute, /generatedAt: Date\.now\(\)/);
+  assert.match(tradeApp, /legacySolRecords/);
+  assert.match(tradeApp, /inferRecordPair\(round\) === selectedPair/);
+  assert.match(tradeApp, /<PerpShieldPanel\n\s+key=\{selectedPair\}/);
+  assert.match(roundsRoute, /r\.status === "open" && r\.market !== "" && r\.endTs > nowSecs/);
+  assert.equal(roundsRoute.includes("rows.find((r) => r.endTs > nowSecs)"), false);
+});
+
+test("legacy numeric SOL feed marker remains valid only inside the SOL namespace", () => {
+  const evidence = {
+    price: "100",
+    publishTime: 1_800_000_000,
+    feedId: "5",
+    account: "legacy",
+  };
+  assert.equal(evidenceMatchesPair(evidence, "SOL/USD"), true);
+  assert.equal(evidenceMatchesPair(evidence, "BTC/USD"), false);
+});
+
+test("strict replay settlement rejects close evidence from another pair feed", () => {
+  const T = 1_800_000_000;
+  const close = {
+    price: "101",
+    publishTime: T + 900,
+    conf: "0",
+    expo: -8,
+    feedId: pairConfig("SOL/USD").feedId,
+    account: "account",
+  };
+  const round = {
+    roundId: T / 900,
+    T,
+    endTs: T + 900,
+    market: "btc-market",
+    name: "ODDSAY BTC/USD 15m test",
+    status: "resolved",
+    pair: "BTC/USD",
+    winner: "yes",
+    close,
+    resolveSignature: "resolve",
+  };
+  assert.equal(lastResolved([round], "BTC/USD"), null, "SOL close cannot settle BTC replay");
+  const btcClose = { ...close, feedId: pairConfig("BTC/USD").feedId };
+  assert.equal(
+    lastResolved([{ ...round, open: close, close: btcClose }], "BTC/USD"),
+    null,
+    "SOL open evidence cannot back a BTC replay even when close is BTC",
+  );
+  assert.equal(
+    lastResolved(
+      [{ ...round, open: { ...close, feedId: pairConfig("BTC/USD").feedId }, close: btcClose }],
+      "BTC/USD",
+    )?.roundId,
+    T / 900,
+  );
+});
+
 test("replay preserves missing oracle metadata and accepts closed winner records", () => {
   const base = { roundId: 2_000_000, T: 1_800_000_000, endTs: 1_800_000_900, market: "market-a" };
   const missingMeta = normalizeRound({
@@ -449,7 +641,7 @@ function summaryRoundFixture() {
     publishTime: T,
     conf: "1000000",
     expo: -8,
-    feedId: "feed",
+    feedId: pairConfig("SOL/USD").feedId,
     account: "account",
   };
   return {
@@ -502,8 +694,8 @@ function summaryFetchFixture({ metaImpl }) {
   const fetchImpl = async (url, init) => {
     const u = String(url);
     calls.push({ url: u, init });
-    if (u.endsWith("/api/rounds")) return Response.json(summaryRoundFixture());
-    if (u.endsWith("/api/spot"))
+    if (u.includes("/api/rounds?")) return Response.json(summaryRoundFixture());
+    if (u.includes("/api/spot?"))
       return Response.json({
         price: 102.5,
         priceStr: "102.5000",
@@ -557,7 +749,7 @@ test("summary deterministic fallback is honest when Meta key is absent", async (
   assert.equal(body.model, null);
   assert.equal(metaCalls, 0);
   assert.match(body.fallbackReason, /META_MODEL_API_KEY/);
-  assert.match(body.points.join("\n"), /Active round/);
+  assert.match(body.points.join("\n"), /Active SOL\/USD round/);
   assert.match(body.caution, /does not execute trades/);
 });
 
@@ -595,12 +787,38 @@ test("summary parses mocked Muse Spark response and coalesces/caches repeat view
   assert.equal(a.model, "ai-brief");
   assert.equal(JSON.stringify(a).toLowerCase().includes("muse-spark"), false);
   assert.equal(a.facts.latestSettled?.winner, "UP");
+  assert.equal(a.facts.pair.pair, "SOL/USD");
   assert.equal(metaCalls, 1);
   assert.deepEqual(authHeaders, ["Bearer test-meta-key"]);
   const c = await getMarketSummary(opts);
   assert.equal(c.cached, true);
   assert.equal(metaCalls, 1);
   assert.equal(JSON.stringify(c).includes("test-meta-key"), false);
+});
+
+test("summary omits an active strike when open evidence is from another pair feed", async () => {
+  resetSummaryCacheForTest();
+  const { fetchImpl: inner } = summaryFetchFixture({
+    metaImpl: async () => Response.json({ choices: [] }),
+  });
+  const fetchImpl = async (url, init) => {
+    const u = String(url);
+    if (u.includes("/api/rounds?")) {
+      const payload = summaryRoundFixture();
+      payload.rounds[0].open.feedId = pairConfig("BTC/USD").feedId;
+      return Response.json(payload);
+    }
+    return inner(url, init);
+  };
+  const body = await getMarketSummary({
+    origin: "http://summary.test",
+    env: { META_MODEL_API_KEY: "", META_MODEL_ID: "muse-spark-1.3-contributor" },
+    fetchImpl,
+    now: 1_800_000_100_000,
+  });
+  assert.equal(body.facts.activeRound?.roundId, 1_800_000_000 / 900);
+  assert.equal(body.facts.activeRound?.strike, null);
+  assert.equal(body.facts.strikeVsSpot, null);
 });
 
 test("summary upstream errors are redacted and degrade to deterministic fallback", async () => {
@@ -629,7 +847,7 @@ test("summary self-fetch falls back to the IPv4 loopback listener when request o
   });
   const fetchImpl = async (url, init) => {
     const u = String(url);
-    if (u.startsWith("http://odd-self-origin.test/") && /\/api\/(rounds|spot)$/.test(u)) {
+    if (u.startsWith("http://odd-self-origin.test/") && /\/api\/(rounds|spot)\?/.test(u)) {
       throw new Error("simulated IPv6 localhost refusal");
     }
     return inner(url, init);
