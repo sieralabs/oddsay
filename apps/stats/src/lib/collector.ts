@@ -25,6 +25,7 @@ import {
   getCohortConfig,
   type Cohort,
 } from "./config";
+import { shouldScanMarket } from "./scan-policy";
 import { mapWithConcurrency, rpc, rpcStats, redactRpcSecrets } from "./rpc";
 import { decodeTransaction, swapMetricsFrom, winnerOfSide, bindCoder } from "./decode";
 import type {
@@ -256,7 +257,25 @@ class StatsCollector {
       return;
     }
 
-    const pdas = [...eligiblePdas].filter((pda) => publiclyIndexedPdas.has(pda));
+    const nowSec = Math.floor(Date.now() / 1000);
+    const pdas = [...eligiblePdas].filter((pda) => {
+      if (!publiclyIndexedPdas.has(pda)) return false;
+      const market = this.markets.get(pda);
+      if (!market) return true;
+      let pendingUnavailable = false;
+      for (const key of this.unavailable.keys()) {
+        if (key.startsWith(`${pda}:`)) {
+          pendingUnavailable = true;
+          break;
+        }
+      }
+      return shouldScanMarket(
+        { resolved: market.resolved, endTs: market.endTs },
+        this.claims.has(pda),
+        pendingUnavailable,
+        nowSec,
+      );
+    });
     if (pdas.length === 0) {
       return;
     }

@@ -47,7 +47,10 @@ export const RPC_HEADERS: Record<string, string> = {};
  * shared contract; kept at 60 s to be a polite citizen of rate-limited
  * endpoints, including the keyless public fallback).
  */
-export const REFRESH_MS = 60_000;
+// Idle polling budget: 3 minutes by default (down from 1) — settled markets
+// are terminal and live rounds only need a handful of polls per 15-minute
+// round. Tests/operators can tighten via env; the floor keeps it sane.
+export const REFRESH_MS = Math.max(15_000, Number(process.env.ODDSAY_STATS_REFRESH_MS ?? 180_000));
 
 /** Optional path to the decision-proof JSON store (packages/decision-proof). */
 export const PROOF_STORE_PATH = process.env.ODDSAY_PROOF_STORE ?? "";

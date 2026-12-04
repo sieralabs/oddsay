@@ -11,6 +11,7 @@ import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.j
 import { AnchorProvider, Wallet } from "@anchor-lang/core";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PmAmmClient } from "@pm-amm/sdk";
+import { confirmHttp } from "./send";
 
 export const RPC_URL = process.env.RPC_URL ?? "https://api.devnet.solana.com";
 export const PROGRAM_ID = new PublicKey(
@@ -82,7 +83,7 @@ export async function faucetFund(conn: Connection, pk: PublicKey): Promise<Fauce
     error?: string;
   };
   if (!res.ok) return { ok: false, error: body.error ?? `HTTP ${res.status}` };
-  if (body.signature) await conn.confirmTransaction(body.signature, "confirmed");
+  if (body.signature) await confirmHttp(conn, body.signature);
   return {
     ok: true,
     signature: body.signature,
@@ -91,11 +92,3 @@ export async function faucetFund(conn: Connection, pk: PublicKey): Promise<Fauce
     solSkipped: body.solSkipped,
   };
 }
-
-/** LIVE TRADING HELPER: `client.send.swap(market, direction, amountIn, minOutput)` — the raw-units pair. */
-export const SWAP_SENDS = {
-  usdcToYes: (c: PmAmmClient, market: PublicKey, amountInMicro: number, minOutMicro: number) =>
-    c.send.swap(market, "usdcToYes", amountInMicro, minOutMicro),
-  usdcToNo: (c: PmAmmClient, market: PublicKey, amountInMicro: number, minOutMicro: number) =>
-    c.send.swap(market, "usdcToNo", amountInMicro, minOutMicro),
-} as const;

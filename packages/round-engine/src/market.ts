@@ -863,18 +863,29 @@ export class MarketOps {
     onSignature?.(signature, latest.lastValidBlockHeight);
     const wire = tx.serialize();
     await this.connection.sendRawTransaction(wire);
-    const confirmation = await this.connection.confirmTransaction(
-      {
-        signature,
-        blockhash: latest.blockhash,
-        lastValidBlockHeight: latest.lastValidBlockHeight,
-      },
-      "confirmed",
-    );
-    if (confirmation.value.err) {
-      throw new Error(`tracked transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+    // Confirm over plain HTTP polling: web3.js confirmTransaction lazily opens
+    // an internal rpc-websockets client with infinite reconnects and never
+    // closes it, which leaks a permanent reconnect loop into the long-lived
+    // keeper process (and 401s on authenticated endpoints anyway).
+    const deadline = Date.now() + 90_000;
+    for (;;) {
+      const statuses = await this.connection.getSignatureStatuses([signature]);
+      const st = statuses.value[0];
+      if (st?.err) {
+        throw new Error(`tracked transaction failed: ${JSON.stringify(st.err)}`);
+      }
+      if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") {
+        return signature;
+      }
+      const height = await this.connection.getBlockHeight("confirmed").catch(() => 0);
+      if (height > latest.lastValidBlockHeight + 8) {
+        throw new Error(`tracked transaction expired before confirmation: ${signature}`);
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`tracked transaction confirmation timed out: ${signature}`);
+      }
+      await sleep(700);
     }
-    return signature;
   }
 
   async signatureStatus(signature: string) {

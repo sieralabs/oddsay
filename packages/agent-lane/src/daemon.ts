@@ -25,6 +25,7 @@ import { DEFAULT_RULES, ruleDecide } from "./rules/bot";
 import type { Candle, Side } from "./types";
 import { nowSec, round6, sleep } from "./util";
 import { balances, loadWallet, makeClient } from "./wallet";
+import { claimWinningsHttp, swapHttp } from "./send";
 
 export type AgentId = "A" | "B";
 
@@ -54,6 +55,9 @@ export interface RoundRow {
   endTs: number;
   winner?: string;
   name?: string;
+  pair?: string;
+  kind?: string;
+  marketId?: string;
 }
 
 export function readRoundsFile(file: string): RoundRow[] {
@@ -66,6 +70,9 @@ export function readRoundsFile(file: string): RoundRow[] {
       endTs: Number(r.endTs ?? 0),
       winner: r.winner ? String(r.winner) : undefined,
       name: r.name ? String(r.name) : undefined,
+      pair: r.pair ? String(r.pair) : undefined,
+      kind: r.kind ? String(r.kind) : undefined,
+      marketId: r.marketId !== undefined ? String(r.marketId) : undefined,
     }));
   } catch {
     return [];
@@ -91,8 +98,31 @@ export function decideB(
   return price <= maxPricePaid ? side : null;
 }
 
-export function participationKey(roundId: string, agent: AgentId): string {
-  return `${roundId}-${agent}`;
+export function participationKey(roundId: string, agent: AgentId, pair = "SOL/USD"): string {
+  // SOL/USD keeps the legacy key shape so existing state files and receipts
+  // stay valid; any future pair gets its own namespace.
+  return pair === "SOL/USD" ? `${roundId}-${agent}` : `${pair}:${roundId}-${agent}`;
+}
+
+/**
+ * SOL/USD-only admission guard. The agents' models are trained on SOL Coinbase
+ * candles — running them on BTC/ETH/XAU/EUR rounds would be silent garbage
+ * trading, so until multi-pair models exist only canonical SOL/USD production
+ * rounds pass: pair absent or "SOL/USD", never lab rounds, and when a name is
+ * present it must be the canonical "ODDSAY SOL/USD …" label (or the canonical
+ * marketId === roundId identity for pre-label files).
+ */
+export function isEligibleSolRound(r: RoundRow): boolean {
+  if (r.pair !== undefined && r.pair !== "SOL/USD") return false;
+  if (r.kind === "lab") return false;
+  if (r.name) {
+    if (r.name.includes(" lab ")) return false;
+    if (!r.name.startsWith("ODDSAY SOL/USD ")) {
+      const canonical = r.marketId !== undefined && r.marketId === r.roundId;
+      if (!canonical) return false;
+    }
+  }
+  return true;
 }
 
 interface ParticipationState {
@@ -114,9 +144,26 @@ interface ParticipationState {
 
 const logLine = (msg: string) => console.log(`[${new Date().toISOString()}] [lane] ${msg}`);
 
+/**
+ * One shared connection for the whole daemon lifetime. Creating a Connection
+ * per 30s tick used to leak a permanent rpc-websockets reconnect loop per tick
+ * the moment any send/confirm touched it; submission is now HTTP-only and the
+ * connection object is reused across ticks.
+ */
+let sharedConn: Connection | null = null;
+function sharedConnection(): Connection {
+  if (!sharedConn) {
+    sharedConn = new Connection(
+      process.env.RPC_URL ?? "https://api.devnet.solana.com",
+      "confirmed",
+    );
+  }
+  return sharedConn;
+}
+
 export async function daemonTick(cfg: DaemonConfig): Promise<void> {
   const log = cfg.log ?? logLine;
-  const conn = new Connection(process.env.RPC_URL ?? "https://api.devnet.solana.com", "confirmed");
+  const conn = sharedConnection();
   mkdirSync(cfg.stateDir, { recursive: true });
   mkdirSync(cfg.receiptsDir, { recursive: true });
 
@@ -126,13 +173,15 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
     return;
   }
   const now = nowSec();
-  const openRounds = rounds.filter((r) => r.status === "open" && r.endTs > now + 90 && r.market);
-  const settled = rounds.filter(
+  const solRounds = rounds.filter(isEligibleSolRound);
+  const openRounds = solRounds.filter((r) => r.status === "open" && r.endTs > now + 90 && r.market);
+  const settled = solRounds.filter(
     (r) => (r.status === "claimed" || r.status === "resolved") && r.winner,
   );
 
   const walletA = loadWallet(cfg.keysDir, "A");
   const walletB = loadWallet(cfg.keysDir, "B");
+  const walletFor = (agent: AgentId) => (agent === "A" ? walletA : walletB);
   const clients: Record<AgentId, PmAmmClient> = {
     A: makeClient(conn, walletA),
     B: makeClient(conn, walletB),
@@ -159,7 +208,12 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         log(`${st.agent} round ${st.roundId}: position lost (${round.winner}), no claim`);
         continue;
       }
-      const sig = await clients[st.agent].send.claimWinnings(new PublicKey(st.market));
+      const sig = await claimWinningsHttp(
+        clients[st.agent],
+        conn,
+        walletFor(st.agent),
+        new PublicKey(st.market),
+      );
       st.claimed = true;
       st.claimSignature = sig;
       writeFileSync(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
@@ -352,7 +406,15 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         const commitmentSha256 = sha256Hex(canonicalJson(commitment));
 
         const direction = side === "UP" ? "usdcToYes" : "usdcToNo";
-        const signature = await client.send.swap(marketPk, direction, amountInMicro, minOut);
+        const signature = await swapHttp(
+          client,
+          conn,
+          walletFor(agent),
+          marketPk,
+          direction,
+          amountInMicro,
+          minOut,
+        );
         const st: ParticipationState = {
           roundId: round.roundId,
           agent,
