@@ -279,8 +279,10 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
           continue;
         }
       }
-      if (st.decision !== "traded" || st.claimed || !st.side) continue;
-      if (st.receiptsPending) {
+      // Receipt repair sits ABOVE the claim filter: a record that already
+      // claimed while its evidence was still unwritable would otherwise never
+      // get repaired, permanently missing its fill receipt.
+      if (st.decision === "traded" && st.receiptsPending) {
         try {
           const key = file.replace(/\.json$/, "");
           writeCanonical(join(cfg.receiptsDir, `${key}-fill.json`), { ...st });
@@ -293,6 +295,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
           // regardless because evidence must never block money recovery.
         }
       }
+      if (st.decision !== "traded" || st.claimed || !st.side) continue;
       const round = settled.find((r) => r.roundId === st.roundId);
       if (!round) continue;
       const won =

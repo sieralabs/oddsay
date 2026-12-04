@@ -68,11 +68,13 @@ export async function confirmHttp(
         if (st2?.confirmationStatus === "confirmed" || st2?.confirmationStatus === "finalized") {
           return;
         }
-        if (st2?.confirmationStatus === "processed") {
-          await sleep(700);
-          continue;
+        if (st2?.confirmationStatus !== "processed") {
+          throw new Error(`transaction expired before confirmation: ${signature}`);
         }
-        throw new Error(`transaction expired before confirmation: ${signature}`);
+        // "processed" means the transaction is already inside a block and will
+        // finalize — keep waiting, but fall through to the deadline check
+        // below: an RPC stuck reporting processed must not loop forever and
+        // stall every later daemon tick.
       }
     }
     if (Date.now() >= deadline) throw new Error(`confirmation timed out: ${signature}`);
