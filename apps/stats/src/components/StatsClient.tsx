@@ -417,6 +417,11 @@ export default function StatsClient({ initial }: { initial: Snapshot }) {
           </div>
         </header>
 
+        <div className="banner" role="note">
+          Devnet demo data — test trades, not paying demand. All wallets, trades, volume and fees
+          are devnet test activity.
+        </div>
+
         <section className="hero-compact" id="top">
           <span className="hero-eyebrow">
             <span className="live-dot" aria-hidden="true" />
