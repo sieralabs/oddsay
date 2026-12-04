@@ -428,7 +428,8 @@ test("oracle pause, direct-link pair binding, and shared rounds loading are enfo
   assert.match(spotRoute, /fetchAllSpots/);
   assert.match(spotRoute, /excludeParam/);
   assert.match(spotRoute, /const all = await fetchAllSpots\(\)/);
-  assert.equal(spotRoute.includes("rpcAccountInfo"), false);
+  assert.match(spotRoute, /inflightSpotRecovery/);
+  assert.match(tradeApp, /oracleAdmissionByPairRef/);
   assert.match(tradeApp, /exclude=\$\{encodeURIComponent\(selectedPair\)\}/);
   assert.match(tradeApp, /pair === selectedPair\) continue/);
   assert.match(spotRoute, /generatedAt: Date\.now\(\)/);

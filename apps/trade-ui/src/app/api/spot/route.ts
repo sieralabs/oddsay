@@ -42,6 +42,7 @@ type SpotEntry =
 type SpotMap = Partial<Record<SupportedPair, SpotEntry>>;
 let cachedAllSpot: { expiresAt: number; data: Record<SupportedPair, SpotEntry> } | null = null;
 let inflightAllSpot: Promise<Record<SupportedPair, SpotEntry>> | null = null;
+const inflightSpotRecovery = new Map<SupportedPair, Promise<SpotResponse>>();
 
 function formatScaled(raw: bigint, expo: number): string {
   const neg = raw < 0n;
@@ -119,6 +120,21 @@ async function rpcJson(payload: string): Promise<unknown> {
   return res.json();
 }
 
+async function rpcAccountInfo(account: string): Promise<string> {
+  const payload = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "getAccountInfo",
+    params: [account, { encoding: "base64", commitment: "processed" }],
+  });
+  const body = (await rpcJson(payload)) as {
+    result?: { value?: { data?: [string, string] } };
+  };
+  const encoded = body.result?.value?.data?.[0];
+  if (!encoded) throw new Error("Pyth account empty");
+  return encoded;
+}
+
 async function rpcMultipleAccountInfo(accounts: string[]): Promise<(string | null)[]> {
   const payload = JSON.stringify({
     jsonrpc: "2.0",
@@ -152,10 +168,28 @@ async function fetchSpot(cfg: TradePairConfig): Promise<SpotResponse> {
   // Dedicated pair reads and the market-selector aggregate share one coalesced
   // getMultipleAccounts operation. This avoids overlapping per-pair upstream
   // work while preserving the same strict feed/id validation for every pair.
-  const all = await fetchAllSpots();
-  const entry = all[cfg.pair];
-  if (!entry || !("price" in entry)) throw new Error(`${cfg.pair} spot unavailable`);
-  return entry;
+  try {
+    const all = await fetchAllSpots();
+    const entry = all[cfg.pair];
+    if (!entry || !("price" in entry)) throw new Error(`${cfg.pair} spot unavailable`);
+    return entry;
+  } catch (e) {
+    // An operation-level batch transport failure must not make an otherwise
+    // healthy pair unrecoverable. Recover through one coalesced account read;
+    // per-entry decode failures above remain isolated and do not reach here.
+    if (!(e instanceof Error) || !/batch account transport failed/.test(e.message)) throw e;
+    const pair = cfg.pair;
+    let promise = inflightSpotRecovery.get(pair);
+    if (!promise) {
+      promise = rpcAccountInfo(runtimePairConfig(cfg).pythAccount)
+        .then((encoded) => decodePythAccount(encoded, runtimePairConfig(cfg)))
+        .finally(() => {
+          if (inflightSpotRecovery.get(pair) === promise) inflightSpotRecovery.delete(pair);
+        });
+      inflightSpotRecovery.set(pair, promise);
+    }
+    return promise;
+  }
 }
 
 async function fetchAllSpots(): Promise<Record<SupportedPair, SpotEntry>> {

@@ -722,6 +722,10 @@ export default function TradeApp() {
   >({});
   const spotsByPairRef = useRef(spotsByPair);
   const spotStatusByPairRef = useRef(spotStatusByPair);
+  const [oracleAdmissionByPair, setOracleAdmissionByPair] = useState<
+    Partial<Record<SupportedPair, PythSpot>>
+  >({});
+  const oracleAdmissionByPairRef = useRef(oracleAdmissionByPair);
 
   useEffect(() => {
     const next = normalizePairParam(params.get("pair"));
@@ -811,17 +815,17 @@ export default function TradeApp() {
     } satisfies PythSpot;
   }, [rawSpot, nowSecs, selectedPair]);
 
+  const admissionSpot = oracleAdmissionByPair[selectedPair] ?? null;
   const oracleLive =
-    spot !== null && spot.status === "live" && spotStatusByPair[selectedPair] !== "unavailable";
+    admissionSpot !== null && spotSnapshotLive(admissionSpot, selectedPair, nowSecs);
 
   // A buy transaction can remain in progress across oracle polls. This
   // callback reads the newest accepted snapshots rather than the value captured
   // when the button was clicked. The refs are updated synchronously by the poll
   // handlers, before React state is committed.
   const oracleLiveNow = useCallback((pair: SupportedPair) => {
-    const snapshot = spotsByPairRef.current[pair];
+    const snapshot = oracleAdmissionByPairRef.current[pair];
     if (!snapshot) return false;
-    if (spotStatusByPairRef.current[pair] === "unavailable") return false;
     return spotSnapshotLive(snapshot, pair, Math.floor(Date.now() / 1000));
   }, []);
 
@@ -1037,6 +1041,10 @@ export default function TradeApp() {
             const nextSpots = { ...spotsByPairRef.current };
             delete nextSpots[selectedPair];
             spotsByPairRef.current = nextSpots;
+            const nextAdmission = { ...oracleAdmissionByPairRef.current };
+            delete nextAdmission[selectedPair];
+            oracleAdmissionByPairRef.current = nextAdmission;
+            setOracleAdmissionByPair(nextAdmission);
             spotStatusByPairRef.current = {
               ...spotStatusByPairRef.current,
               [selectedPair]: "unavailable",
@@ -1050,6 +1058,11 @@ export default function TradeApp() {
             if (!acceptSpotObservation(selectedPair, data.generatedAt)) return;
           }
           if (!r.ok) {
+            // Intermediary/gateway failures can arrive without the structured
+            // server timestamp. Those transport errors are not ordered oracle
+            // observations and must not erase a newer accepted live snapshot.
+            if (!data || typeof data.generatedAt !== "number" || !Number.isFinite(data.generatedAt))
+              return;
             invalidateSpot();
             return;
           }
@@ -1065,6 +1078,11 @@ export default function TradeApp() {
               ...spotsByPairRef.current,
               [selectedPair]: data as PythSpot,
             };
+            oracleAdmissionByPairRef.current = {
+              ...oracleAdmissionByPairRef.current,
+              [selectedPair]: data as PythSpot,
+            };
+            setOracleAdmissionByPair(oracleAdmissionByPairRef.current);
             spotStatusByPairRef.current = {
               ...spotStatusByPairRef.current,
               [selectedPair]: data.status ?? "live",
