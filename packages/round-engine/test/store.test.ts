@@ -267,3 +267,44 @@ test("compact dry-run is read-only and actual compaction preserves retry ownersh
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("updateRound matches by (pair, roundId) — never the alphabetically-first pair", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oddsay-store-"));
+  try {
+    const store = new RoundStore(dir);
+    // One boundary, four pairs sharing roundId 100. Disk sort places BTC/USD
+    // first — the exact arrangement that misrouted SOL/XAU close evidence in
+    // production when updateRound matched by roundId alone.
+    const btc = { ...rec(100), pair: "BTC/USD", market: "btc-market", status: "open" as const };
+    const eth = { ...rec(100), pair: "ETH/USD", market: "eth-market", status: "void" as const };
+    const sol = { ...rec(100), market: "sol-market", status: "open" as const }; // legacy: no pair
+    const xau = { ...rec(100), pair: "XAU/USD", market: "xau-market", status: "open" as const };
+    store.save(btc);
+    store.save(eth);
+    store.save(sol);
+    store.save(xau);
+
+    const update = store.updateRound({ pair: undefined, roundId: 100 }, (fresh) => {
+      fresh.status = "closed";
+      return true;
+    });
+    assert.equal(update.changed, true);
+    assert.equal(update.round.market, "sol-market");
+
+    const rounds = new RoundStore(dir).load();
+    const byMarket = Object.fromEntries(rounds.map((r) => [r.market, r.status]));
+    assert.equal(byMarket["sol-market"], "closed");
+    assert.equal(byMarket["btc-market"], "open"); // untouched
+    assert.equal(byMarket["xau-market"], "open"); // untouched
+    assert.equal(byMarket["eth-market"], "void"); // untouched
+
+    // A mutator that declines must not touch any other pair either.
+    const declined = store.updateRound({ pair: "BTC/USD", roundId: 100 }, (fresh) => {
+      return fresh.market !== "btc-market";
+    });
+    assert.equal(declined.changed, false);
+    assert.equal(declined.round.market, "btc-market");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
