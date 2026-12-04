@@ -53,6 +53,13 @@ import { AGENT_BANKROLL, KELLY_FRACTION, kellySize } from "../sizing";
 import type { Candle, Outcome, Side } from "../types";
 import { iso, nowSec, round6, sleep } from "../util";
 import { balances, faucetFund, loadWallet, makeClient, RPC_URL, USDC_MINT } from "../wallet";
+import {
+  claimWinningsHttp,
+  confirmHttp,
+  createMarketHttp,
+  resolveMarketHttp,
+  swapHttp,
+} from "../send";
 import { buildReceipt } from "./receipt";
 import type {
   ClaimRecord,
@@ -148,7 +155,7 @@ async function sendSol(conn: Connection, from: Keypair, to: PublicKey, sol: numb
     ),
     [from],
   );
-  await conn.confirmTransaction(sig, "confirmed");
+  await confirmHttp(conn, sig);
 }
 
 /** Next 900-second clock boundary (rounds align to UTC :00/:15/:30/:45). */
@@ -427,7 +434,15 @@ async function swapFor(
   save();
   try {
     const confirmedAt = nowSec();
-    const signature = await client.send.swap(marketPk, direction, amountInMicro, minOut);
+    const signature = await swapHttp(
+      client,
+      conn,
+      wallet,
+      marketPk,
+      direction,
+      amountInMicro,
+      minOut,
+    );
     const fill = await completeSwap(
       conn,
       client,
@@ -497,7 +512,7 @@ export async function runRound(
     const client = makeClient(conn, creator);
     const tag = `SOL up at ${iso(nowSec()).slice(11, 16)} UTC?`;
     log(`creating market on devnet: "${tag}"`);
-    const res = await client.send.createMarket({
+    const res = await createMarketHttp(client, conn, creator, {
       name: tag,
       durationSecs: ROUND_SECS,
       initialPriceBps: 5000,
@@ -986,7 +1001,10 @@ export async function runRound(
     if (!market.resolved) {
       log(`resolving ${outcome}: close ${settlement.closePrice} vs open ${settlement.openPrice}`);
       try {
-        resolveSignature = await clientCreator.send.resolveMarket(
+        resolveSignature = await resolveMarketHttp(
+          clientCreator,
+          conn,
+          creator,
           marketPk,
           outcome === "UP" ? "yes" : "no",
         );
@@ -1112,7 +1130,7 @@ export async function runRound(
         state.pendingClaim = { agent, startedAt: nowSec(), usdcBefore: before };
         save();
         try {
-          sig = await client.send.claimWinnings(marketPk);
+          sig = await claimWinningsHttp(client, conn, kp, marketPk);
         } catch (err) {
           save();
           throw err;

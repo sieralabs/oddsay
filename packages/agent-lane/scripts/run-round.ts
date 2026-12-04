@@ -20,7 +20,13 @@ import { evaluate, predict, train } from "../src/model/logistic";
 import { FundingRequiredError, runRound } from "../src/round/engine";
 import { SHIELD_EXAMPLE, SHIELD_EXPECTED, shieldTable } from "../src/score";
 import { verifyRound } from "../src/verify";
-import { decideA, decideB, participationKey, readRoundsFile } from "../src/daemon";
+import {
+  decideA,
+  decideB,
+  participationKey,
+  readRoundsFile,
+  isEligibleSolRound,
+} from "../src/daemon";
 
 const checksOnly = process.argv.includes("--checks-only");
 
@@ -75,6 +81,45 @@ function mathSelfChecks() {
   assert.equal(parsed[0].roundId, "5");
   assert.equal(parsed[0].winner, "yes");
   assert.deepEqual(readRoundsFile(join(dir0, "missing.json")), []);
+
+  // 5. SOL/USD-only admission guard: multi-pair rounds.json rows must be ignored
+  // until multi-pair models exist, labs are infrastructure, SOL keeps flowing.
+  const solOpen = {
+    roundId: "100",
+    market: "m",
+    status: "open",
+    endTs: 1,
+    pair: "SOL/USD",
+    kind: "round",
+    name: "ODDSAY SOL/USD 15m 2026-12-03T15:00:00Z",
+  };
+  assert.equal(isEligibleSolRound(solOpen), true);
+  assert.equal(isEligibleSolRound({ ...solOpen, pair: undefined }), true); // legacy rows are SOL
+  assert.equal(isEligibleSolRound({ ...solOpen, pair: "BTC/USD" }), false);
+  assert.equal(isEligibleSolRound({ ...solOpen, pair: "ETH/USD" }), false);
+  assert.equal(isEligibleSolRound({ ...solOpen, pair: "XAU/USD" }), false);
+  assert.equal(isEligibleSolRound({ ...solOpen, pair: "EUR/USD" }), false);
+  assert.equal(isEligibleSolRound({ ...solOpen, kind: "lab" }), false);
+  assert.equal(
+    isEligibleSolRound({ ...solOpen, name: "ODDSAY SOL/USD 6m lab 2026-12-03T15:00:00Z" }),
+    false,
+  );
+  assert.equal(isEligibleSolRound({ ...solOpen, name: "ODDSAY BTC/USD 15m x" }), false);
+  // Canonical legacy rounds without a pair label: marketId === roundId still passes.
+  assert.equal(
+    isEligibleSolRound({
+      roundId: "777",
+      market: "m",
+      status: "open",
+      endTs: 1,
+      marketId: "777",
+      name: "ODDSAY BTC-looking but canonical",
+    }),
+    true,
+  );
+  // participationKey stays legacy-shaped for SOL/USD so existing state files hold.
+  assert.equal(participationKey("123", "A"), "123-A");
+  assert.equal(participationKey("123", "A", "BTC/USD"), "BTC/USD:123-A");
 
   console.log(
     `checks ok: shield=${JSON.stringify(shieldTable(SHIELD_EXAMPLE).map((r) => r.protectPnl))} ` +
