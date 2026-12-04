@@ -100,7 +100,7 @@ source is a fixture.
   The memo carries a 32-byte hash, not the payload, to keep the tx cheap.
 - **Network:** devnet only; nothing mainnet. Fixtures are labelled and live
   verification is impossible without credentials.
-- **Data source:** Pyth Pro SOL/USD feed 5, 200 ms channel, exact timestamps at
+- **Data source:** Pyth Pro SOL/USD feed 6, 200 ms channel, exact timestamps at
   T and T+900; winner `UP` on close >= open (tie `UP`); 2 s freshness; 50 bps
   confidence cap.
 
@@ -110,7 +110,7 @@ source is a fixture.
    publisher public keys (or the authenticated `/v1/publishers` response).
 2. Export `PYTH_PRO_API_KEY` and `PYTH_PRO_PUBLISHER_KEYS` (comma-separated
    hex) in the environment.
-3. Fetch `/v1/price` with `formats: ["solana"]` for feed 5 at a chosen T and
+3. Fetch `/v1/price` with `formats: ["solana"]` for feed 6 at a chosen T and
    T+900, store both envelopes via `buildFeedEvidence`-shaped records with
    `provenance.kind = "live"` and `retrieval.authenticated = true`.
 4. Resolve on devnet with the memo from `service.memoFor(roundId)`; confirm it

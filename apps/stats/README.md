@@ -1,7 +1,7 @@
 # ODDSAY stats (`apps/stats`)
 
-Live on-chain statistics for ODDSAY — 15-minute SOL/USD rounds on the PREDICT
-pm-AMM, Solana **devnet**. Every figure is read from chain; nothing is invented
+Live on-chain statistics for ODDSAY — 15-minute SOL/USD, BTC/USD, ETH/USD,
+XAU/USD and EUR/USD rounds on the PREDICT pm-AMM, Solana **devnet**. Every figure is read from chain; nothing is invented
 and nothing is estimated.
 
 - Numbers: unique participating wallets (wallets, never asserted unique
@@ -13,8 +13,10 @@ and nothing is estimated.
   from the explicit wallet lists in
   [`config/cohorts.json`](./config/cohorts.json). **job8 (agent-lane) must add
   its wallet list to `agentWallets` there** — agent wallets are never guessed.
-- Round list: status, Pyth open/close prices (from the decision-proof store
-  when published), winner, resolve tx and claim tx (Solscan devnet links).
+- Pair breakdown: rounds, participating wallets, swaps, mUSDC volume and
+  protocol/creator fee halves are split across the five supported assets.
+- Round list: pair, status, Pyth open/close prices (from the decision-proof
+  store when published), winner, resolve tx and claim tx (Solscan devnet links).
 - Honest labelling: the page states plainly that this is devnet demo data and
   that test trades are not paying demand.
 
@@ -24,7 +26,7 @@ and nothing is estimated.
 npm run dev          # develop on http://localhost:3213
 npm run build        # production build
 npm start            # serve the production build on port 3213
-npm test             # end-to-end test (see below)
+npm test             # unit tests + end-to-end test (see below)
 ```
 
 ## End-to-end test (one command)
@@ -33,6 +35,7 @@ npm test             # end-to-end test (see below)
 npm test             # inside apps/stats
 ```
 
+`npm test` first runs the pure multi-asset regression tests with node:test, then
 `node e2e/run-e2e.mjs` builds the app, starts it, waits for the collector's
 first sync, then asserts:
 
@@ -73,12 +76,17 @@ the round stays pending per the published VOID rule.
   `@pm-amm/sdk`, selects ODDSAY markets (configured creator authorities OR an
   `ODDSAY` name tag), indexes each market's transactions once, decodes swaps /
   liquidity / resolutions / claims with the program's own Anchor IDL, and
-  aggregates totals + cohorts. Refreshes every 60 s; a disk cache makes a cold
+  aggregates totals + cohorts + per-pair totals. Pair attribution uses the exact
+  `ODDSAY <PAIR> 15m` question first, the shared `pairSlot * 100_000_000 + roundId`
+  market-id namespace as a contract check/fallback, and SOL/USD for legacy rows.
+  Refreshes every 60 s; a disk cache makes a cold
   server start serve the previous snapshot instantly.
 - `src/app/page.tsx` + `src/components/StatsClient.tsx` — server-rendered page
   (dynamic), client polls `/api/stats` every 15 s (5 s while indexing).
 - `src/lib/proofStore.ts` — optional reader for the decision-proof store
-  (packages/decision-proof) to show each round's signed Pyth open/close prices.
+  (packages/decision-proof) to show each round's signed Pyth open/close prices,
+  indexed per pair/round so simultaneous SOL, BTC, ETH, XAU and EUR rounds do
+  not collide; legacy unpaired records remain SOL/USD.
 - Fees and volume are decoded from the actual SPL token transfers inside each
   swap transaction (USDC leg in, out, and to the `daoUsdc` / `creatorUsdc`
   fee accounts), not estimated from a formula.

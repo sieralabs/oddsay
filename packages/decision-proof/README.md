@@ -31,7 +31,10 @@ be scored.
 
 ## Data model — `oddsay.proof.v1`
 
-One record per 900 s round (`roundId` = open stamp, e.g. `2026-11-24T14:00:00Z`):
+One record per 900 s round and asset pair. Legacy SOL rounds keep the timestamp-only
+`roundId` (for example `2026-11-24T14:00:00Z`); non-SOL rounds are pair-qualified
+(for example `BTC/USD:2026-11-24T14:00:00Z`) so simultaneous pair proofs cannot
+overwrite one another in a roundId-keyed store:
 
 ```ts
 {
@@ -63,14 +66,14 @@ Two hashes matter:
 
 ## Settlement rule — `oddsay.settle.v1`
 
-| Item                | Value                                                 |
-| ------------------- | ----------------------------------------------------- |
-| Feed                | Pyth Pro SOL/USD, feed id `5`                         |
-| Channel             | `3` (200 ms)                                          |
-| Open / close stamps | `T` and `T + 900 s`, exact channel timestamps         |
-| Winner              | `UP` if close >= open, else `DOWN`; tie resolves `UP` |
-| Freshness           | `feedUpdateTimestamp` within 2 s of the channel stamp |
-| Confidence          | band at most 50 bps of price                          |
+| Item                | Value                                                               |
+| ------------------- | ------------------------------------------------------------------- |
+| Feed                | Pyth Pro pair feed: SOL `6`, BTC `1`, ETH `2`, XAU `346`, EUR `327` |
+| Channel             | `3` (200 ms)                                                        |
+| Open / close stamps | `T` and `T + 900 s`, exact channel timestamps                       |
+| Winner              | `UP` if close >= open, else `DOWN`; tie resolves `UP`               |
+| Freshness           | `feedUpdateTimestamp` within 2 s of the channel stamp               |
+| Confidence          | band at most 50 bps of price                                        |
 
 Prices are `{ mantissa, exponent }` decimal strings; comparisons are exact
 bigint arithmetic, never floats.

@@ -33,11 +33,20 @@ import type {
   LpRecord,
   ResolveRecord,
   RoundMarket,
+  PairStats,
   RoundView,
   Snapshot,
   SwapRecord,
 } from "./types";
-import { loadProofs, type ProofIndex } from "./proofStore";
+import { loadProofs, lookupProof, type ProofIndex } from "./proofStore";
+import {
+  ASSET_PAIRS,
+  hasExplicitPairQuestion,
+  hasUnsupportedPairQuestion,
+  pairContractConflict,
+  pairForMarket,
+  type AssetPair,
+} from "./pairs";
 
 const CACHE_FILENAME = "oddsay-stats-cache.json";
 const SIGNATURES_PER_PAGE = 1000;
@@ -197,16 +206,38 @@ class StatsCollector {
     const creators = new Set(config.creatorWallets.map((w) => w));
     const all = await this.client.fetchAllMarkets(443);
     const eligiblePdas = new Set<string>();
+    const publiclyIndexedPdas = new Set<string>();
     for (const { publicKey, account } of all) {
       const authority = account.authority.toBase58();
       const name = Buffer.from(account.name).toString("utf8").replace(/\0+$/u, "");
-      const isOddsay = creators.has(authority) || /^oddsay/iu.test(name);
+      const creator = creators.has(authority);
+      const isOddsay = creator || /^oddsay/iu.test(name);
       if (!isOddsay) continue;
       const pda = publicKey.toBase58();
       eligiblePdas.add(pda);
+      const marketId = account.marketId.toString();
+      const pair = pairForMarket(name, marketId);
+      // Unsupported pairs, and pair-branded markets outside the configured
+      // creator set, are retained in cache/cursors but hidden from the five-pair
+      // statistics. Retaining them makes a code rollback non-destructive while
+      // preventing a copycat question from gaining asset-specific authority.
+      // Hidden markets are not transaction-indexed at all: they cannot affect
+      // any public total, and scanning attacker-created hidden markets would let
+      // them impose unbounded RPC cost on the collector. If a creator-list change
+      // later makes one visible, it enters the scan set on that sync and its
+      // history is backfilled then.
+      const pairConflict = pairContractConflict(name, marketId);
+      const excludedPair =
+        pairConflict ||
+        hasUnsupportedPairQuestion(name) ||
+        (!creator && (hasExplicitPairQuestion(name) || pair !== "SOL/USD"));
+      if (!excludedPair) publiclyIndexedPdas.add(pda);
       const market: RoundMarket = {
+        pair,
+        pairConflict,
+        excludedPair,
         marketPda: pda,
-        marketId: account.marketId.toString(),
+        marketId,
         authority,
         name,
         startTs: Number(account.startTs.toString()),
@@ -225,7 +256,10 @@ class StatsCollector {
       return;
     }
 
-    const pdas = [...eligiblePdas];
+    const pdas = [...eligiblePdas].filter((pda) => publiclyIndexedPdas.has(pda));
+    if (pdas.length === 0) {
+      return;
+    }
     const sigLists = await mapWithConcurrency(pdas, 3, async (pda) => {
       // Incremental fetch: only signatures newer than the newest one already
       // processed. `until` is exclusive, so the cursor itself is never
@@ -352,6 +386,7 @@ class StatsCollector {
             this.swapAccountNames,
           );
           if (record && record.marketPda === pda) {
+            record.pair = this.markets.get(pda)?.pair ?? "SOL/USD";
             record.signature = signature;
             record.blockTime = decoded.blockTime;
             this.swaps.push(record);
@@ -371,6 +406,7 @@ class StatsCollector {
           const amount = instruction.data.amount;
           if (wallet) {
             this.liquidity.push({
+              pair: this.markets.get(pda)?.pair ?? "SOL/USD",
               signature,
               blockTime: decoded.blockTime,
               wallet,
@@ -460,17 +496,38 @@ class StatsCollector {
       },
     };
 
+    const visibleMarkets = [...this.markets.values()].filter(
+      (market) => !market.excludedPair && !market.pairConflict,
+    );
+    const visibleMarketPdas = new Set(visibleMarkets.map((market) => market.marketPda));
+    const marketVisible = (marketPda: string) => visibleMarketPdas.has(marketPda);
+
+    const pairAgg = Object.fromEntries(
+      ASSET_PAIRS.map((pair) => [pair, emptyPairAggregate()]),
+    ) as Record<AssetPair, PairAggregate>;
+
+    let visibleSwapCount = 0;
     let totalVolume = 0n;
     let totalFees = 0n;
     let totalProtocolFees = 0n;
     let totalCreatorFees = 0n;
     const allWallets = new Set<string>();
     for (const swap of this.swaps) {
+      if (!marketVisible(swap.marketPda)) continue;
+      visibleSwapCount += 1;
       totalVolume += BigInt(swap.volumeRaw);
       totalFees += BigInt(swap.feeRaw);
       totalProtocolFees += BigInt(swap.protocolFeeRaw);
       totalCreatorFees += BigInt(swap.creatorFeeRaw);
       allWallets.add(swap.wallet);
+      const pair = this.markets.get(swap.marketPda)?.pair ?? swap.pair ?? "SOL/USD";
+      const pairStats = pairAgg[pair];
+      pairStats.swaps += 1;
+      pairStats._volume += BigInt(swap.volumeRaw);
+      pairStats._fees += BigInt(swap.feeRaw);
+      pairStats._protocolFees += BigInt(swap.protocolFeeRaw);
+      pairStats._creatorFees += BigInt(swap.creatorFeeRaw);
+      pairStats._wallets.add(swap.wallet);
       const cohort = cohortOf(swap.wallet);
       const agg = cohortAgg[cohort];
       agg.swaps += 1;
@@ -479,11 +536,27 @@ class StatsCollector {
       agg._wallets.add(swap.wallet);
     }
     for (const deposit of this.liquidity) {
+      if (!marketVisible(deposit.marketPda)) continue;
       allWallets.add(deposit.wallet);
       cohortAgg[cohortOf(deposit.wallet)]._wallets.add(deposit.wallet);
+      const pair = this.markets.get(deposit.marketPda)?.pair ?? deposit.pair ?? "SOL/USD";
+      pairAgg[pair]._wallets.add(deposit.wallet);
     }
 
-    for (const market of this.markets.values()) {
+    // A proof record does not carry the market PDA in the legacy schema. If two
+    // tracked markets share the same pair, round id and close window, no proof
+    // can be honestly attributed to either one of them.
+    const proofKeyCounts = new Map<string, number>();
+    const proofCloseCounts = new Map<string, number>();
+    for (const market of visibleMarkets) {
+      if (market.pairConflict) continue;
+      const key = `${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`;
+      const closeKey = `${market.pair}:${market.endTs * 1_000_000}`;
+      proofKeyCounts.set(key, (proofKeyCounts.get(key) ?? 0) + 1);
+      proofCloseCounts.set(closeKey, (proofCloseCounts.get(closeKey) ?? 0) + 1);
+    }
+
+    for (const market of visibleMarkets) {
       const resolve = this.resolves.get(market.marketPda) ?? null;
       const claim = this.claims.get(market.marketPda) ?? null;
       let status: RoundView["status"];
@@ -505,6 +578,7 @@ class StatsCollector {
         if (deposit.marketPda === market.marketPda) roundWallets.add(deposit.wallet);
       }
 
+      pairAgg[market.pair].rounds += 1;
       totals.rounds += 1;
       if (status === "live") totals.roundsLive += 1;
       if (status === "pending") totals.roundsPending += 1;
@@ -512,6 +586,7 @@ class StatsCollector {
       if (status === "claimed") totals.roundsClaimed += 1;
 
       rounds.push({
+        pair: market.pair,
         roundId: roundIdOf(market),
         name: market.name,
         marketPda: market.marketPda,
@@ -528,12 +603,28 @@ class StatsCollector {
         volumeMusdc: toMusdc(volume),
         feesMusdc: toMusdc(fees),
         wallets: roundWallets.size,
-        pyth: this.proofIndex?.byCloseTs.get(market.endTs * 1_000_000) ?? null,
+        pyth:
+          market.pairConflict ||
+          (market.resolved && !resolve?.signature) ||
+          (proofKeyCounts.get(`${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`) ??
+            0) !== 1
+            ? null
+            : lookupProof(
+                this.proofIndex,
+                market.pair,
+                roundIdOf(market),
+                market.endTs * 1_000_000,
+                resolve?.signature ?? null,
+                (proofCloseCounts.get(`${market.pair}:${market.endTs * 1_000_000}`) ?? 0) === 1,
+              ),
       });
     }
-    rounds.sort((a, b) => b.endTs - a.endTs);
+    rounds.sort(
+      (a, b) =>
+        b.endTs - a.endTs || a.pair.localeCompare(b.pair) || a.marketPda.localeCompare(b.marketPda),
+    );
 
-    totals.swaps = this.swaps.length;
+    totals.swaps = visibleSwapCount;
     totals.wallets = allWallets.size;
     totals.volumeMusdc = toMusdc(totalVolume);
     totals.feesMusdc = toMusdc(totalFees);
@@ -546,10 +637,18 @@ class StatsCollector {
       external: clean(cohortAgg.external),
     };
 
+    const pairs = Object.fromEntries(
+      ASSET_PAIRS.map((pair) => [pair, cleanPair(pairAgg[pair])]),
+    ) as Record<AssetPair, PairStats>;
+
     const recentSwaps = [...this.swaps]
+      .filter((swap) => marketVisible(swap.marketPda))
       .sort((a, b) => (b.blockTime ?? 0) - (a.blockTime ?? 0))
       .slice(0, 25)
-      .map((swap) => ({ ...swap, cohort: cohortOf(swap.wallet) }));
+      .map((swap) => {
+        const pair = this.markets.get(swap.marketPda)?.pair ?? swap.pair ?? "SOL/USD";
+        return { ...swap, pair, cohort: cohortOf(swap.wallet) };
+      });
 
     return {
       cluster: "devnet",
@@ -558,13 +657,14 @@ class StatsCollector {
         lastSyncAt: this.lastSyncAt ? this.lastSyncAt.toISOString() : null,
         syncStatus: this.syncing ? "syncing" : this.syncedOnce ? "synced" : "idle",
         syncError: this.syncError,
-        marketsTracked: this.markets.size,
+        marketsTracked: visibleMarkets.length,
         transactionsIndexed: [...this.processed.values()].reduce((sum, set) => sum + set.size, 0),
         rpcCalls: rpcStats.calls,
         rpcRetries: rpcStats.retries,
       },
       totals,
       cohorts,
+      pairs,
       rounds,
       recentSwaps,
       proofStore: this.proofIndex
@@ -591,7 +691,22 @@ class StatsCollector {
         // Rebuild from scratch against the current endpoint instead.
         return;
       }
-      this.markets = new Map(raw.markets.map((m) => [m.marketPda, m]));
+      this.markets = new Map(
+        raw.markets.map((market) => {
+          const migrated = {
+            ...market,
+            pair: market.pair ?? pairForMarket(market.name, market.marketId),
+            pairConflict: market.pairConflict ?? pairContractConflict(market.name, market.marketId),
+            excludedPair:
+              pairContractConflict(market.name, market.marketId) ||
+              hasUnsupportedPairQuestion(market.name) ||
+              (!getCohortConfig().creatorWallets.includes(market.authority) &&
+                (hasExplicitPairQuestion(market.name) ||
+                  pairForMarket(market.name, market.marketId) !== "SOL/USD")),
+          };
+          return [migrated.marketPda, migrated];
+        }),
+      );
       this.processed = new Map(raw.processed.map(([pda, sigs]) => [pda, new Set(sigs)]));
       this.newestProcessed = new Map(raw.newestProcessed ?? []);
       // Abandoned lookups stay skipped only while the cache was written by
@@ -658,6 +773,50 @@ class StatsCollector {
       })();
     }, 500);
   }
+}
+
+interface PairAggregate {
+  rounds: number;
+  swaps: number;
+  wallets: number;
+  volumeMusdc: number;
+  feesMusdc: number;
+  protocolFeesMusdc: number;
+  creatorFeesMusdc: number;
+  _wallets: Set<string>;
+  _volume: bigint;
+  _fees: bigint;
+  _protocolFees: bigint;
+  _creatorFees: bigint;
+}
+
+function emptyPairAggregate(): PairAggregate {
+  return {
+    rounds: 0,
+    swaps: 0,
+    wallets: 0,
+    volumeMusdc: 0,
+    feesMusdc: 0,
+    protocolFeesMusdc: 0,
+    creatorFeesMusdc: 0,
+    _wallets: new Set(),
+    _volume: 0n,
+    _fees: 0n,
+    _protocolFees: 0n,
+    _creatorFees: 0n,
+  };
+}
+
+function cleanPair(agg: PairAggregate): PairStats {
+  return {
+    rounds: agg.rounds,
+    swaps: agg.swaps,
+    wallets: agg._wallets.size,
+    volumeMusdc: toMusdc(agg._volume),
+    feesMusdc: toMusdc(agg._fees),
+    protocolFeesMusdc: toMusdc(agg._protocolFees),
+    creatorFeesMusdc: toMusdc(agg._creatorFees),
+  };
 }
 
 /**

@@ -11,7 +11,7 @@ import type {
 } from "./types";
 import { DecisionProofError } from "./errors";
 import { canonicalJson, fromHex, sha256Hex } from "./canonical";
-import { PM_AMM_PROGRAM_ID, RULE_VERSION, USDC_MINT } from "./rule";
+import { PM_AMM_PROGRAM_ID, RULE_VERSION, USDC_MINT, isValidAssetRoundId } from "./rule";
 
 type Ctx = { path: string };
 
@@ -237,8 +237,11 @@ export function parseProofRecord(value: unknown): ProofRecord {
     invalid("$.schemaVersion", `unsupported schema ${schemaVersion}`);
   }
   const roundId = asString(obj.roundId, { path: "$.roundId" });
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(roundId)) {
-    invalid("$.roundId", "round id must be an ISO second-precision UTC timestamp");
+  if (!isValidAssetRoundId(roundId)) {
+    invalid(
+      "$.roundId",
+      "round id must be an ISO second-precision UTC timestamp or a supported pair-qualified timestamp",
+    );
   }
   const market = parseMarket(obj.market, { path: "$.market" });
   const rule = parseRule(obj.rule, { path: "$.rule" });

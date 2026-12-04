@@ -2,16 +2,17 @@
   "name": "@oddsay/stats",
   "version": "0.1.0",
   "private": true,
-  "description": "ODDSAY on-chain stats page - live devnet numbers for SOL/USD rounds on the PREDICT pm-AMM",
+  "description": "ODDSAY on-chain stats page - live devnet numbers for SOL/USD, BTC/USD, ETH/USD, XAU/USD and EUR/USD rounds on the PREDICT pm-AMM",
   "scripts": {
     "dev": "next dev -p 3213",
     "build": "next build",
     "start": "next start -p 3213",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "prettier --check src config e2e README.md REPORT.md",
-    "test": "node e2e/run-e2e.mjs",
+    "lint": "prettier --check src config e2e test README.md REPORT.md",
+    "test": "npm run test:unit && node e2e/run-e2e.mjs",
     "test:e2e": "node e2e/run-e2e.mjs",
-    "seed": "node e2e/seed-devnet.mjs"
+    "seed": "node e2e/seed-devnet.mjs",
+    "test:unit": "tsx --test test/multi-asset.test.ts"
   },
   "dependencies": {
     "@anchor-lang/core": "^1.2.2",
@@ -28,6 +29,7 @@
     "@types/node": "^22.10.0",
     "@types/react": "^19.1.10",
     "@types/react-dom": "^19.1.7",
+    "tsx": "^4.20.0",
     "typescript": "^5.6.0"
   },
   "engines": {
