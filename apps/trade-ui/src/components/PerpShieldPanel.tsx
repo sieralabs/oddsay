@@ -326,7 +326,7 @@ export default function PerpShieldPanel({
           {!oracleLive
             ? `${pair} oracle is paused — Perp Shield sizing resumes when live ticks return.`
             : Number(sizeSol) > 0 && Number(entry) > 0
-              ? "Simulated hedge notional exceeds current devnet pool depth — reduce Perp size (e.g. 0.01 BTC) to size against live reserves."
+              ? `Simulated hedge notional exceeds current devnet pool depth — reduce Perp size (e.g. ${defaultSizeForPair(pair)} ${pair.split("/")[0]}) to size against live reserves.`
               : "Enter a size and entry to size the shield."}
         </div>
       ) : (

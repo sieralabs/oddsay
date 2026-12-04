@@ -296,7 +296,7 @@ export default function ShowcaseSections() {
             </div>
             <h3>Cryptographic Pyth open &amp; close verification</h3>
             <p>
-              Every resolved round anchors committed predictions, fill execution, posted Pyth Pyth
+              Every resolved round anchors committed predictions, fill execution, posted Pyth
               open/close update accounts, and operator resolve/claim signatures on devnet.
               Calibration (Brier) and PnL stay strictly separated.
             </p>
