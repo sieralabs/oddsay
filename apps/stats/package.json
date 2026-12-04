@@ -12,7 +12,7 @@
     "test": "npm run test:unit && node e2e/run-e2e.mjs",
     "test:e2e": "node e2e/run-e2e.mjs",
     "seed": "node e2e/seed-devnet.mjs",
-    "test:unit": "tsx --test test/multi-asset.test.ts test/collector-scan.test.ts"
+    "test:unit": "tsx --test test/multi-asset.test.ts test/collector-scan.test.ts test/fee-attribution.test.ts test/proof-v2.test.ts"
   },
   "dependencies": {
     "@anchor-lang/core": "^1.2.2",

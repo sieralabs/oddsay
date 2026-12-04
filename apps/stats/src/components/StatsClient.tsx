@@ -53,6 +53,13 @@ function fmtInt(value: number): string {
   return value.toLocaleString("en-US");
 }
 
+function fmtMusdc(value: number): string {
+  return value.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  });
+}
+
 function short(signature: string): string {
   return `${signature.slice(0, 5)}…${signature.slice(-4)}`;
 }
@@ -95,8 +102,8 @@ function CohortTable({
               <td className="left text-label">{label}</td>
               <td>{fmtInt(cohorts[cohort].wallets)}</td>
               <td>{fmtInt(cohorts[cohort].swaps)}</td>
-              <td>{fmt(cohorts[cohort].volumeMusdc)}</td>
-              <td>{fmt(cohorts[cohort].feesMusdc)}</td>
+              <td>{fmtMusdc(cohorts[cohort].volumeMusdc)}</td>
+              <td>{fmtMusdc(cohorts[cohort].feesMusdc)}</td>
             </tr>
           ))}
         </tbody>
@@ -128,10 +135,10 @@ function PairTable({ pairs }: { pairs: Record<AssetPair, PairStats> }) {
               <td>{fmtInt(pairs[pair].rounds)}</td>
               <td>{fmtInt(pairs[pair].wallets)}</td>
               <td>{fmtInt(pairs[pair].swaps)}</td>
-              <td>{fmt(pairs[pair].volumeMusdc)}</td>
-              <td>{fmt(pairs[pair].feesMusdc)}</td>
-              <td>{fmt(pairs[pair].protocolFeesMusdc)}</td>
-              <td>{fmt(pairs[pair].creatorFeesMusdc)}</td>
+              <td>{fmtMusdc(pairs[pair].volumeMusdc)}</td>
+              <td>{fmtMusdc(pairs[pair].feesMusdc)}</td>
+              <td>{fmtMusdc(pairs[pair].protocolFeesMusdc)}</td>
+              <td>{fmtMusdc(pairs[pair].creatorFeesMusdc)}</td>
             </tr>
           ))}
         </tbody>
@@ -172,12 +179,12 @@ function RoundTable({
         </thead>
         <tbody>
           {visible.map((round) => (
-            <tr key={round.marketPda}>
+            <tr key={`${round.pair}:${round.roundId}:${round.marketPda || "proof-only"}`}>
               <td className="left" title={round.name}>
                 {round.roundId}
               </td>
               <td className="left">{pairLabel(round.pair)}</td>
-              <td className="left">
+              <td className="left" title={round.statusReason ?? undefined}>
                 <StatusChip status={round.status} />
               </td>
               <td className="left">
@@ -208,14 +215,16 @@ function RoundTable({
                 )}
               </td>
               <td>{fmtInt(round.swaps)}</td>
-              <td>{fmt(round.volumeMusdc)}</td>
+              <td>{fmtMusdc(round.volumeMusdc)}</td>
               <td className="left">
                 {round.resolveTx ? (
                   <a href={SOLSCAN_TX(round.resolveTx)} target="_blank" rel="noreferrer">
                     {short(round.resolveTx)}
                   </a>
                 ) : round.status === "void" ? (
-                  <span style={{ color: "var(--err)" }}>voided</span>
+                  <span style={{ color: "var(--err)" }} title={round.statusReason ?? undefined}>
+                    voided
+                  </span>
                 ) : round.status === "pending" ? (
                   <span title="Round ended; on-chain resolution is pending">pending</span>
                 ) : (
@@ -232,9 +241,15 @@ function RoundTable({
                 )}
               </td>
               <td className="left">
-                <a href={SOLSCAN_ACCOUNT(round.marketPda)} target="_blank" rel="noreferrer">
-                  {short(round.marketPda)}
-                </a>
+                {round.marketPda ? (
+                  <a href={SOLSCAN_ACCOUNT(round.marketPda)} target="_blank" rel="noreferrer">
+                    {short(round.marketPda)}
+                  </a>
+                ) : (
+                  <span title="The operator voided this round before market creation">
+                    not created
+                  </span>
+                )}
               </td>
             </tr>
           ))}
@@ -320,9 +335,9 @@ function SwapTable({ swaps }: { swaps: Snapshot["recentSwaps"] }) {
               <td className="left">{swap.cohort}</td>
               <td className="left">{pairLabel(swap.pair)}</td>
               <td className="left">{directionLabel(swap.direction)}</td>
-              <td>{fmt(Number(swap.amountInRaw) / 1e6, 2)}</td>
-              <td>{fmt(Number(swap.volumeRaw) / 1e6)}</td>
-              <td>{fmt(Number(swap.feeRaw) / 1e6)}</td>
+              <td>{fmtMusdc(Number(swap.amountInRaw) / 1e6)}</td>
+              <td>{fmtMusdc(Number(swap.volumeRaw) / 1e6)}</td>
+              <td>{fmtMusdc(Number(swap.feeRaw) / 1e6)}</td>
               <td className="left">{swap.blockTime ? iso(swap.blockTime) : "—"}</td>
             </tr>
           ))}
@@ -468,11 +483,11 @@ export default function StatsClient({ initial }: { initial: Snapshot }) {
             <div className="label">Unique Wallets</div>
           </div>
           <div className="card">
-            <div className="value violet">{fmt(totals.volumeMusdc)}</div>
+            <div className="value violet">{fmtMusdc(totals.volumeMusdc)}</div>
             <div className="label">mUSDC Volume</div>
           </div>
           <div className="card">
-            <div className="value">{fmt(totals.feesMusdc)}</div>
+            <div className="value">{fmtMusdc(totals.feesMusdc)}</div>
             <div className="label">Fees Generated</div>
           </div>
         </div>
@@ -481,8 +496,8 @@ export default function StatsClient({ initial }: { initial: Snapshot }) {
           Standard external &amp; agent swaps carry a 2% USDC-leg fee split 50% protocol DAO (1%) /
           50% market creator (1%). Builder/keeper self-swaps carry only the 1% protocol DAO fee (0%
           creator fee), so markets traded solely by the keeper show Creator fee 0.00. Total
-          collected: {fmt(totals.protocolFeesMusdc)} mUSDC protocol + {fmt(totals.creatorFeesMusdc)}{" "}
-          mUSDC creator. Claims carry 0% fee.
+          collected: {fmtMusdc(totals.protocolFeesMusdc)} mUSDC protocol +{" "}
+          {fmtMusdc(totals.creatorFeesMusdc)} mUSDC creator. Claims carry 0% fee.
         </p>
 
         <div className="section-head">
@@ -533,7 +548,9 @@ export default function StatsClient({ initial }: { initial: Snapshot }) {
         <p className="note">
           Rule: 900-second rounds at UTC quarter-hour boundaries, UP if close ≥ open (tie → UP). If
           a Pyth oracle feed is stale or missing evidence at open/close, the keeper refuses to
-          substitute a bad price and marks the round void rather than guessing a winner.
+          substitute a bad price and marks the round void rather than guessing a winner. When the
+          proof store is configured, operator-voided rounds that never reached market creation are
+          included and shown as not created rather than remaining pending forever.
         </p>
         <RoundTable
           rounds={filteredRounds}

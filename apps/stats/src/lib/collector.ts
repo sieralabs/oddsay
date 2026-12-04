@@ -39,7 +39,7 @@ import type {
   Snapshot,
   SwapRecord,
 } from "./types";
-import { loadProofs, lookupProof, type ProofIndex } from "./proofStore";
+import { loadProofs, lookupProofEntry, type ProofIndex } from "./proofStore";
 import {
   ASSET_PAIRS,
   hasExplicitPairQuestion,
@@ -595,16 +595,23 @@ class StatsCollector {
       proofCloseCounts.set(closeKey, (proofCloseCounts.get(closeKey) ?? 0) + 1);
     }
 
+    const coveredRoundKeys = new Set(
+      visibleMarkets.map(
+        (market) => `${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`,
+      ),
+    );
+    const coveredMarketPdas = new Set(visibleMarkets.map((market) => market.marketPda));
+
     for (const market of visibleMarkets) {
       const resolve = this.resolves.get(market.marketPda) ?? null;
       const claim = this.claims.get(market.marketPda) ?? null;
-      const pyth =
+      const proofKey = `${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`;
+      const proofEntry =
         market.pairConflict ||
         (market.resolved && !resolve?.signature) ||
-        (proofKeyCounts.get(`${market.pair}:${roundIdOf(market)}:${market.endTs * 1_000_000}`) ??
-          0) !== 1
+        (proofKeyCounts.get(proofKey) ?? 0) !== 1
           ? null
-          : lookupProof(
+          : lookupProofEntry(
               this.proofIndex,
               market.pair,
               roundIdOf(market),
@@ -612,11 +619,12 @@ class StatsCollector {
               resolve?.signature ?? null,
               (proofCloseCounts.get(`${market.pair}:${market.endTs * 1_000_000}`) ?? 0) === 1,
             );
+      const proofStatus = proofEntry?.status ?? proofEntry?.view.proofStatus ?? null;
       let status: RoundView["status"];
       if (market.resolved && claim) status = "claimed";
       else if (market.resolved) status = "resolved";
+      else if (proofStatus === "void") status = "void";
       else if (now < market.endTs) status = "live";
-      else if (pyth?.proofStatus === "void") status = "void";
       else status = "pending";
 
       const roundSwaps = this.swaps.filter((s) => s.marketPda === market.marketPda);
@@ -649,6 +657,7 @@ class StatsCollector {
         startTs: market.startTs,
         endTs: market.endTs,
         status,
+        statusReason: status === "void" ? (proofEntry?.reason ?? null) : null,
         winner: market.resolved
           ? (winnerOfSide(market.winningSide) ?? resolve?.winner ?? null)
           : null,
@@ -658,7 +667,42 @@ class StatsCollector {
         volumeMusdc: toMusdc(volume),
         feesMusdc: toMusdc(fees),
         wallets: roundWallets.size,
-        pyth,
+        pyth: proofEntry?.view ?? null,
+      });
+    }
+
+    const syntheticProofKeys = new Set<string>();
+    for (const entry of this.proofIndex?.records ?? []) {
+      const entryStatus = entry.status ?? entry.view.proofStatus ?? null;
+      if (entryStatus !== "void" || !entry.startTs || !entry.endTs) continue;
+      const entryRoundId = entry.roundId ?? entry.numericRoundId;
+      if (!entryRoundId) continue;
+      const roundKey = `${entry.pair}:${entryRoundId}:${entry.closeTsUs}`;
+      if (entry.marketPda && coveredMarketPdas.has(entry.marketPda)) continue;
+      if (coveredRoundKeys.has(roundKey) || syntheticProofKeys.has(roundKey)) continue;
+      syntheticProofKeys.add(roundKey);
+
+      pairAgg[entry.pair].rounds += 1;
+      totals.rounds += 1;
+      totals.roundsVoid += 1;
+      rounds.push({
+        pair: entry.pair,
+        roundId: entryRoundId,
+        name: `ODDSAY ${entry.pair} 15m ${entryRoundId}`,
+        marketPda: entry.marketPda ?? "",
+        marketId: entry.marketId ?? entry.numericRoundId ?? "",
+        startTs: entry.startTs,
+        endTs: entry.endTs,
+        status: "void",
+        statusReason: entry.reason ?? null,
+        winner: entry.winner ?? null,
+        resolveTx: entry.resolveTxSignature ?? null,
+        claimTx: entry.claimTxSignature ?? null,
+        swaps: 0,
+        volumeMusdc: 0,
+        feesMusdc: 0,
+        wallets: 0,
+        pyth: entry.view,
       });
     }
     rounds.sort(

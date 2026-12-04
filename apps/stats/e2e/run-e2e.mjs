@@ -261,7 +261,7 @@ async function main() {
     if (pageResponse.status !== 200) checks.push("page did not return 200");
     if (pageLoadMs >= PAGE_BUDGET_MS)
       checks.push(`page load ${Math.round(pageLoadMs)} ms >= 3000 ms budget`);
-    if (!/Devnet demo data — test trades, not paying demand/.test(pageBody)) {
+    if (!/Devnet telemetry — .*test assets, not mainnet TVL/.test(pageBody)) {
       checks.push("page is missing the honest devnet labelling banner");
     }
     if (checks.length > 0) {

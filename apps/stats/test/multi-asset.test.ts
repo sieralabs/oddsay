@@ -238,8 +238,10 @@ test("proof store reads round-engine v2 rounds.json format including void status
           {
             roundId: 1995974,
             pair: "BTC/USD",
+            kind: "round",
             T,
             endTs,
+            marketId: 101995974,
             status: "claimed",
             resolveSignature: "resolve-btc-974",
             open: {
@@ -258,8 +260,10 @@ test("proof store reads round-engine v2 rounds.json format including void status
           {
             roundId: 1995971,
             pair: "BTC/USD",
+            kind: "round",
             T: T - 2700,
             endTs: endTs - 2700,
+            marketId: 101995971,
             status: "void",
           },
         ],
