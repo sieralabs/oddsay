@@ -3,12 +3,7 @@
  * when the external pm-AMM Vercel faucet hits its daily cap (429) or is unreachable.
  */
 import { NextResponse } from "next/server";
-import {
-  Connection,
-  Keypair,
-  PublicKey,
-  Transaction,
-} from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import {
   TOKEN_PROGRAM_ID,
   ASSOCIATED_TOKEN_PROGRAM_ID,
@@ -83,7 +78,10 @@ export async function POST(req: Request) {
     const now = Date.now();
     const lastW = walletGrants.get(target.toBase58());
     if (lastW !== undefined && now - lastW < WALLET_COOLDOWN_MS) {
-      return NextResponse.json({ error: "wallet already received starter mUSDC within 24h" }, { status: 429 });
+      return NextResponse.json(
+        { error: "wallet already received starter mUSDC within 24h" },
+        { status: 429 },
+      );
     }
     const ip = clientIp(req);
     const recent = (ipGrants.get(ip) ?? []).filter((t) => now - t < IP_WINDOW_MS);
@@ -105,7 +103,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "starter mUSDC only runs on devnet" }, { status: 503 });
     }
 
-    const dstAta = getAssociatedTokenAddressSync(MUSDC_MINT, target, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
+    const dstAta = getAssociatedTokenAddressSync(
+      MUSDC_MINT,
+      target,
+      false,
+      TOKEN_PROGRAM_ID,
+      ASSOCIATED_TOKEN_PROGRAM_ID,
+    );
     const existing = await connection.getTokenAccountBalance(dstAta).catch(() => null);
     if (existing && Number(existing.value.uiAmount ?? 0) >= SUFFICIENT_MUSDC) {
       return NextResponse.json({ funded: false, skipped: "sufficient_balance" });
@@ -116,16 +120,38 @@ export async function POST(req: Request) {
     ipGrants.set(ip, recent);
     dailySpent.set(day, (dailySpent.get(day) ?? 0) + STARTER_MUSDC);
 
-    const srcAta = getAssociatedTokenAddressSync(MUSDC_MINT, sponsor.publicKey, false, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID);
+    const srcAta = getAssociatedTokenAddressSync(
+      MUSDC_MINT,
+      sponsor.publicKey,
+      false,
+      TOKEN_PROGRAM_ID,
+      ASSOCIATED_TOKEN_PROGRAM_ID,
+    );
     const tx = new Transaction().add(
-      createAssociatedTokenAccountIdempotentInstruction(sponsor.publicKey, dstAta, target, MUSDC_MINT, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID),
-      createTransferInstruction(srcAta, dstAta, sponsor.publicKey, STARTER_UNITS, [], TOKEN_PROGRAM_ID),
+      createAssociatedTokenAccountIdempotentInstruction(
+        sponsor.publicKey,
+        dstAta,
+        target,
+        MUSDC_MINT,
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID,
+      ),
+      createTransferInstruction(
+        srcAta,
+        dstAta,
+        sponsor.publicKey,
+        STARTER_UNITS,
+        [],
+        TOKEN_PROGRAM_ID,
+      ),
     );
     const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
     tx.recentBlockhash = blockhash;
     tx.feePayer = sponsor.publicKey;
     tx.sign(sponsor);
-    const signature = await connection.sendRawTransaction(tx.serialize(), { preflightCommitment: "confirmed" });
+    const signature = await connection.sendRawTransaction(tx.serialize(), {
+      preflightCommitment: "confirmed",
+    });
 
     const deadline = Date.now() + 18_000;
     let confirmed = false;
@@ -143,7 +169,10 @@ export async function POST(req: Request) {
     if (!confirmed) throw new Error("transfer confirmation timed out: " + signature);
     return NextResponse.json({ funded: true, signature, amountMusdc: STARTER_MUSDC });
   } catch (e) {
-    const msg = redactSecrets(e instanceof Error ? e.message : String(e), [...secrets, secretKeyB58]);
+    const msg = redactSecrets(e instanceof Error ? e.message : String(e), [
+      ...secrets,
+      secretKeyB58,
+    ]);
     return NextResponse.json({ error: msg.slice(0, 200) }, { status: 502 });
   }
 }

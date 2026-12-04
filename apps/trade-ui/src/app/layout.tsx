@@ -50,7 +50,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang="en"
       className={`${inter.variable} ${spaceGrotesk.variable} ${instrumentSerif.variable} ${jetbrainsMono.variable}`}
     >
-      <body>{children}<MobileTabBar /></body>
+      <body>
+        {children}
+        <MobileTabBar />
+      </body>
     </html>
   );
 }

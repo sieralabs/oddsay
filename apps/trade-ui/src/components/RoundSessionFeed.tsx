@@ -68,9 +68,7 @@ export default function RoundSessionFeed({
     };
   }, []);
 
-  const currentRoundSwaps = activeMarket
-    ? swaps.filter((x) => x.marketPda === activeMarket)
-    : [];
+  const currentRoundSwaps = activeMarket ? swaps.filter((x) => x.marketPda === activeMarket) : [];
   const pairSwaps = swaps.filter((x) => x.pair === pair);
   const rows = (currentRoundSwaps.length > 0 ? currentRoundSwaps : pairSwaps).slice(0, 6);
   const scopeLabel =
@@ -94,7 +92,8 @@ export default function RoundSessionFeed({
 
       {rows.length === 0 ? (
         <div className="notice" style={{ marginTop: 10 }}>
-          Waiting for the first on-chain swap on {pair} — place a trade above or wait for the autonomous agents.
+          Waiting for the first on-chain swap on {pair} — place a trade above or wait for the
+          autonomous agents.
         </div>
       ) : (
         <div className="session-feed-list">
@@ -114,12 +113,7 @@ export default function RoundSessionFeed({
                 <span className={`sf-side ${side.toLowerCase()}`}>{side}</span>
                 <span className="sf-amt mono">{amt} mUSDC</span>
                 <span className="sf-time">{relTime(row.blockTime, nowSec)}</span>
-                <a
-                  className="sf-tx"
-                  href={href}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                >
+                <a className="sf-tx" href={href} target="_blank" rel="noreferrer noopener">
                   Solscan ↗
                 </a>
               </div>

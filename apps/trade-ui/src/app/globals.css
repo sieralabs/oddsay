@@ -3662,7 +3662,6 @@ button.ghost.accent-pill:hover:not(:disabled) {
   }
 }
 
-
 /* ---------- Live Session Activity Tape ---------- */
 .session-feed-list {
   display: grid;
@@ -3743,11 +3742,12 @@ button.ghost.accent-pill:hover:not(:disabled) {
     grid-template-columns: 1fr 1fr;
     gap: 6px;
   }
-  .sf-amt, .sf-time, .sf-tx {
+  .sf-amt,
+  .sf-time,
+  .sf-tx {
     text-align: left;
   }
 }
-
 
 /* ---------- Adexto-style Mobile Bottom Tab Bar & More Sheet ---------- */
 .mobile-tabbar,
@@ -3791,7 +3791,9 @@ button.ghost.accent-pill:hover:not(:disabled) {
     transform: translateY(20px);
     opacity: 0;
     pointer-events: none;
-    transition: transform 0.25s ease, opacity 0.25s ease;
+    transition:
+      transform 0.25s ease,
+      opacity 0.25s ease;
   }
   .mobile-more-sheet.open {
     transform: translateY(0);

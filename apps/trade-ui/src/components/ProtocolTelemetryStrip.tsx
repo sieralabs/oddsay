@@ -69,7 +69,11 @@ export default function ProtocolTelemetryStrip({
   const settled = totals !== undefined ? totals.roundsResolved + totals.roundsClaimed : undefined;
 
   return (
-    <section className="telemetry-strip" id="telemetry-stats" aria-label="Live devnet protocol statistics">
+    <section
+      className="telemetry-strip"
+      id="telemetry-stats"
+      aria-label="Live devnet protocol statistics"
+    >
       <div className="telemetry-head">
         <div className="telemetry-title">
           <span className="live-dot" aria-hidden="true" />

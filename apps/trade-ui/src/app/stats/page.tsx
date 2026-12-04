@@ -2,12 +2,16 @@ import Link from "next/link";
 
 export const metadata = {
   title: "ODDSAY — Live Devnet Stats",
-  description: "On-chain pm-AMM rounds, swaps, autonomous market agents, and settlement proofs on Solana devnet.",
+  description:
+    "On-chain pm-AMM rounds, swaps, autonomous market agents, and settlement proofs on Solana devnet.",
 };
 
 export default function StatsPage() {
   return (
-    <div className="page" style={{ paddingBottom: "calc(64px + env(safe-area-inset-bottom, 0px))" }}>
+    <div
+      className="page"
+      style={{ paddingBottom: "calc(64px + env(safe-area-inset-bottom, 0px))" }}
+    >
       <header className="topbar">
         <Link className="brand" href="/">
           <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
