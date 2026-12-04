@@ -3633,3 +3633,27 @@ button.ghost.accent-pill:hover:not(:disabled) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* judge-qa-mobilenav: keep primary navigation reachable on narrow phones —
+   the topbar wraps and the nav becomes a horizontally scrollable strip
+   instead of being squeezed out of existence. */
+@media (max-width: 640px) {
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .topbar-nav {
+    order: 3;
+    flex-basis: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    white-space: nowrap;
+    padding-bottom: 2px;
+  }
+  .topbar-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .topbar-nav a {
+    flex-shrink: 0;
+  }
+}

@@ -18,6 +18,8 @@ export interface LiveRoundProps {
   /** Deterministic window of the current round, shown even before the market exists. */
   roundWindow: { T: number; endTs: number };
   pair: SupportedPair;
+  /** Operator lifecycle status (void/open/...) when the caller has it. */
+  roundStatus?: string | null;
   nowSecs: number;
   /** Pyth open price (strike) for the round, from the operator records, if published. */
   strike: string | null;
@@ -40,6 +42,7 @@ export interface LiveRoundProps {
 
 export default function LiveRound({
   round,
+  roundStatus = null,
   roundWindow,
   pair,
   nowSecs,
@@ -98,13 +101,15 @@ export default function LiveRound({
             ? "Custom market · unverified outcome"
             : `${pair} · Will close ≥ open?`}{" "}
           <span
-            className={`badge ${round ? "live" : !customMarket && (spotUnavailable || spot?.status === "stale") ? "down" : "net"}`}
+            className={`badge ${roundStatus === "void" ? "down" : round ? "live" : !customMarket && (spotUnavailable || spot?.status === "stale") ? "down" : "net"}`}
           >
-            {round
-              ? "LIVE"
-              : !customMarket && (spotUnavailable || spot?.status === "stale")
-                ? "VOID"
-                : "PENDING"}
+            {roundStatus === "void"
+              ? "VOID"
+              : round
+                ? "LIVE"
+                : !customMarket && (spotUnavailable || spot?.status === "stale")
+                  ? "VOID"
+                  : "PENDING"}
           </span>
         </span>
         <span className="market-rule-chip">

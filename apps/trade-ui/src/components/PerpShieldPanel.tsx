@@ -40,6 +40,8 @@ export interface ShieldPrefill {
 
 export interface PerpShieldPanelProps {
   round: RoundView | null;
+  /** Operator lifecycle status (void/open/...) when the caller has it. */
+  roundStatus?: string | null;
   pair: SupportedPair;
   oracleLive?: boolean;
   strike: string | null;
@@ -62,6 +64,7 @@ function defaultSizeForPair(pair: SupportedPair): string {
 
 export default function PerpShieldPanel({
   round,
+  roundStatus = null,
   pair,
   oracleLive = true,
   strike,
@@ -170,8 +173,10 @@ export default function PerpShieldPanel({
     <section className="card" aria-label="Perp Shield">
       <div className="card-title">
         Perp Shield{" "}
-        <span className={`badge ${round && oracleLive ? "live" : "net"}`}>
-          {round && oracleLive ? "LIVE" : "STANDBY"}
+        <span
+          className={`badge ${roundStatus === "void" ? "down" : round && oracleLive ? "live" : "net"}`}
+        >
+          {roundStatus === "void" ? "VOID" : round && oracleLive ? "LIVE" : "STANDBY"}
         </span>
         <span className="badge sim">SIMULATED POSITION</span>
       </div>
@@ -388,7 +393,7 @@ export default function PerpShieldPanel({
             <button
               type="button"
               className="primary"
-              disabled={shield.tickets <= 0 || !oracleLive}
+              disabled={shield.tickets <= 0 || !oracleLive || roundStatus === "void"}
               onClick={() => {
                 if (!round) return;
                 onPrefill({

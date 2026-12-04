@@ -171,7 +171,7 @@ export default function SiteFooter({ showExplore = false, nextRoundHint }: SiteF
           <span>
             {typeof nextRoundHint === "number"
               ? `15M UTC ROUNDS · NEXT WINDOW IN ${nextRoundHint}S`
-              : "15M SOL/USD PROTECTION MARKETS"}
+              : "15M MULTI-ASSET PROTECTION MARKETS"}
           </span>
         </div>
       </footer>
