@@ -142,7 +142,7 @@ export default function SiteFooter({ showExplore = false, nextRoundHint }: SiteF
                 rel="noreferrer noopener"
               >
                 <span>Oracle</span>
-                <span className="eco-handle">Pyth SOL/USD</span>
+                <span className="eco-handle">Pyth Multi-Asset</span>
               </a>
               <a
                 className="footer-eco-row"
