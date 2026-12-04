@@ -43,6 +43,7 @@ type SpotMap = Partial<Record<SupportedPair, SpotEntry>>;
 let cachedAllSpot: { expiresAt: number; data: Record<SupportedPair, SpotEntry> } | null = null;
 let inflightAllSpot: Promise<Record<SupportedPair, SpotEntry>> | null = null;
 const inflightSpotRecovery = new Map<SupportedPair, Promise<SpotResponse>>();
+const recoverySpotCache = new Map<SupportedPair, { expiresAt: number; data: SpotResponse }>();
 
 function formatScaled(raw: bigint, expo: number): string {
   const neg = raw < 0n;
@@ -163,33 +164,40 @@ function runtimePairConfig(cfg: TradePairConfig): TradePairConfig {
   return override ? { ...cfg, pythAccount: override } : cfg;
 }
 
+async function fetchSingleSpotRecovery(cfg: TradePairConfig): Promise<SpotResponse> {
+  const pair = cfg.pair;
+  const hit = recoverySpotCache.get(pair);
+  if (hit && hit.expiresAt > Date.now()) return hit.data;
+  let promise = inflightSpotRecovery.get(pair);
+  if (!promise) {
+    promise = rpcAccountInfo(runtimePairConfig(cfg).pythAccount)
+      .then((encoded) => {
+        const decoded = decodePythAccount(encoded, runtimePairConfig(cfg));
+        recoverySpotCache.set(pair, { expiresAt: Date.now() + CACHE_MS, data: decoded });
+        return decoded;
+      })
+      .finally(() => {
+        if (inflightSpotRecovery.get(pair) === promise) inflightSpotRecovery.delete(pair);
+      });
+    inflightSpotRecovery.set(pair, promise);
+  }
+  return promise;
+}
+
 async function fetchSpot(cfg: TradePairConfig): Promise<SpotResponse> {
   if (!cfg.available) throw new Error(`${cfg.pair} oracle unavailable on devnet`);
   // Dedicated pair reads and the market-selector aggregate share one coalesced
-  // getMultipleAccounts operation. This avoids overlapping per-pair upstream
-  // work while preserving the same strict feed/id validation for every pair.
+  // getMultipleAccounts operation in the healthy path. If that operation (or
+  // this pair's entry in it) cannot be decoded, confirm the negative through
+  // one strictly verified single-account read before reporting unavailable.
   try {
     const all = await fetchAllSpots();
     const entry = all[cfg.pair];
-    if (!entry || !("price" in entry)) throw new Error(`${cfg.pair} spot unavailable`);
-    return entry;
+    if (entry && "price" in entry) return entry;
   } catch (e) {
-    // An operation-level batch transport failure must not make an otherwise
-    // healthy pair unrecoverable. Recover through one coalesced account read;
-    // per-entry decode failures above remain isolated and do not reach here.
     if (!(e instanceof Error) || !/batch account transport failed/.test(e.message)) throw e;
-    const pair = cfg.pair;
-    let promise = inflightSpotRecovery.get(pair);
-    if (!promise) {
-      promise = rpcAccountInfo(runtimePairConfig(cfg).pythAccount)
-        .then((encoded) => decodePythAccount(encoded, runtimePairConfig(cfg)))
-        .finally(() => {
-          if (inflightSpotRecovery.get(pair) === promise) inflightSpotRecovery.delete(pair);
-        });
-      inflightSpotRecovery.set(pair, promise);
-    }
-    return promise;
   }
+  return fetchSingleSpotRecovery(cfg);
 }
 
 async function fetchAllSpots(): Promise<Record<SupportedPair, SpotEntry>> {

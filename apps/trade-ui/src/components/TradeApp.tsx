@@ -756,10 +756,20 @@ export default function TradeApp() {
   }, [rawOverride]);
 
   const spotObservedAtRef = useRef<Partial<Record<SupportedPair, number>>>({});
+  const admissionObservedAtRef = useRef<Partial<Record<SupportedPair, number>>>({});
   const acceptSpotObservation = useCallback((pair: SupportedPair, observedAt: number) => {
     const previous = spotObservedAtRef.current[pair] ?? 0;
     if (observedAt < previous) return false;
     spotObservedAtRef.current[pair] = observedAt;
+    return true;
+  }, []);
+  // Dedicated admission observations have their own watermark. Selector-batch
+  // observations may refresh display labels, but must not reject or otherwise
+  // order the dedicated reads that control verified-buy admission.
+  const acceptAdmissionSpotObservation = useCallback((pair: SupportedPair, observedAt: number) => {
+    const previous = admissionObservedAtRef.current[pair] ?? 0;
+    if (observedAt < previous) return false;
+    admissionObservedAtRef.current[pair] = observedAt;
     return true;
   }, []);
 
@@ -1055,7 +1065,7 @@ export default function TradeApp() {
           const legacySolResponse = selectedPair === "SOL/USD" && data?.pair === undefined;
           if (data && !legacySolResponse && data.pair !== selectedPair) return;
           if (data && typeof data.generatedAt === "number" && Number.isFinite(data.generatedAt)) {
-            if (!acceptSpotObservation(selectedPair, data.generatedAt)) return;
+            if (!acceptAdmissionSpotObservation(selectedPair, data.generatedAt)) return;
           }
           if (!r.ok) {
             // Intermediary/gateway failures can arrive without the structured
@@ -1099,7 +1109,7 @@ export default function TradeApp() {
       active = false;
       clearInterval(spotTimer);
     };
-  }, [selectedPair, acceptSpotObservation]);
+  }, [selectedPair, acceptAdmissionSpotObservation]);
 
   // A lower-frequency all-pair oracle read drives truthful market-selector
   // PENDING/OFF-HOURS labels without fabricating prices for inactive pairs.
