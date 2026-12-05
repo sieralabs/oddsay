@@ -1,196 +1,237 @@
 https://github.com/user-attachments/assets/818b6e5f-85f6-4715-9bc8-296b568aeb0e
 
-<h1 align="center">ODDSAY</h1>
+<div align="center">
 
-<p align="center"><strong>15-minute SOL price protection that Solana itself doesn't offer.</strong></p>
+<h1>ODDSAY</h1>
 
-<p align="center">
-<a href="https://oddsay.sieralabs.com"><img src="https://img.shields.io/badge/demo-live-2ea043?style=flat-square" alt="Live demo"></a>
-<a href="https://explorer.solana.com/?cluster=devnet"><img src="https://img.shields.io/badge/Solana-devnet-9945FF?style=flat-square" alt="Solana devnet"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License: MIT"></a>
-<a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.6-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript"></a>
-<a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-15-000000?style=flat-square&logo=next.js&logoColor=white" alt="Next.js"></a>
-<a href="https://pyth.network/"><img src="https://img.shields.io/badge/price%20reference-Pyth-8245FF?style=flat-square" alt="Price reference: Pyth"></a>
-<a href="https://hackathons.solana.com/"><img src="https://img.shields.io/badge/hackathon-Solana%20Perps%20%26%20Prediction%20Markets-14F195?style=flat-square" alt="Hackathon"></a>
+<p><strong>15-minute non-custodial price protection on Solana — without leverage, margin calls, or liquidations.</strong></p>
+
+<p>
+  <a href="https://oddsay.sieralabs.com"><img src="https://img.shields.io/badge/Live_App-oddsay.sieralabs.com-14F195?style=for-the-badge&logo=vercel&logoColor=0b0e14" alt="Live App" /></a>
+  <a href="https://oddsay.sieralabs.com/demo"><img src="https://img.shields.io/badge/Demo-Watch_1080p_Walkthrough-9945FF?style=for-the-badge&logo=youtube&logoColor=white" alt="Demo Walkthrough" /></a>
+  <a href="https://oddsay-stats.sieralabs.com"><img src="https://img.shields.io/badge/Stats-On--Chain_Telemetry-0ea5e9?style=for-the-badge&logo=solana&logoColor=white" alt="Stats Dashboard" /></a>
+  <a href="https://oddsay.sieralabs.com/docs"><img src="https://img.shields.io/badge/Docs-GitBook_Handbook-1e293b?style=for-the-badge&logo=readthedocs&logoColor=white" alt="GitBook Docs" /></a>
 </p>
 
-<p align="center">
-<a href="https://oddsay.sieralabs.com">Live app</a> · <a href="https://oddsay.sieralabs.com/demo">Demo</a> · <a href="https://oddsay-stats.sieralabs.com">Stats</a> · <a href="https://oddsay.sieralabs.com/docs">Docs</a> · <a href="https://github.com/sieralabs/oddsay">GitHub</a>
+<p>
+  <a href="https://explorer.solana.com/?cluster=devnet"><img src="https://img.shields.io/badge/Network-Solana_Devnet-9945FF?style=flat-square" alt="Solana Devnet" /></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.6-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.6" /></a>
+  <a href="https://nextjs.org/"><img src="https://img.shields.io/badge/Next.js-15-000000?style=flat-square&logo=next.js&logoColor=white" alt="Next.js 15" /></a>
+  <a href="https://pyth.network/"><img src="https://img.shields.io/badge/Oracle-Pyth_Receiver-8245FF?style=flat-square" alt="Pyth Network" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2ea043?style=flat-square" alt="License: MIT" /></a>
 </p>
 
-<p align="center">
-<sub><a href="#why-oddsay">Why ODDSAY</a> · <a href="#the-moment--one-real-trade-start-to-finish">The moment</a> · <a href="#what-is-new-in-this-hackathon-build">What is new</a> · <a href="#how-it-works">How it works</a> · <a href="#architecture">Architecture</a> · <a href="#markets">Markets</a> · <a href="#verified-architecture--devnet-addresses">Addresses</a> · <a href="#repo-layout">Repo layout</a> · <a href="#run-it-locally">Run it locally</a> · <a href="#hackathon">Hackathon</a> · <a href="#honesty">Honesty</a> · <a href="#security">Security</a> · <a href="#license">License</a></sub>
+<p>
+  <a href="#why-oddsay">Why ODDSAY</a> ·
+  <a href="#one-real-trade-start-to-finish">Live Flow</a> ·
+  <a href="#what-is-new-in-this-hackathon-build">What's New</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#markets--pyth-oracles">Markets</a> ·
+  <a href="#api--local-development">API & Dev</a> ·
+  <a href="#honesty--verification">Honesty</a> ·
+  <a href="#security">Security</a>
 </p>
+
+</div>
 
 ---
 
-ODDSAY brings non-custodial, 15-minute price protection and micro-duration hedging to Solana — without leverage, margin calls, or liquidations.
+ODDSAY turns a bounded-cost prediction-market ticket into deterministic **15-minute downside/upside protection** for Solana spot holders and perpetual traders. Pick **UP** or **DOWN** in any 900-second UTC round: if price settles on your side against Pyth, each winning share redeems for **1.00 mUSDC** directly from the on-chain vault. Zero margin calls, zero liquidations, zero central counterparty.
 
-It turns a prediction-market ticket into short-term downside protection for SOL perpetuals traders. You hold SOL and you are afraid the price drops in the next 15 minutes — you buy a DOWN ticket. If the price closes below the open, the ticket pays. No margin, no liquidation of the hedge, no central counterparty. Every round settles on-chain against Pyth and produces an auditable Decision Proof.
+| Protocol Spec          | Value                                                                                                         |
+| :--------------------- | :------------------------------------------------------------------------------------------------------------ |
+| **Round Cadence**      | `900s` deterministic UTC epochs (`:00` / `:15` / `:30` / `:45` — 96 rounds/day per asset)                     |
+| **Unit Economics**     | `2%` upfront protocol fee (shown before signing) · `0%` claim fee · `1.000000 mUSDC` payout per winning share |
+| **Live Markets**       | `SOL/USD` (slot 0) · `BTC/USD` (slot 1) · `ETH/USD` (slot 2) · `XAU/USD` (slot 3)                             |
+| **Verification Layer** | On-chain Pyth Receiver open/close write proofs + SHA-256 Decision Proof commitments                           |
 
-## Why ODDSAY
+> [!NOTE]
+> Everything in ODDSAY runs strictly on **Solana devnet** (`$0`, `mUSDC` test collateral). Demo analytics transparently distinguish builder wallets, registered autonomous agents (`apps/stats/config/cohorts.json`), and external testers — wallet counts are never framed as paying human users.
 
-- **Problem:** Spot holders and perp traders get wiped out by sudden 15-minute volatility spikes, while existing perps expose users to liquidation and orderbook AMMs lack liquidity on short-expiry binary markets.
-- **Solution:** Continuous 900-second UTC prediction/hedging rounds (:00 / :15 / :30 / :45) powered by a Gaussian-CDF pm-AMM curve — quoting two-sided UP/DOWN liquidity from second zero with bounded max loss (your upfront ticket premium).
-- **Why Solana:** Sub-second finality makes deterministic 15-minute epochs (96 rounds/day per asset) viable on-chain with negligible gas and verifiable Pyth Receiver settlement proofs.
-- **Unit economics:** 2% upfront protocol fee displayed before wallet approval; 0% claim fee — every winning share redeems for 1.000000 mUSDC directly from the market vault.
+---
 
 ## Links
 
-- **Live Terminal:** https://oddsay.sieralabs.com
-- **Live Video & Walkthrough:** https://oddsay.sieralabs.com/demo
-- **Watch on YouTube:** https://www.youtube.com/watch?v=zAMLbkt5mKc
-- **Devnet Stats & Proofs:** https://oddsay-stats.sieralabs.com
-- **GitBook Technical Docs:** https://oddsay.sieralabs.com/docs
-- **Source Code:** https://github.com/sieralabs/oddsay
+| Surface                | URL                                                                            | Purpose                                                                       |
+| :--------------------- | :----------------------------------------------------------------------------- | :---------------------------------------------------------------------------- |
+| **Trading Terminal**   | [oddsay.sieralabs.com](https://oddsay.sieralabs.com)                           | Live 15m pm-AMM desk, Perp Shield, mobile bottom nav & same-tab `/stats`      |
+| **Demo & Walkthrough** | [oddsay.sieralabs.com/demo](https://oddsay.sieralabs.com/demo)                 | Embedded 1080p walkthrough (`HTTP 206` chapter seeking) + 60s judge checklist |
+| **YouTube Demo**       | [youtube.com/watch?v=zAMLbkt5mKc](https://www.youtube.com/watch?v=zAMLbkt5mKc) | Full 1m 55s end-to-end live devnet demo                                       |
+| **Stats & Proofs**     | [oddsay-stats.sieralabs.com](https://oddsay-stats.sieralabs.com)               | Round telemetry, cohort breakdown, Brier scores & replay proofs               |
+| **GitBook Docs**       | [oddsay.sieralabs.com/docs](https://oddsay.sieralabs.com/docs)                 | Interactive handbook with live search (`/`), pm-AMM math, REST API & CLI      |
 
-## The moment — one real trade, start to finish
+---
 
-No jumps, no faked steps. This is the exact flow a judge can repeat live — the video shows it in under 2 minutes; live, the wait is however much time is left in the current round (up to 15 minutes):
+## Why ODDSAY
 
-1. **Connect wallet, step by step.** Click **Connect Wallet**, pick **Solflare**, approve in the wallet. Real approval, real connection — nothing skipped. (No wallet installed? A devnet burner wallet is created and funded automatically: 1,000 mUSDC + devnet SOL for fees.)
-2. **Buy protection.** Pick the live 15-minute SOL/USD round and buy **UP** or **DOWN** — for example 5 mUSDC. The **2% fee is shown upfront, before you approve**, so the maximum cost is known before the trade.
-3. **Resolve live.** The round runs a real 15 minutes and settles against the Pyth close price. In the video the wait is cut with a "15 MINUTES LATER" transition — the close price itself is never faked.
-4. **Claim.** Redeem a winning ticket for 1 mUSDC per ticket. **Claim fee: 0%.**
-5. **Decision Proof.** Every resolved round shows its Pyth open/close evidence plus Solscan links to the resolve transaction and the claim transaction. A round with missing close evidence stays **PENDING** — it is never filled with a later or invented price.
-6. **Stats (supporting shot).** On-chain totals at [oddsay-stats.sieralabs.com](https://oddsay-stats.sieralabs.com): settled rounds and swaps, volume and fees. Honest numbers — the wallet count includes test and dev wallets (burner wallets created while testing, the builder and the agents), so it is **not** presented as a count of human users.
+- **Real Trader Problem:** Spot holders and perp traders frequently get wicked out by sudden 15-minute volatility spikes, while leveraged hedges introduce liquidation risk and traditional orderbooks suffer from thin short-duration depth.
+- **pm-AMM Continuous Liquidity:** Powered by the **PREDICT pm-AMM** Gaussian-CDF invariant (`@pm-amm/sdk`), ODDSAY quotes continuous two-sided UP/DOWN liquidity from second zero of every round with strictly bounded max loss (the ticket premium paid upfront).
+- **Why Solana:** Sub-second finality and negligible gas make 96 daily 15-minute settlement epochs per asset practical on-chain with verifiable Pyth Receiver evidence.
+- **Clear Unit Economics:** `2%` buy-leg fee disclosed upfront before wallet approval; `0%` fee on winning claims.
 
-## What is new in this hackathon build
+---
 
-1. **Multi-Asset Market Namespace:** SOL/USD (slot 0), BTC/USD (slot 1), ETH/USD (slot 2), and XAU/USD (slot 3) derived deterministically via `marketId = slot * 100_000_000 + roundId` (with EUR/USD slot 4 guarded by an explicit sentinel).
-2. **Perp Shield (`@oddsay/perp-shield`):** Converts open perp exposure into a sized protective UP/DOWN hedge with pre-trade bounded-loss payoff simulation.
-3. **On-Chain Decision Proof (`@oddsay/decision-proof`) & Autonomous Market Agents (`@oddsay/agent-lane`):** Anchors canonical SHA-256 forecast commitments and verified Pyth open/close write signatures alongside transparent devnet market-making agents.
-4. **Zero-Friction Onboarding:** Instant local burner wallets auto-funded with devSOL + mUSDC fallback (`POST /api/starter-musdc`), plus Solflare / Phantom / WalletConnect support.
+## One Real Trade, Start to Finish
 
-## How it works
+Every step shown in the [1m 55s walkthrough](https://oddsay.sieralabs.com/demo) is live and repeatable by any judge on devnet:
 
-- **Rounds:** one market per 900-second UTC boundary (`roundId = T/900`). On-chain `marketId = slot * 100_000_000 + roundId`, so `marketId == roundId` only for SOL/USD (slot 0); BTC/USD is `100_000_000 + roundId`, and so on. **UP** wins if the Pyth close is at or above the open; otherwise **DOWN** wins.
-- **Market engine:** built directly on the PREDICT pm-AMM. Every quote, swap and claim goes through `@pm-amm/sdk` and the on-chain program — the AMM is never mocked.
-- **Pricing:** 2% fee on buys, shown before approval. 0% fee on claims. Payout is 1 mUSDC per winning ticket.
-- **Perp Shield:** sizes the protective tickets against a simulated perp position and shows the fee-inclusive maximum debit before the trade — the hedge objective, separated from a positive-EV trading objective.
-- **Decision Proof:** a canonical per-round record — precommitted probability, fill price, Pyth reference, operator resolution, receipt — with Brier score kept separate from trading PnL. Invalid or missing evidence is never scored as a successful proof.
-- **Agent Lane:** two precommitted agents (one model-driven, one rule-based bot) trade or abstain in the same pool. Forecasts are committed before expiry; Brier score is reported separately from execution PnL.
-- **Price references:** Pyth is the settlement reference; Phoenix SOL/USDC is a second reference used to cross-check market data. OrbitFlare RPC reads market state and submits transactions.
+1. **Zero-Friction Wallet Setup:** Connect **Solflare**, **Phantom**, **Backpack**, **OKX**, or **WalletConnect** (QR / Mobile) — or trade immediately with the auto-created browser burner wallet (`1,000 mUSDC` via upstream faucet with automatic server-side **`50 mUSDC`** sponsor fallback via `POST /api/starter-musdc` on `429`, plus **`0.015 devSOL`** gas via `POST /api/starter-sol`).
+2. **Buy Protection:** Select `SOL/USD`, `BTC/USD`, `ETH/USD`, or `XAU/USD`, pick a stake (presets `1 / 5 / 10 / 25 mUSDC` or Perp Shield sizing), review the exact expected payout & `2%` upfront fee, and sign **Buy UP** or **Buy DOWN**.
+3. **15-Minute Live Resolution:** At epoch boundary (`endTs`), the keeper resolves the round on-chain using the exact close-time Pyth Receiver write proof (`UP` wins if `close >= open`, else `DOWN`). Rounds lacking close evidence remain **PENDING** — never fabricated.
+4. **Claim (`0%` Fee):** Winning shares redeem directly from the on-chain market vault for `1.000000 mUSDC` per share with verifiable Solscan signatures.
+5. **Decision Proof & Stats:** Every settled round links Pyth open/close evidence, commitment hashes, and transaction receipts in **Decision Proof & Replay** and [oddsay-stats.sieralabs.com](https://oddsay-stats.sieralabs.com).
+
+---
+
+## What Is New in This Hackathon Build
+
+- **Multi-Asset Market Namespace (`marketId = slot * 100_000_000 + roundId`):** Backward-compatible `SOL/USD` (slot 0) alongside `BTC/USD` (slot 1), `ETH/USD` (slot 2), and `XAU/USD` (slot 3), plus an explicit zero-key sentinel for `EUR/USD` (slot 4).
+- **Perp Shield (`@oddsay/perp-shield`):** Computes delta-hedge ticket counts and pre-trade bounded-loss payoff tables against simulated perp exposure, with dynamic pool-depth hints per asset.
+- **Autonomous Market Agents & Live Session Activity:** Three transparently labeled autonomous devnet agents (**C** Momentum, **D** Mean-Revert, **E** Hedge) plus `@oddsay/agent-lane` bots registered in `apps/stats/config/cohorts.json` stream real-time round activity into the **Live Session Activity** tape and **AI Market Brief**.
+- **On-Chain Decision Proof (`@oddsay/decision-proof`):** Canonical SHA-256 forecast commitments paired with Pyth write-proof transaction binding and Brier scoring kept strictly separate from execution PnL.
+- **Mobile-First Shell, GitBook `/docs`, Dedicated `/demo` & Same-Tab `/stats`:** Fixed 5-tab mobile bottom navigation (`Home`, `Shield`, `Trade`, `/stats`, `More`), live-searchable GitBook `/docs`, `/demo` streaming via `HTTP 206` `/api/demo-video`, and **Helius → OrbitFlare** automatic RPC failover.
+
+---
 
 ## Architecture
 
 ```mermaid
-flowchart TD
-    U[Trader wallet · Solflare / Phantom / burner] --> T[apps/trade-ui · Next.js 15]
-    T --> A[pm-AMM program · devnet]
-    A --> P[Pyth Receiver · open/close prices]
-    K[round-engine keeper] --> A
-    K --> P
-    T --> D[decision-proof · SHA-256 evidence]
-    S[apps/stats · replay explorer] --> A
-    S --> D
+flowchart LR
+    U["User Wallet<br/>(Solflare / Phantom / WC / Burner)"] --> UI["apps/trade-ui (Next.js 15)<br/>/ · /demo · /stats · /docs"]
+    UI -->|"/api/rpc (Helius → OrbitFlare)"| AMM["PREDICT pm-AMM Program<br/>(Solana Devnet)"]
+    UI -->|"/api/starter-sol · /api/starter-musdc"| SP["Sponsor Gas & mUSDC Fallback"]
+    K["packages/round-engine<br/>(900s Keeper)"] --> AMM
+    K --> PY["Pyth Receiver + Hermes<br/>(Open/Close Write Proofs)"]
+    AG["Autonomous Agents (C/D/E)<br/>& packages/agent-lane"] --> AMM
+    AMM --> DP["packages/decision-proof<br/>(SHA-256 Replay & Brier)"]
+    DP --> ST["apps/stats<br/>(oddsay-stats.sieralabs.com)"]
 ```
 
-The trade UI is the only thing a user touches. It talks to the pm-AMM program on devnet for quotes, buys, and claims. The round keeper creates, seeds, and resolves each 900-second round, and the Pyth Receiver supplies the open and close prices the round settles against. Every resolved round leaves a Decision Proof — the precommitted probability, fill price, Pyth reference, and receipt — which the stats app replays from chain. Helius is the RPC the keeper and indexer use for on-chain history.
+### Verified On-Chain Addresses (Devnet)
 
-## Markets
+| Component                       | Address / Identifier                                                                                                                              |
+| :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **PREDICT pm-AMM Program**      | [`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`](https://explorer.solana.com/address/GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y?cluster=devnet) |
+| **Pyth Receiver Program**       | [`rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`](https://explorer.solana.com/address/rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ?cluster=devnet)   |
+| **Collateral (`mUSDC`, 6 dec)** | [`3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ`](https://explorer.solana.com/address/3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ?cluster=devnet) |
 
-Live on devnet with settled rounds: **SOL/USD** (slot 0, the main market), **BTC/USD** (slot 1), **ETH/USD** (slot 2), **XAU/USD** (slot 3). The demo video walks through SOL/USD.
+---
 
-| Pair    | Slot | Round | Buy fee | Claim fee | Status                                                 |
-| ------- | ---- | ----- | ------- | --------- | ------------------------------------------------------ |
-| SOL/USD | 0    | 900s  | 2%      | 0%        | 🟢 live                                                |
-| BTC/USD | 1    | 900s  | 2%      | 0%        | 🟢 live                                                |
-| ETH/USD | 2    | 900s  | 2%      | 0%        | 🟢 live                                                |
-| XAU/USD | 3    | 900s  | 2%      | 0%        | 🟢 live                                                |
-| EUR/USD | 4    | —     | —       | —         | 🟡 not available (no devnet Pyth Receiver account yet) |
+## Markets & Pyth Oracles
 
-## Verified architecture & devnet addresses
-
-- **pm-AMM Devnet Program:** [`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`](https://explorer.solana.com/address/GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y?cluster=devnet)
-- **Pyth Receiver Program:** [`rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`](https://explorer.solana.com/address/rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ?cluster=devnet)
-- **Collateral:** devnet mUSDC [`3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ`](https://explorer.solana.com/address/3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ?cluster=devnet) (6 decimals)
-- **Apps:** `apps/trade-ui` (Next.js 15), `apps/stats` (Telemetry & Replay Explorer), `apps/landing`
-- **Packages:** `round-engine`, `perp-shield`, `decision-proof`, `agent-lane`, `phoenix-price`, `rpc-config`, `solflare-wallet`
-- **RPC Resilience:** Helius Devnet primary with automatic OrbitFlare failover on 429/5xx.
-
-## Repo layout
-
-- `apps/trade-ui` — Next.js trade UI (burner wallets, quotes, buy UP/DOWN, claim, REPLAY of the last resolved round)
-- `apps/stats` — on-chain stats page (rounds, swaps, volume, fees — devnet demo data)
-- `apps/landing` — landing page
-- `packages/round-engine` — 900s round keeper (create, seed, resolve)
-- `packages/decision-proof` — Decision Proof records + Pyth verification
-- `packages/perp-shield` — Perp Shield sizing math
-- `packages/agent-lane` — model agent + rule-based bot
-- `packages/phoenix-price` — Phoenix SOL/USDC reference
-- `packages/rpc-config` — RPC configuration (Helius primary, OrbitFlare fallback)
-- `packages/solflare-wallet` — Solflare wallet integration
-
-## Run it locally
-
-```bash
-npm install            # repo root (npm workspaces)
-npm run dev -w apps/trade-ui   # http://localhost:3000
-```
-
-Production:
-
-```bash
-npm run build -w apps/trade-ui
-npm run start -w apps/trade-ui
-```
-
-Environment (all optional — see `apps/trade-ui/README.md` for the full table):
-
-| Variable                                   | Meaning                                                                                          |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| `NEXT_PUBLIC_ODDSAY_RPC`                   | RPC endpoint (default `https://api.devnet.solana.com`)                                           |
-| `ODDSAY_ROUNDS_FILE` / `ODDSAY_ROUNDS_URL` | Round data for the REPLAY panel (without it, the panel falls back to a clearly labelled fixture) |
-
-Tests:
-
-```bash
-npm test -w apps/trade-ui   # offline unit tests, no network
-```
-
-The full devnet end-to-end flow (build → serve → create a test market → buy → resolve → claim, driven by Playwright with a real faucet-funded burner wallet) is opt-in — see `apps/trade-ui/README.md`.
-
-## Hackathon
-
-Solana Foundation **"Perps & Prediction Markets"** — submissions close **Dec 9, 2026**. Prize pool **$51,000** (1st $9,900). Devnet only, **$0**, no mainnet, no real money.
-
-Sponsor integrations: **PREDICT pm-AMM** (core market engine) · **Phoenix** (second price reference) · **Solflare** (wallet connect) · **OrbitFlare** (RPC) · **Helius** (RPC / history indexing). Helius provides the RPC used for on-chain history (`getSignaturesForAddress`) by the keeper/indexer.
-
-## Honesty
-
-- Everything is **devnet-only** and open source. No real money is involved.
-- Stats are **devnet demo data**, not paying demand. The wallet count includes test and dev wallets, so it is never claimed as a number of human users.
-- A round with missing price evidence stays **PENDING**. Live and replayed evidence are labelled separately.
-
-| Component           | State                        | In one line                                        |
-| ------------------- | ---------------------------- | -------------------------------------------------- |
-| Live app (trade-ui) | 🟢 live on devnet            | Connect wallet, buy UP/DOWN, claim, Decision Proof |
-| Rounds              | 🟢 live on devnet            | 900-second UTC rounds, settled against Pyth        |
-| Decision Proof      | 🟢 live                      | Pyth open/close evidence + Solscan links per round |
-| Stats               | 🟢 live                      | Devnet demo data, not paying demand                |
-| EUR/USD             | 🟡 not available             | No devnet Pyth Receiver account yet                |
-| Wallet count        | 🟡 includes test/dev wallets | Never presented as a count of human users          |
+| Pair        | Slot | Epoch  | Stale Guard | Status                                               |
+| :---------- | :--: | :----: | :---------: | :--------------------------------------------------- |
+| **SOL/USD** | `0`  | `900s` |   `300s`    | 🟢 Live on devnet                                    |
+| **BTC/USD** | `1`  | `900s` |   `300s`    | 🟢 Live on devnet                                    |
+| **ETH/USD** | `2`  | `900s` |   `300s`    | 🟢 Live on devnet                                    |
+| **XAU/USD** | `3`  | `900s` |  `2,700s`   | 🟢 Live on devnet                                    |
+| **EUR/USD** | `4`  |   —    |  `2,700s`   | 🟡 Guarded sentinel (no devnet Receiver account yet) |
 
 <details>
-<summary>The evidence behind every row</summary>
+<summary>Pinned Pyth Receiver Accounts & Market ID Formula</summary>
 
-- **Live app:** the demo video at the top of this README walks through a real trade — connect Solflare, buy, settle, claim — on the live devnet site.
-- **Rounds:** every round settles on-chain against the Pyth close price; the round keeper creates, seeds, and resolves each 900-second round.
-- **Decision Proof:** every resolved round shows its Pyth open/close evidence plus Solscan links to the resolve and claim transactions. A round with missing close evidence stays PENDING.
-- **Stats:** on-chain totals at [oddsay-stats.sieralabs.com](https://oddsay-stats.sieralabs.com) — settled rounds and swaps, volume and fees.
-- **EUR/USD:** the pair is registered at slot 4, but there is no usable devnet Pyth Receiver account for it yet, so it is guarded by an explicit sentinel and not tradeable.
-- **Wallet count:** the count includes burner wallets created while testing, the builder wallet, and the agents — so it is never claimed as a number of human users.
+Each pair derives its on-chain `marketId` from `slot * 100_000_000 + roundId`:
+
+- `SOL/USD` (slot 0): `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`
+- `BTC/USD` (slot 1): `3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N`
+- `ETH/USD` (slot 2): `42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC`
+- `XAU/USD` (slot 3): `5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6`
+- `EUR/USD` (slot 4): `11111111111111111111111111111111` (explicit disabled sentinel; UI never fabricates FX prices)
 
 </details>
 
+---
+
+## API & Local Development
+
+### Workspace Layout
+
+- `apps/trade-ui` — Next.js 15 App Router terminal, Perp Shield, mobile tab bar, `/demo`, `/stats`, and GitBook `/docs`
+- `apps/stats` — On-chain telemetry, cohort leaderboard (`config/cohorts.json`), and Decision Proof explorer
+- `apps/landing` — Marketing landing app
+- `packages/round-engine` — 900s keeper (`create`, `seed`, `resolve`, Pyth write-proof verification)
+- `packages/perp-shield` — Delta-hedge sizing and bounded-loss receipt math
+- `packages/decision-proof` — Canonical commitment hashing, schema validation, and replay service
+- `packages/agent-lane` — Autonomous agent runner, daemon, and CLI (`npm run lane -- run | report | verify`)
+- `packages/phoenix-price` — Secondary Phoenix SOL/USDC price reference
+- `packages/rpc-config` — Helius primary + automatic OrbitFlare failover RPC wrapper
+- `packages/solflare-wallet` — Solflare & Wallet Standard integration
+
+<details>
+<summary>Trade UI REST Endpoints (<code>apps/trade-ui/src/app/api/*</code>)</summary>
+
+| Method     | Endpoint             | Purpose                                                                      |
+| :--------- | :------------------- | :--------------------------------------------------------------------------- |
+| `GET`      | `/api/rounds`        | Active, pending, and recently settled round markets across supported pairs   |
+| `GET`      | `/api/spot`          | Live Pyth Receiver spot prices and staleness flags                           |
+| `GET`      | `/api/stats`         | Compact on-chain telemetry (rounds, settled counts, swaps, volume, fees)     |
+| `GET`      | `/api/summary`       | Aggregated round history, cohort breakdown, and Live Session Activity tape   |
+| `GET/HEAD` | `/api/demo-video`    | Streams `/demo` MP4 with `HTTP 206 Partial Content` & `Accept-Ranges: bytes` |
+| `POST`     | `/api/starter-sol`   | Rate-limited `0.015 devSOL` gas drip for fresh burner wallets                |
+| `POST`     | `/api/starter-musdc` | Rate-limited `50 mUSDC` sponsor fallback when the external faucet hits `429` |
+| `POST`     | `/api/rpc`           | Server-side JSON-RPC proxy with Helius → OrbitFlare failover                 |
+
+</details>
+
+### Quick Start & Checks
+
+```bash
+npm install                       # install npm workspaces at repo root
+npm run dev -w apps/trade-ui      # start Trade UI on http://localhost:3000
+```
+
+Production build & CI checks:
+
+```bash
+npm run typecheck                 # TypeScript check across root + all workspaces
+npm run lint                      # Workspace lint / Prettier checks
+npm run format                    # Root Prettier verification
+npm run test                      # Offline unit & integration suites
+npm run build -w apps/trade-ui    # Production Next.js build
+```
+
+> [!IMPORTANT]
+> `NEXT_PUBLIC_REOWN_PROJECT_ID` is inlined at **build time** by Next.js. Ensure it is exported in the environment before running `npm run build -w apps/trade-ui` so **WalletConnect (QR / Mobile)** remains enabled in the Connect Wallet modal.
+
+<details>
+<summary>Environment Variables Reference</summary>
+
+| Variable                                     | Scope             | Purpose                                                                                  |
+| :------------------------------------------- | :---------------- | :--------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_ODDSAY_RPC`                     | Client / Optional | Client RPC endpoint (defaults to `https://api.devnet.solana.com`)                        |
+| `NEXT_PUBLIC_REOWN_PROJECT_ID`               | Build-time        | Reown / WalletConnect Project ID to enable QR / Mobile Connect                           |
+| `HELIUS_API_KEY`                             | Server            | Primary Helius Devnet RPC & history indexing (`getSignaturesForAddress`)                 |
+| `ORBITFLARE_API_KEY`                         | Server            | Automatic fallback RPC on HTTP `429` / `5xx` / timeout                                   |
+| `ODDSAY_ROUNDS_FILE` / `ODDSAY_ROUNDS_URL`   | Server            | Keeper `rounds.json` source for REPLAY & open/close strike evidence                      |
+| `ODDSAY_STARTER_SOL_KEYPAIR_PATH`            | Server            | Sponsor keypair JSON backing `/api/starter-sol` & `/api/starter-musdc`                   |
+| `META_MODEL_API_KEY`                         | Server            | Powers the read-only **AI Market Brief** digest (`META_MODEL_BASE_URL`, `META_MODEL_ID`) |
+| `ODDSAY_E2E_DEVNET` / `ODDSAY_E2E_AUTHORITY` | E2E Opt-in        | Runs live devnet Playwright flow (`see apps/trade-ui/README.md`)                         |
+
+</details>
+
+---
+
+## Honesty & Verification
+
+| Component          |   State    | Guarantee                                                                                    |
+| :----------------- | :--------: | :------------------------------------------------------------------------------------------- |
+| **Trade UI**       |  🟢 Live   | Real PREDICT pm-AMM quotes, Solflare/Phantom/WC/burner signing, Solscan receipts             |
+| **15m Rounds**     |  🟢 Live   | 900s UTC epochs settled against verified Pyth close prices                                   |
+| **Decision Proof** |  🟢 Live   | Open/close Pyth evidence + tx signatures; missing close stays **PENDING**                    |
+| **Stats & Agents** |  🟢 Live   | Devnet telemetry; builder (`1`) & agent (`5`) wallets explicitly separated in `cohorts.json` |
+| **EUR/USD**        | 🟡 Guarded | Explicit zero-key sentinel at slot 4 until a valid devnet Receiver account exists            |
+
+---
+
 ## Security
 
-- **Non-custodial:** trades are signed by your own wallet. ODDSAY never holds your keys or your funds; winning shares redeem directly from the market vault.
-- **Settlement on-chain:** every round settles against the Pyth close price, and the evidence is on-chain. A round with missing close evidence stays PENDING — it is never filled with a later or invented price.
-- **Devnet only:** no real money is involved. All markets run on Solana devnet with devnet mUSDC.
-- **Open source:** every contract call, price, and proof is on-chain and auditable. The market engine is the PREDICT pm-AMM; ODDSAY does not custody funds or run a central counterparty.
+- **Non-Custodial Execution:** Trades and claims are signed directly by your browser wallet or local burner; winning shares redeem straight from the pm-AMM program vault.
+- **No Fabricated Settlement:** A round without verified Pyth close evidence stays `PENDING` rather than falling back to a later or invented price.
+- **Bounded Risk & Recovery Guards:** Every swap enforces a minimum-output slippage guard; `WalletBar` blocks key resets while transactions are uncertain or winning claims remain open, and auto-archives replaced burner keys.
+- **Devnet Only:** `$0` real funds — devnet SOL and `mUSDC` carry zero monetary value.
+
+---
 
 ## License
 
-[MIT](LICENSE)
+Released under the [MIT License](LICENSE).
