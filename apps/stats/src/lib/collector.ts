@@ -78,8 +78,8 @@ interface CacheShape {
   unavailable?: Array<[string, number]>;
   /** Markets whose last scan threw partway — must stay retry-eligible. */
   scanIncomplete?: string[];
-  /** Epoch seconds when each market last completed a clean signature scan. */
-  lastScannedAt?: Array<[string, number]>;
+  /** Clean scan metadata per market: [pda, { atSec, resolved }]. */
+  lastScanState?: Array<[string, { atSec: number; resolved: boolean }]>;
   swaps: SwapRecord[];
   liquidity: LpRecord[];
   resolves: Array<[string, ResolveRecord]>;
@@ -122,7 +122,7 @@ class StatsCollector {
   /** Transactions that returned null from getTransaction, by attempt count. */
   private unavailable = new Map<string, number>();
   private scanIncomplete = new Set<string>();
-  private lastScannedAt = new Map<string, number>();
+  private lastScanState = new Map<string, { atSec: number; resolved: boolean }>();
   /**
    * Signatures given up on after MAX_NULL_TX_RETRIES null responses, kept
    * separate from successfully indexed ones so a cutover to a different RPC
@@ -204,6 +204,9 @@ class StatsCollector {
       // syncError is published by the unauthenticated snapshot, so upstream
       // error text must never carry the RPC credential (see rpc.ts).
       this.syncError = redactRpcSecrets(error instanceof Error ? error.message : String(error));
+      // Persist updated scanIncomplete / unavailable / processed retry state so
+      // an interrupted cycle never loses its retry obligation across restarts.
+      void this.persist();
     } finally {
       this.syncing = false;
     }
@@ -241,7 +244,7 @@ class StatsCollector {
         hasUnsupportedPairQuestion(name) ||
         (!creator && (hasExplicitPairQuestion(name) || pair !== "SOL/USD"));
       if (!excludedPair) publiclyIndexedPdas.add(pda);
-      else this.lastScannedAt.delete(pda);
+      else this.lastScanState.delete(pda);
       const market: RoundMarket = {
         pair,
         pairConflict,
@@ -256,8 +259,12 @@ class StatsCollector {
         winningSide: (account.winningSide as 0 | 1 | 2) ?? 0,
         initialPriceBps: account.initialPriceBps,
       };
-      if (!this.markets.has(pda)) this.markets.set(pda, market);
-      else this.markets.set(pda, market); // always take fresh on-chain state
+      const prevMarket = this.markets.get(pda);
+      if (prevMarket && !prevMarket.resolved && market.resolved) {
+        // Resolution observed since previous pass: clear scan throttle so we inspect immediately.
+        this.lastScanState.delete(pda);
+      }
+      this.markets.set(pda, market); // always take fresh on-chain state
       if (!this.processed.has(pda)) this.processed.set(pda, new Set());
     }
     this.reconcileMarkets(eligiblePdas);
@@ -282,16 +289,24 @@ class StatsCollector {
       // must keep the market eligible even after its claim is recorded —
       // otherwise the failed transactions would never be retried.
       const needsRetry = pendingUnavailable || this.scanIncomplete.has(pda);
+      const scanState = this.lastScanState.get(pda);
       return shouldScanMarket(
         { resolved: market.resolved, endTs: market.endTs },
         this.claims.has(pda),
         needsRetry,
         nowSec,
-        { lastScannedAtSec: this.lastScannedAt.get(pda) },
+        scanState
+          ? { lastScannedAtSec: scanState.atSec, resolvedAtLastScan: scanState.resolved }
+          : undefined,
       );
     });
     if (pdas.length === 0) {
       return;
+    }
+    // Mark selected PDAs retry-eligible before RPC calls so any thrown signature
+    // or transaction fetch leaves the obligation tracked even across restarts.
+    for (const pda of pdas) {
+      this.scanIncomplete.add(pda);
     }
     const sigLists = await mapWithConcurrency(pdas, 3, async (pda) => {
       // Incremental fetch: only signatures newer than the newest one already
@@ -381,8 +396,9 @@ class StatsCollector {
         this.scanIncomplete.add(pda);
       } else {
         this.scanIncomplete.delete(pda);
-        if (!unavailablePdas.has(pda)) {
-          this.lastScannedAt.set(pda, nowSec);
+        const market = this.markets.get(pda);
+        if (!unavailablePdas.has(pda) && market && nowSec >= market.endTs) {
+          this.lastScanState.set(pda, { atSec: nowSec, resolved: market.resolved });
         }
       }
     }
@@ -417,7 +433,7 @@ class StatsCollector {
       this.markets.delete(pda);
       this.processed.delete(pda);
       this.newestProcessed.delete(pda);
-      this.lastScannedAt.delete(pda);
+      this.lastScanState.delete(pda);
       this.abandoned.delete(pda);
       this.resolves.delete(pda);
       this.claims.delete(pda);
@@ -836,31 +852,22 @@ class StatsCollector {
       // restoring them a restart could retire a partially indexed market the
       // moment its claim is recorded, silently dropping the missing swaps.
       this.scanIncomplete = new Set(raw.scanIncomplete ?? []);
-      if (endpointMatches && keyMatches) {
-        if (Array.isArray(raw.lastScannedAt)) {
-          for (const [pda, ts] of raw.lastScannedAt) {
-            const market = this.markets.get(pda);
-            if (
-              typeof pda === "string" &&
-              market?.excludedPair !== true &&
-              typeof ts === "number" &&
-              Number.isFinite(ts) &&
-              ts > 0
-            ) {
-              this.lastScannedAt.set(pda, ts);
-            }
-          }
-        } else if (raw.savedAt) {
-          // Migrate legacy caches written before lastScannedAt existed: treat
-          // visible markets with existing indexed history/cursor as scanned at savedAt.
-          const savedAtSec = Math.floor(Date.parse(raw.savedAt) / 1000);
-          if (Number.isFinite(savedAtSec) && savedAtSec > 0) {
-            for (const [pda, market] of this.markets.entries()) {
-              if (market.excludedPair === true) continue;
-              if (this.newestProcessed.has(pda) || (this.processed.get(pda)?.size ?? 0) > 0) {
-                this.lastScannedAt.set(pda, savedAtSec);
-              }
-            }
+      if (endpointMatches && keyMatches && Array.isArray(raw.lastScanState)) {
+        for (const [pda, state] of raw.lastScanState) {
+          const market = this.markets.get(pda);
+          if (
+            typeof pda === "string" &&
+            market &&
+            market.excludedPair !== true &&
+            !this.scanIncomplete.has(pda) &&
+            state &&
+            typeof state.atSec === "number" &&
+            Number.isFinite(state.atSec) &&
+            state.atSec > 0 &&
+            state.atSec >= market.endTs &&
+            typeof state.resolved === "boolean"
+          ) {
+            this.lastScanState.set(pda, { atSec: state.atSec, resolved: state.resolved });
           }
         }
       }
@@ -894,8 +901,8 @@ class StatsCollector {
         abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
         unavailable: [...this.unavailable.entries()],
         scanIncomplete: [...this.scanIncomplete],
-        lastScannedAt: [...this.lastScannedAt.entries()].filter(
-          ([pda]) => this.markets.get(pda)?.excludedPair !== true,
+        lastScanState: [...this.lastScanState.entries()].filter(
+          ([pda]) => this.markets.get(pda)?.excludedPair !== true && !this.scanIncomplete.has(pda),
         ),
         newestProcessed: [...this.newestProcessed.entries()],
         swaps: [...this.swaps],

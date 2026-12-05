@@ -117,10 +117,14 @@ function timeoutFetch(timeoutMs: number, fetchImpl: typeof fetch = fetch): typeo
   };
 }
 
-function isAbortOrTimeoutError(err: unknown, signal?: AbortSignal | null): boolean {
-  if (signal?.aborted) return true;
-  if (!(err instanceof Error)) return false;
-  return err.name === "AbortError" || err.name === "TimeoutError";
+function isCallerAbortError(
+  err: unknown,
+  callerSignal?: AbortSignal | null,
+  attemptTimedOut = false,
+): boolean {
+  if (callerSignal?.aborted) return true;
+  if (attemptTimedOut) return false;
+  return err instanceof Error && err.name === "AbortError";
 }
 
 function hasUnsupportedRpcCode(text: string): boolean {
@@ -166,9 +170,11 @@ export interface RoutedRpcFetchOptions {
 /**
  * Routes non-history RPC calls (getAccountInfo, getLatestBlockhash,
  * getSignatureStatuses, simulateTransaction, sendTransaction, etc.) to
- * OrbitFlare first to preserve Helius credits, falling back to Helius only on
- * network/429/5xx/-32011 failures. History/block methods go straight to
- * Helius with OrbitFlare as emergency fallback.
+ * OrbitFlare first to preserve Helius credits, falling back to Helius on
+ * network errors, internal per-attempt timeouts, HTTP 429/5xx, or JSON-RPC
+ * -32011. Caller cancellation (init.signal) always aborts immediately without
+ * trying the alternate endpoint. History/block methods go straight to Helius
+ * with OrbitFlare as emergency fallback.
  */
 export function createRoutedRpcFetch(options: RoutedRpcFetchOptions): typeof fetch {
   const {
@@ -192,20 +198,29 @@ export function createRoutedRpcFetch(options: RoutedRpcFetchOptions): typeof fet
       ? { url: orbitflareUrl, headers: buildTargetHeaders(init?.headers, orbitflareHeaders, false) }
       : { url: heliusUrl, headers: buildTargetHeaders(init?.headers, {}, true) };
 
+    const primaryTimeout = AbortSignal.timeout(timeoutMs);
+    const primarySignals = init?.signal ? [init.signal, primaryTimeout] : [primaryTimeout];
+    const primarySignal = AbortSignal.any(primarySignals);
+
     let primaryResponse: Response | null = null;
     let shouldFallback = false;
     try {
-      primaryResponse = await fetchWithTimeout(primary.url, { ...init, headers: primary.headers });
+      primaryResponse = await fetchImpl(primary.url, {
+        ...init,
+        headers: primary.headers,
+        signal: primarySignal,
+        redirect: "manual",
+      });
       if (primaryResponse.status === 429 || primaryResponse.status >= 500) {
         shouldFallback = true;
       } else if (!useHeliusFirst && primaryResponse.ok) {
         // Propagate body-read / stream-timeout failures as transport errors so
-        // non-abort stream drops fall back cleanly, while invalid JSON stays non-fallback.
+        // stream drops and per-attempt timeouts fall back cleanly, while invalid JSON stays non-fallback.
         const bodyText = await primaryResponse.clone().text();
         shouldFallback = hasUnsupportedRpcCode(bodyText);
       }
     } catch (err) {
-      if (isAbortOrTimeoutError(err, init?.signal)) throw err;
+      if (isCallerAbortError(err, init?.signal, primaryTimeout.aborted)) throw err;
       primaryResponse = null;
       shouldFallback = true;
     }

@@ -3,11 +3,12 @@
  * claim is recorded, it settled over an hour ago, and no signature is still
  * pending an availability retry, rescanning it every cycle is pure RPC burn.
  *
- * Stale unresolved markets (>6h past endTs) that have already been scanned at
- * least once are skipped until their on-chain resolved flag changes (observed
- * by fetchAllMarkets). Markets in the 1h-6h unresolved grace window or resolved
- * without a recorded claim (>1h past endTs) are throttled to at most once per
- * hour once scanned, instead of polling getSignaturesForAddress every 3 minutes.
+ * Stale unresolved markets (>6h past endTs) are retired only after completing
+ * a clean scan at or after endTs (`lastScannedAtSec >= market.endTs`), so an
+ * interruption before close can never skip post-close transactions. If
+ * `market.resolved` later transitions from false to true (observed by
+ * fetchAllMarkets), the hourly throttle is bypassed immediately to capture the
+ * resolution and claim.
  *
  * Kept dependency-free so the policy is unit-testable without RPC config.
  */
@@ -18,6 +19,8 @@ export const STALE_POLL_INTERVAL_SECS = 3600;
 export interface ScanHistoryState {
   /** Epoch seconds when this market last completed a clean signature scan. */
   lastScannedAtSec?: number;
+  /** Whether the market was already resolved when that clean scan ran. */
+  resolvedAtLastScan?: boolean;
 }
 
 export function shouldScanMarket(
@@ -34,7 +37,16 @@ export function shouldScanMarket(
 
   const lastScannedAtSec = history?.lastScannedAtSec;
   if (lastScannedAtSec === undefined) return true;
-  if (market.resolved !== true && ageSec > STALE_UNRESOLVED_SECS) return false;
   if (!Number.isFinite(lastScannedAtSec) || lastScannedAtSec > nowSec) return true;
+
+  // Resolution observed after the last scan must bypass throttling/retirement immediately.
+  if (market.resolved === true && history?.resolvedAtLastScan === false) return true;
+
+  if (market.resolved !== true) {
+    // Only consider retiring/throttling once a clean scan completed at or after endTs.
+    if (lastScannedAtSec < market.endTs) return true;
+    if (ageSec > STALE_UNRESOLVED_SECS) return false;
+  }
+
   return nowSec - lastScannedAtSec >= STALE_POLL_INTERVAL_SECS;
 }

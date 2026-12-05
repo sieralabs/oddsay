@@ -190,28 +190,54 @@ test("createConnection routes live calls to OrbitFlare and history calls to Heli
   );
 });
 
-test("createRoutedRpcFetch rethrows timeout/abort errors without hitting fallback", async () => {
+test("createRoutedRpcFetch rethrows caller abort without hitting fallback, while internal per-attempt timeout falls back", async () => {
   const calls: string[] = [];
-  const fetchImpl: typeof fetch = async (input) => {
+  const ac = new AbortController();
+  const fetchImplCallerAbort: typeof fetch = async (input, init) => {
     calls.push(String(input));
-    const err = new Error("timed out");
-    err.name = "TimeoutError";
-    throw err;
+    ac.abort(new DOMException("caller cancelled", "AbortError"));
+    throw init?.signal?.reason ?? new DOMException("caller cancelled", "AbortError");
   };
-  const routed = createRoutedRpcFetch({
+  const routedAbort = createRoutedRpcFetch({
     heliusUrl: HELIUS,
     orbitflareUrl: ORBIT,
     orbitflareHeaders: ORBIT_HEADERS,
-    fetchImpl,
+    fetchImpl: fetchImplCallerAbort,
   });
   await assert.rejects(
-    routed(HELIUS, {
+    routedAbort(HELIUS, {
       method: "POST",
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getAccountInfo" }),
+      signal: ac.signal,
     }),
-    { name: "TimeoutError" },
+    { name: "AbortError" },
   );
   assert.deepEqual(calls, [ORBIT]);
+
+  // Internal per-attempt timeout (caller signal NOT aborted) must retry on fallback.
+  calls.length = 0;
+  const fetchImplTimeout: typeof fetch = async (input, init) => {
+    calls.push(String(input));
+    if (String(input) === ORBIT) {
+      await new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      });
+    }
+    return Response.json({ jsonrpc: "2.0", result: "helius-fallback", id: 2 });
+  };
+  const routedTimeout = createRoutedRpcFetch({
+    heliusUrl: HELIUS,
+    orbitflareUrl: ORBIT,
+    orbitflareHeaders: ORBIT_HEADERS,
+    timeoutMs: 25,
+    fetchImpl: fetchImplTimeout,
+  });
+  const res = await routedTimeout(HELIUS, {
+    method: "POST",
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "getAccountInfo" }),
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(calls, [ORBIT, HELIUS]);
 });
 
 test("createRoutedRpcFetch falls back on OrbitFlare body-read failure but not invalid JSON", async () => {
