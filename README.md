@@ -1,4 +1,4 @@
-[![ODDSAY — 15-min non-custodial price protection on Solana (live demo)](https://img.youtube.com/vi/zAMLbkt5mKc/maxresdefault.jpg)](https://www.youtube.com/watch?v=zAMLbkt5mKc)
+https://github.com/user-attachments/assets/818b6e5f-85f6-4715-9bc8-296b568aeb0e
 
 # ODDSAY
 
@@ -27,6 +27,7 @@ It turns a prediction-market ticket into short-term downside protection for SOL 
 
 - **Live Terminal:** https://oddsay.sieralabs.com
 - **Live Video & Walkthrough:** https://oddsay.sieralabs.com/demo
+- **Watch on YouTube:** https://www.youtube.com/watch?v=zAMLbkt5mKc
 - **Devnet Stats & Proofs:** https://oddsay-stats.sieralabs.com
 - **GitBook Technical Docs:** https://oddsay.sieralabs.com/docs
 - **Source Code:** https://github.com/sieralabs/oddsay
