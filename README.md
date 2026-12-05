@@ -89,11 +89,11 @@ ODDSAY is built on open infrastructure. Every sponsor below is a building block 
 - **Phoenix — independent price reference.** A second price source for reference only; settlement is resolved from Pyth evidence and the on-chain market.
 - **Solflare — wallet connect.** The wallet most Solana users already have. The demo connects with Solflare, and the trade is approved in the wallet the user trusts.
 - **Helius — RPC for on-chain history.** The keeper and indexer read round history with `getSignaturesForAddress`. Helius is our primary RPC for history.
-- **OrbitFlare — RPC fallback.** The fallback endpoint for standard reads when the primary is slow or rate-limited.
+- **OrbitFlare — RPC fallback for the keeper.** The keeper falls back to OrbitFlare on rate limits, server errors, or network failures when ORBITFLARE_API_KEY is set.
 
 ### Why we run an RPC fallback
 
-ODDSAY settles a round every 15 minutes, around the clock. A live product cannot depend on a single RPC endpoint — if that endpoint is slow, rate-limited, or down, rounds stall and users cannot trade or claim. So we run two endpoints: Helius for history, OrbitFlare as the fallback for standard reads. If one is slow, the other answers. This is standard reliability engineering — the same reason any production service has a backup. This is not a criticism of any provider: Helius and OrbitFlare are both good at what they do, and each has different strengths. Using two is about uptime, not about one being better than the other.
+ODDSAY settles a round every 15 minutes, around the clock. A live product cannot depend on a single RPC endpoint — if that endpoint is slow, rate-limited, or down, rounds stall and users cannot trade or claim. So the keeper connection uses Helius for history, and falls back to OrbitFlare on rate limits, server errors, or network failures when ORBITFLARE_API_KEY is set. Other read paths use a single endpoint. This is standard reliability engineering — the same reason any production service has a backup. This is not a criticism of any provider: Helius and OrbitFlare are both good at what they do, and each has different strengths. Using two is about uptime, not about one being better than the other.
 
 ---
 
