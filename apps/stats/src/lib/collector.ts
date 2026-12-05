@@ -57,6 +57,8 @@ const TX_FETCH_CONCURRENCY = 4;
 
 interface CacheShape {
   savedAt: string;
+  /** ISO timestamp of the most recent completed sync cycle, or null if none succeeded yet. */
+  lastSyncAt?: string | null;
   /**
    * Redacted RPC URL the cache was written with. Abandoned signatures are
    * only skipped while the endpoint stays the same (see loadCache).
@@ -78,6 +80,8 @@ interface CacheShape {
   unavailable?: Array<[string, number]>;
   /** Markets whose last scan threw partway — must stay retry-eligible. */
   scanIncomplete?: string[];
+  /** Clean scan metadata per market: [pda, { atSec, resolved }]. */
+  lastScanState?: Array<[string, { atSec: number; resolved: boolean }]>;
   swaps: SwapRecord[];
   liquidity: LpRecord[];
   resolves: Array<[string, ResolveRecord]>;
@@ -120,6 +124,7 @@ class StatsCollector {
   /** Transactions that returned null from getTransaction, by attempt count. */
   private unavailable = new Map<string, number>();
   private scanIncomplete = new Set<string>();
+  private lastScanState = new Map<string, { atSec: number; resolved: boolean }>();
   /**
    * Signatures given up on after MAX_NULL_TX_RETRIES null responses, kept
    * separate from successfully indexed ones so a cutover to a different RPC
@@ -137,7 +142,8 @@ class StatsCollector {
   private lastSyncAt: Date | null = null;
   private syncError: string | null = null;
   private proofIndex: ProofIndex | null = null;
-  private persistQueued = false;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private persistInflight: Promise<void> = Promise.resolve();
   private persistSerial = 0;
 
   constructor() {
@@ -201,6 +207,9 @@ class StatsCollector {
       // syncError is published by the unauthenticated snapshot, so upstream
       // error text must never carry the RPC credential (see rpc.ts).
       this.syncError = redactRpcSecrets(error instanceof Error ? error.message : String(error));
+      // Persist updated scanIncomplete / unavailable / processed retry state so
+      // an interrupted cycle never loses its retry obligation across restarts.
+      void this.persist();
     } finally {
       this.syncing = false;
     }
@@ -238,6 +247,7 @@ class StatsCollector {
         hasUnsupportedPairQuestion(name) ||
         (!creator && (hasExplicitPairQuestion(name) || pair !== "SOL/USD"));
       if (!excludedPair) publiclyIndexedPdas.add(pda);
+      else this.lastScanState.delete(pda);
       const market: RoundMarket = {
         pair,
         pairConflict,
@@ -252,8 +262,12 @@ class StatsCollector {
         winningSide: (account.winningSide as 0 | 1 | 2) ?? 0,
         initialPriceBps: account.initialPriceBps,
       };
-      if (!this.markets.has(pda)) this.markets.set(pda, market);
-      else this.markets.set(pda, market); // always take fresh on-chain state
+      const prevMarket = this.markets.get(pda);
+      if (prevMarket && !prevMarket.resolved && market.resolved) {
+        // Resolution observed since previous pass: clear scan throttle so we inspect immediately.
+        this.lastScanState.delete(pda);
+      }
+      this.markets.set(pda, market); // always take fresh on-chain state
       if (!this.processed.has(pda)) this.processed.set(pda, new Set());
     }
     this.reconcileMarkets(eligiblePdas);
@@ -278,16 +292,26 @@ class StatsCollector {
       // must keep the market eligible even after its claim is recorded —
       // otherwise the failed transactions would never be retried.
       const needsRetry = pendingUnavailable || this.scanIncomplete.has(pda);
+      const scanState = this.lastScanState.get(pda);
       return shouldScanMarket(
         { resolved: market.resolved, endTs: market.endTs },
         this.claims.has(pda),
         needsRetry,
         nowSec,
+        scanState
+          ? { lastScannedAtSec: scanState.atSec, resolvedAtLastScan: scanState.resolved }
+          : undefined,
       );
     });
     if (pdas.length === 0) {
       return;
     }
+    // Mark selected PDAs retry-eligible before RPC calls so any thrown signature
+    // or transaction fetch leaves the obligation tracked even across restarts.
+    for (const pda of pdas) {
+      this.scanIncomplete.add(pda);
+    }
+    await this.persistNow();
     const sigLists = await mapWithConcurrency(pdas, 3, async (pda) => {
       // Incremental fetch: only signatures newer than the newest one already
       // processed. `until` is exclusive, so the cursor itself is never
@@ -365,10 +389,22 @@ class StatsCollector {
       done.add(signature);
       this.recordTx(pda, signature, tx);
     });
+    const unavailablePdas = new Set<string>();
+    for (const key of this.unavailable.keys()) {
+      const sep = key.indexOf(":");
+      if (sep > 0) unavailablePdas.add(key.slice(0, sep));
+    }
     for (const { pda } of sigLists) {
       this.processed.set(pda, this.processed.get(pda) ?? new Set());
-      if (failedPdas.has(pda)) this.scanIncomplete.add(pda);
-      else this.scanIncomplete.delete(pda);
+      if (failedPdas.has(pda)) {
+        this.scanIncomplete.add(pda);
+      } else {
+        this.scanIncomplete.delete(pda);
+        const market = this.markets.get(pda);
+        if (!unavailablePdas.has(pda) && market && nowSec >= market.endTs) {
+          this.lastScanState.set(pda, { atSec: nowSec, resolved: market.resolved });
+        }
+      }
     }
     if (fetchFailures === 0) {
       // Advance the `until` cursor to the newest signature fetched per
@@ -401,6 +437,7 @@ class StatsCollector {
       this.markets.delete(pda);
       this.processed.delete(pda);
       this.newestProcessed.delete(pda);
+      this.lastScanState.delete(pda);
       this.abandoned.delete(pda);
       this.resolves.delete(pda);
       this.claims.delete(pda);
@@ -819,53 +856,94 @@ class StatsCollector {
       // restoring them a restart could retire a partially indexed market the
       // moment its claim is recorded, silently dropping the missing swaps.
       this.scanIncomplete = new Set(raw.scanIncomplete ?? []);
+      if (endpointMatches && keyMatches && Array.isArray(raw.lastScanState)) {
+        for (const [pda, state] of raw.lastScanState) {
+          const market = this.markets.get(pda);
+          if (
+            typeof pda === "string" &&
+            market &&
+            market.excludedPair !== true &&
+            !this.scanIncomplete.has(pda) &&
+            state &&
+            typeof state.atSec === "number" &&
+            Number.isFinite(state.atSec) &&
+            state.atSec > 0 &&
+            state.atSec >= market.endTs &&
+            typeof state.resolved === "boolean"
+          ) {
+            this.lastScanState.set(pda, { atSec: state.atSec, resolved: state.resolved });
+          }
+        }
+      }
       this.swaps = raw.swaps ?? [];
       this.liquidity = raw.liquidity ?? [];
       this.resolves = new Map(raw.resolves ?? []);
       this.claims = new Map(raw.claims ?? []);
-      this.lastSyncAt = raw.savedAt ? new Date(raw.savedAt) : null;
-      this.syncedOnce = true; // stale snapshot is served while the first refresh runs
+      const syncTs = raw.lastSyncAt === undefined ? raw.savedAt : raw.lastSyncAt;
+      this.lastSyncAt = syncTs ? new Date(syncTs) : null;
+      this.syncedOnce = this.lastSyncAt !== null; // only mark synced when a prior sync actually succeeded
     } catch {
       // No cache yet - first sync builds it.
     }
   }
 
-  private async persist(): Promise<void> {
-    if (this.persistQueued) return;
-    this.persistQueued = true;
-    setTimeout(() => {
-      this.persistQueued = false;
-      const payload: CacheShape = {
-        savedAt: new Date().toISOString(),
-        rpcUrl: redactRpcSecrets(RPC_URL),
-        apiKeyFingerprint: heliusKeyFingerprint() ?? undefined,
-        markets: [...this.markets.values()],
-        // Persist only genuinely indexed signatures as processed; abandoned
-        // ones are stored separately so a future cutover can retry them.
-        processed: [...this.processed.entries()].map(([pda, set]) => {
-          const market = this.abandoned.get(pda);
-          return [pda, market ? [...set].filter((sig) => !market.has(sig)) : [...set]];
-        }),
-        abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
-        unavailable: [...this.unavailable.entries()],
-        scanIncomplete: [...this.scanIncomplete],
-        newestProcessed: [...this.newestProcessed.entries()],
-        swaps: [...this.swaps],
-        liquidity: [...this.liquidity],
-        resolves: [...this.resolves.entries()],
-        claims: [...this.claims.entries()],
-      };
-      void (async () => {
-        try {
-          await mkdir(this.cacheDir, { recursive: true });
-          const file = path.join(this.cacheDir, CACHE_FILENAME);
-          const temporary = `${file}.${process.pid}.${(this.persistSerial += 1)}.tmp`;
-          await writeFile(temporary, JSON.stringify(payload), "utf8");
-          await rename(temporary, file);
-        } catch {
-          // Cache write failures are non-fatal; the next cycle retries.
-        }
-      })();
+  private buildCachePayload(): CacheShape {
+    return {
+      savedAt: new Date().toISOString(),
+      lastSyncAt: this.lastSyncAt ? this.lastSyncAt.toISOString() : null,
+      rpcUrl: redactRpcSecrets(RPC_URL),
+      apiKeyFingerprint: heliusKeyFingerprint() ?? undefined,
+      markets: [...this.markets.values()],
+      // Persist only genuinely indexed signatures as processed; abandoned
+      // ones are stored separately so a future cutover can retry them.
+      processed: [...this.processed.entries()].map(([pda, set]) => {
+        const market = this.abandoned.get(pda);
+        return [pda, market ? [...set].filter((sig) => !market.has(sig)) : [...set]];
+      }),
+      abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
+      unavailable: [...this.unavailable.entries()],
+      scanIncomplete: [...this.scanIncomplete],
+      lastScanState: [...this.lastScanState.entries()].filter(
+        ([pda]) => this.markets.get(pda)?.excludedPair !== true && !this.scanIncomplete.has(pda),
+      ),
+      newestProcessed: [...this.newestProcessed.entries()],
+      swaps: [...this.swaps],
+      liquidity: [...this.liquidity],
+      resolves: [...this.resolves.entries()],
+      claims: [...this.claims.entries()],
+    };
+  }
+
+  private async writeCacheNow(): Promise<void> {
+    const payload = this.buildCachePayload();
+    const run = async () => {
+      try {
+        await mkdir(this.cacheDir, { recursive: true });
+        const file = path.join(this.cacheDir, CACHE_FILENAME);
+        const temporary = `${file}.${process.pid}.${(this.persistSerial += 1)}.tmp`;
+        await writeFile(temporary, JSON.stringify(payload), "utf8");
+        await rename(temporary, file);
+      } catch {
+        // Cache write failures are non-fatal; the next cycle retries.
+      }
+    };
+    this.persistInflight = this.persistInflight.then(run, run);
+    await this.persistInflight;
+  }
+
+  private async persistNow(): Promise<void> {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    await this.writeCacheNow();
+  }
+
+  private persist(): void {
+    if (this.persistTimer) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      void this.writeCacheNow();
     }, 500);
   }
 }

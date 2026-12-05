@@ -115,7 +115,7 @@ export async function POST(req: Request) {
       HISTORY_METHODS.has(String((it as { method?: unknown }).method ?? "")),
     );
     const chain = serverRpcChain({ needsHistory });
-    const secrets = serverRpcTarget().secrets;
+    const secrets = [...new Set(chain.flatMap((target) => target.secrets))];
 
     // Try each upstream in order: transport exceptions (timeouts, resets) and
     // retryable upstream responses (429/5xx/-32011 unsupported) both advance
