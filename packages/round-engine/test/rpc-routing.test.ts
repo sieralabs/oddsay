@@ -63,13 +63,19 @@ test("createRoutedRpcFetch sends history/block calls to Helius first without fal
     fetchImpl,
   });
 
-  for (const method of ["getSignaturesForAddress", "getTransaction", "getBlock"]) {
+  for (const method of [
+    "getSignaturesForAddress",
+    "getTransaction",
+    "getBlock",
+    "getBlocks",
+    "getBlocksWithLimit",
+  ]) {
     await routed(HELIUS, {
       method: "POST",
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method }),
     });
   }
-  assert.deepEqual(calls, [HELIUS, HELIUS, HELIUS]);
+  assert.deepEqual(calls, [HELIUS, HELIUS, HELIUS, HELIUS, HELIUS]);
 });
 
 test("createRoutedRpcFetch does not retry simulation errors (-32002) on Helius, only -32011", async () => {
@@ -182,4 +188,73 @@ test("createConnection routes live calls to OrbitFlare and history calls to Heli
       ]);
     },
   );
+});
+
+test("createRoutedRpcFetch rethrows timeout/abort errors without hitting fallback", async () => {
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    calls.push(String(input));
+    const err = new Error("timed out");
+    err.name = "TimeoutError";
+    throw err;
+  };
+  const routed = createRoutedRpcFetch({
+    heliusUrl: HELIUS,
+    orbitflareUrl: ORBIT,
+    orbitflareHeaders: ORBIT_HEADERS,
+    fetchImpl,
+  });
+  await assert.rejects(
+    routed(HELIUS, {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getAccountInfo" }),
+    }),
+    { name: "TimeoutError" },
+  );
+  assert.deepEqual(calls, [ORBIT]);
+});
+
+test("createRoutedRpcFetch falls back on OrbitFlare body-read failure but not invalid JSON", async () => {
+  const calls: string[] = [];
+  let mode: "stream-fail" | "bad-json" = "stream-fail";
+  const fetchImpl: typeof fetch = async (input) => {
+    calls.push(String(input));
+    if (String(input) === ORBIT) {
+      if (mode === "stream-fail") {
+        return {
+          ok: true,
+          status: 200,
+          clone: () => ({
+            text: async () => {
+              throw new Error("socket reset during body read");
+            },
+          }),
+        } as unknown as Response;
+      }
+      return new Response("not-json", { status: 200 });
+    }
+    return Response.json({ jsonrpc: "2.0", result: "helius-ok", id: 1 });
+  };
+  const routed = createRoutedRpcFetch({
+    heliusUrl: HELIUS,
+    orbitflareUrl: ORBIT,
+    orbitflareHeaders: ORBIT_HEADERS,
+    fetchImpl,
+  });
+
+  const r1 = await routed(HELIUS, {
+    method: "POST",
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getAccountInfo" }),
+  });
+  assert.equal(r1.status, 200);
+  assert.deepEqual(calls, [ORBIT, HELIUS]);
+
+  calls.length = 0;
+  mode = "bad-json";
+  const r2 = await routed(HELIUS, {
+    method: "POST",
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "getAccountInfo" }),
+  });
+  assert.equal(await r2.text(), "not-json");
+  assert.deepEqual(calls, [ORBIT]);
 });

@@ -37,8 +37,8 @@ test("serverRpcChain puts OrbitFlare first for non-history when both keys are se
       assert.ok(chain[1].url.startsWith(HELIUS_DEVNET_RPC));
       assert.equal(chain[2].url, PUBLIC_DEVNET_RPC);
       assert.equal(
-        redactSecrets("err orb-123 and hel%20456", chain[0].secrets),
-        "err [redacted] and [redacted]",
+        redactSecrets("err orb-123 and hel+456 and hel%20456", chain[0].secrets),
+        "err [redacted] and [redacted] and [redacted]",
       );
     },
   );
@@ -67,6 +67,25 @@ test("serverRpcChain places ODDSAY_DEVNET_RPC override first when set", () => {
       const chain = serverRpcChain({ needsHistory: false });
       assert.equal(chain[0].url, "https://custom.devnet.example/rpc");
       assert.equal(chain[1].url, ORBITFLARE_DEVNET_RPC);
+    },
+  );
+});
+
+test("redactSecrets scrubs URLSearchParams-encoded special characters from both chain and target", () => {
+  withEnv(
+    { ORBITFLARE_API_KEY: "orb-1", HELIUS_API_KEY: "a b!'()*~", ODDSAY_DEVNET_RPC: undefined },
+    () => {
+      const chain = serverRpcChain({ needsHistory: false });
+      const formEncoded = new URLSearchParams({ "api-key": "a b!'()*~" })
+        .toString()
+        .slice("api-key=".length);
+      assert.equal(
+        redactSecrets(
+          `failed at https://devnet.helius-rpc.com/?api-key=${formEncoded}`,
+          chain[0].secrets,
+        ),
+        "failed at https://devnet.helius-rpc.com/?api-key=[redacted]",
+      );
     },
   );
 });

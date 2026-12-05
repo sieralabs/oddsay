@@ -16,14 +16,23 @@ export interface ServerRpcTarget {
   isPublicFallback: boolean;
 }
 
+function buildRpcSecrets(orbKey?: string, heliusKey?: string): string[] {
+  const forms = new Set<string>();
+  if (orbKey) forms.add(orbKey);
+  if (heliusKey) {
+    forms.add(heliusKey);
+    forms.add(encodeURIComponent(heliusKey));
+    forms.add(new URLSearchParams({ "api-key": heliusKey }).toString().slice("api-key=".length));
+  }
+  return [...forms];
+}
+
 export function serverRpcTarget(options: { needsHistory?: boolean } = {}): ServerRpcTarget {
   const needsHistory = options.needsHistory === true;
   const orbKey = process.env.ORBITFLARE_API_KEY?.trim();
   const explicit = process.env.ODDSAY_DEVNET_RPC?.trim();
   const heliusKey = process.env.HELIUS_API_KEY?.trim();
-  const secrets = [orbKey, heliusKey, heliusKey ? encodeURIComponent(heliusKey) : undefined].filter(
-    (v): v is string => Boolean(v),
-  );
+  const secrets = buildRpcSecrets(orbKey, heliusKey);
 
   if (!needsHistory && orbKey) {
     return {
@@ -47,7 +56,7 @@ export function serverRpcTarget(options: { needsHistory?: boolean } = {}): Serve
     return {
       url: u.toString(),
       headers: {},
-      secrets: [...secrets, encodeURIComponent(heliusKey)],
+      secrets,
       isPublicFallback: false,
     };
   }
@@ -67,9 +76,7 @@ export function serverRpcChain(options: { needsHistory?: boolean } = {}): Server
   const orbKey = process.env.ORBITFLARE_API_KEY?.trim();
   const explicit = process.env.ODDSAY_DEVNET_RPC?.trim();
   const heliusKey = process.env.HELIUS_API_KEY?.trim();
-  const secrets = [orbKey, heliusKey, heliusKey ? encodeURIComponent(heliusKey) : undefined].filter(
-    (v): v is string => Boolean(v),
-  );
+  const secrets = buildRpcSecrets(orbKey, heliusKey);
   const chain: ServerRpcTarget[] = [];
   const seen = new Set<string>();
   const push = (target: ServerRpcTarget) => {
@@ -105,8 +112,11 @@ export function serverRpcChain(options: { needsHistory?: boolean } = {}): Server
 
 export function redactSecrets(text: string, secrets: readonly (string | undefined)[]): string {
   let out = text;
-  for (const s of secrets) {
-    if (s) out = out.split(s).join("[redacted]");
+  const sorted = [...new Set(secrets.filter((s): s is string => Boolean(s)))].sort(
+    (a, b) => b.length - a.length,
+  );
+  for (const s of sorted) {
+    out = out.split(s).join("[redacted]");
   }
   return out;
 }

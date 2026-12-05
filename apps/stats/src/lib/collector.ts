@@ -241,6 +241,7 @@ class StatsCollector {
         hasUnsupportedPairQuestion(name) ||
         (!creator && (hasExplicitPairQuestion(name) || pair !== "SOL/USD"));
       if (!excludedPair) publiclyIndexedPdas.add(pda);
+      else this.lastScannedAt.delete(pda);
       const market: RoundMarket = {
         pair,
         pairConflict,
@@ -838,8 +839,10 @@ class StatsCollector {
       if (endpointMatches && keyMatches) {
         if (Array.isArray(raw.lastScannedAt)) {
           for (const [pda, ts] of raw.lastScannedAt) {
+            const market = this.markets.get(pda);
             if (
               typeof pda === "string" &&
+              market?.excludedPair !== true &&
               typeof ts === "number" &&
               Number.isFinite(ts) &&
               ts > 0
@@ -849,10 +852,11 @@ class StatsCollector {
           }
         } else if (raw.savedAt) {
           // Migrate legacy caches written before lastScannedAt existed: treat
-          // markets with existing indexed history/cursor as scanned at savedAt.
+          // visible markets with existing indexed history/cursor as scanned at savedAt.
           const savedAtSec = Math.floor(Date.parse(raw.savedAt) / 1000);
           if (Number.isFinite(savedAtSec) && savedAtSec > 0) {
-            for (const pda of this.markets.keys()) {
+            for (const [pda, market] of this.markets.entries()) {
+              if (market.excludedPair === true) continue;
               if (this.newestProcessed.has(pda) || (this.processed.get(pda)?.size ?? 0) > 0) {
                 this.lastScannedAt.set(pda, savedAtSec);
               }
@@ -890,7 +894,9 @@ class StatsCollector {
         abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
         unavailable: [...this.unavailable.entries()],
         scanIncomplete: [...this.scanIncomplete],
-        lastScannedAt: [...this.lastScannedAt.entries()],
+        lastScannedAt: [...this.lastScannedAt.entries()].filter(
+          ([pda]) => this.markets.get(pda)?.excludedPair !== true,
+        ),
         newestProcessed: [...this.newestProcessed.entries()],
         swaps: [...this.swaps],
         liquidity: [...this.liquidity],

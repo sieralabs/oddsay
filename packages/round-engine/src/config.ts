@@ -73,6 +73,8 @@ const HISTORY_RPC_METHODS = new Set([
   "getParsedTransaction",
   "getBlock",
   "getParsedBlock",
+  "getBlocks",
+  "getBlocksWithLimit",
   "getTransactionsForAddress",
 ]);
 
@@ -115,19 +117,26 @@ function timeoutFetch(timeoutMs: number, fetchImpl: typeof fetch = fetch): typeo
   };
 }
 
-async function isUnsupportedRpcResponse(response: Response): Promise<boolean> {
+function isAbortOrTimeoutError(err: unknown, signal?: AbortSignal | null): boolean {
+  if (signal?.aborted) return true;
+  if (!(err instanceof Error)) return false;
+  return err.name === "AbortError" || err.name === "TimeoutError";
+}
+
+function hasUnsupportedRpcCode(text: string): boolean {
+  let body: unknown;
   try {
-    const body = (await response.clone().json()) as { error?: { code?: unknown } } | unknown[];
-    const items = Array.isArray(body) ? body : [body];
-    return items.some(
-      (item) =>
-        item !== null &&
-        typeof item === "object" &&
-        (item as { error?: { code?: unknown } }).error?.code === -32011,
-    );
+    body = JSON.parse(text);
   } catch {
     return false;
   }
+  const items = Array.isArray(body) ? body : [body];
+  return items.some(
+    (item) =>
+      item !== null &&
+      typeof item === "object" &&
+      (item as { error?: { code?: unknown } }).error?.code === -32011,
+  );
 }
 
 function buildTargetHeaders(
@@ -184,17 +193,22 @@ export function createRoutedRpcFetch(options: RoutedRpcFetchOptions): typeof fet
       : { url: heliusUrl, headers: buildTargetHeaders(init?.headers, {}, true) };
 
     let primaryResponse: Response | null = null;
+    let shouldFallback = false;
     try {
       primaryResponse = await fetchWithTimeout(primary.url, { ...init, headers: primary.headers });
+      if (primaryResponse.status === 429 || primaryResponse.status >= 500) {
+        shouldFallback = true;
+      } else if (!useHeliusFirst && primaryResponse.ok) {
+        // Propagate body-read / stream-timeout failures as transport errors so
+        // non-abort stream drops fall back cleanly, while invalid JSON stays non-fallback.
+        const bodyText = await primaryResponse.clone().text();
+        shouldFallback = hasUnsupportedRpcCode(bodyText);
+      }
     } catch (err) {
-      if (init?.signal?.aborted) throw err;
+      if (isAbortOrTimeoutError(err, init?.signal)) throw err;
+      primaryResponse = null;
+      shouldFallback = true;
     }
-
-    const shouldFallback =
-      primaryResponse === null ||
-      primaryResponse.status === 429 ||
-      primaryResponse.status >= 500 ||
-      (!useHeliusFirst && primaryResponse.ok && (await isUnsupportedRpcResponse(primaryResponse)));
 
     if (!shouldFallback && primaryResponse) {
       return primaryResponse;
