@@ -23,6 +23,8 @@ https://github.com/user-attachments/assets/818b6e5f-85f6-4715-9bc8-296b568aeb0e
 
 <p>
   <a href="#why-oddsay">Why ODDSAY</a> ·
+  <a href="#why-solana">Why Solana</a> ·
+  <a href="#sponsors">Sponsors</a> ·
   <a href="#one-real-trade-start-to-finish">Live Flow</a> ·
   <a href="#what-is-new-in-this-hackathon-build">What's New</a> ·
   <a href="#architecture">Architecture</a> ·
@@ -66,8 +68,32 @@ ODDSAY turns a bounded-cost prediction-market ticket into deterministic **15-min
 
 - **Real Trader Problem:** Spot holders and perp traders frequently get wicked out by sudden 15-minute volatility spikes, while leveraged hedges introduce liquidation risk and traditional orderbooks suffer from thin short-duration depth.
 - **pm-AMM Continuous Liquidity:** Powered by the **PREDICT pm-AMM** Gaussian-CDF invariant (`@pm-amm/sdk`), ODDSAY quotes continuous two-sided UP/DOWN liquidity from second zero of every round with strictly bounded max loss (the ticket premium paid upfront).
-- **Why Solana:** Sub-second finality and negligible gas make 96 daily 15-minute settlement epochs per asset practical on-chain with verifiable Pyth Receiver evidence.
 - **Clear Unit Economics:** `2%` buy-leg fee disclosed upfront before wallet approval; `0%` fee on winning claims.
+
+---
+
+## Why Solana
+
+- **15-minute rounds need fast, cheap settlement.** Solana's sub-second finality and negligible fees make 96 settlement epochs per asset per day practical on-chain. Across 5 assets that is 480 settlements a day — prohibitively expensive anywhere else.
+- **Pyth lives on Solana.** The Pyth Receiver writes verifiable on-chain open/close price evidence for every round. Settlement proof is on-chain, not on a server.
+- **The wallets and tooling are already here.** Solflare, Phantom, Backpack — the wallets our users already have. Mature programs, SDKs, and explorers.
+- **Devnet is $0.** We built and tested the whole product on devnet without spending anything — the right place to prove a market works before mainnet.
+
+---
+
+## Sponsors
+
+ODDSAY is built on open infrastructure. Every sponsor below is a building block we actually use in production — not a logo list.
+
+- **PREDICT pm-AMM — main sponsor, core market engine.** The Gaussian-CDF invariant quotes continuous two-sided UP/DOWN liquidity from second zero of every round. ODDSAY does not exist without pm-AMM — it is the market. That is why PREDICT is our main sponsor, and why we entered their $1,000 "Best use of the pm-AMM" bounty.
+- **Phoenix — independent price reference.** A second price source for reference only; settlement is resolved from Pyth evidence and the on-chain market.
+- **Solflare — wallet connect.** The wallet most Solana users already have. The demo connects with Solflare, and the trade is approved in the wallet the user trusts.
+- **Helius — RPC for on-chain history.** The keeper and indexer read round history with `getSignaturesForAddress`. Helius is our primary RPC for history.
+- **OrbitFlare — RPC fallback for the keeper.** The keeper falls back to OrbitFlare on rate limits, server errors, or network failures when ORBITFLARE_API_KEY is set.
+
+### Why we run an RPC fallback
+
+ODDSAY settles a round every 15 minutes, around the clock. A live product cannot depend on a single RPC endpoint — if that endpoint is slow, rate-limited, or down, rounds stall and users cannot trade or claim. So the keeper connection uses Helius for history, and falls back to OrbitFlare on rate limits, server errors, or network failures when ORBITFLARE_API_KEY is set. Other read paths use a single endpoint. This is standard reliability engineering — the same reason any production service has a backup. This is not a criticism of any provider: Helius and OrbitFlare are both good at what they do, and each has different strengths. Using two is about uptime, not about one being better than the other.
 
 ---
 
