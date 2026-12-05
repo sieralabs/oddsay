@@ -49,9 +49,12 @@ const HELIUS_DEVNET_RPC = "https://devnet.helius-rpc.com";
 const ORBITFLARE_DEVNET_RPC = "https://devnet.rpc.orbitflare.com";
 const RPC_TIMEOUT_MS = 10_000;
 
-function heliusRpcUrl(): string {
+function explicitRpcOverride(): string | undefined {
   const override = process.env.ODDSAY_RPC_URL?.trim();
-  if (override) return override;
+  return override ? validateRpcUrl(override) : undefined;
+}
+
+function heliusRpcUrl(): string {
   const key = process.env.HELIUS_API_KEY?.trim();
   if (!key) return "https://api.devnet.solana.com";
   const url = new URL(HELIUS_DEVNET_RPC);
@@ -201,14 +204,26 @@ export function createRoutedRpcFetch(options: RoutedRpcFetchOptions): typeof fet
 }
 
 /**
- * Shared devnet Connection for the keeper: when ORBITFLARE_API_KEY is set,
- * non-history calls (account reads, blockhashes, tx submission/confirmation)
- * route to OrbitFlare first while archival/block methods
- * (getSignaturesForAddress, getTransaction, getBlock) go straight to Helius,
- * with mutual fallback on 429/5xx/network failures. When ORBITFLARE_API_KEY is
- * unset all calls use Helius directly.
+ * Shared devnet Connection for the keeper.
+ *
+ * When ODDSAY_RPC_URL is explicitly set (e.g. a local validator or custom
+ * cluster), it takes precedence for every call with no cross-cluster fallback
+ * to OrbitFlare. Otherwise, when ORBITFLARE_API_KEY is set, non-history calls
+ * route to OrbitFlare first while archival/block methods go straight to Helius,
+ * with mutual fallback on 429/5xx/network failures.
  */
-export function createConnection(): Connection {
+export function createConnection(options: { fetchImpl?: typeof fetch } = {}): Connection {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const override = explicitRpcOverride();
+  if (override) {
+    return new Connection(override, {
+      commitment: "confirmed",
+      confirmTransactionInitialTimeout: RPC_TIMEOUT_MS,
+      httpHeaders: {},
+      fetch: timeoutFetch(RPC_TIMEOUT_MS, fetchImpl),
+    });
+  }
+
   const heliusUrl = heliusRpcUrl();
   const orbitKey = orbitflareApiKey();
   return new Connection(heliusUrl, {
@@ -220,8 +235,9 @@ export function createConnection(): Connection {
           heliusUrl,
           orbitflareUrl: ORBITFLARE_DEVNET_RPC,
           orbitflareHeaders: { "x-api-key": orbitKey },
+          fetchImpl,
         })
-      : timeoutFetch(RPC_TIMEOUT_MS),
+      : timeoutFetch(RPC_TIMEOUT_MS, fetchImpl),
   });
 }
 export const PROGRAM_ID = new PublicKey(

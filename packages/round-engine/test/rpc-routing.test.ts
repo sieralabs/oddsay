@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bodyNeedsHistoryRpc, createRoutedRpcFetch } from "../src/config";
+import { bodyNeedsHistoryRpc, createConnection, createRoutedRpcFetch } from "../src/config";
 
 const HELIUS = "https://devnet.helius-rpc.com/?api-key=secret-helius";
 const ORBIT = "https://devnet.rpc.orbitflare.com";
@@ -113,4 +113,73 @@ test("createRoutedRpcFetch does not retry simulation errors (-32002) on Helius, 
     body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "someFutureHistoryMethod" }),
   });
   assert.deepEqual(calls, [ORBIT, HELIUS]);
+});
+
+function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void> | void) {
+  const prev: Record<string, string | undefined> = {};
+  for (const k of Object.keys(vars)) {
+    prev[k] = process.env[k];
+    if (vars[k] === undefined) delete process.env[k];
+    else process.env[k] = vars[k];
+  }
+  return Promise.resolve(fn()).finally(() => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+}
+
+test("createConnection sends both live and history calls to explicit ODDSAY_RPC_URL even when ORBITFLARE_API_KEY is set", async () => {
+  await withEnv(
+    {
+      ODDSAY_RPC_URL: "http://127.0.0.1:8899/",
+      ORBITFLARE_API_KEY: "secret-orbit",
+      HELIUS_API_KEY: "secret-helius",
+    },
+    async () => {
+      const seenUrls: string[] = [];
+      const fetchImpl: typeof fetch = async (input) => {
+        seenUrls.push(String(input));
+        return Response.json({ jsonrpc: "2.0", result: null, id: 1 });
+      };
+      const conn = createConnection({ fetchImpl });
+      assert.equal(conn.rpcEndpoint, "http://127.0.0.1:8899/");
+      // Call through the connection custom fetch directly for both live and history methods.
+      const rpcFetch = conn as unknown as {
+        _rpcRequest: (m: string, args: unknown[]) => Promise<unknown>;
+      };
+      await rpcFetch._rpcRequest("getAccountInfo", ["11111111111111111111111111111111"]);
+      await rpcFetch._rpcRequest("getSignaturesForAddress", ["11111111111111111111111111111111"]);
+      assert.ok(seenUrls.length >= 2);
+      assert.ok(seenUrls.every((u) => u === "http://127.0.0.1:8899/"));
+    },
+  );
+});
+
+test("createConnection routes live calls to OrbitFlare and history calls to Helius when ODDSAY_RPC_URL is unset", async () => {
+  await withEnv(
+    {
+      ODDSAY_RPC_URL: undefined,
+      ORBITFLARE_API_KEY: "secret-orbit",
+      HELIUS_API_KEY: "secret-helius",
+    },
+    async () => {
+      const seenUrls: string[] = [];
+      const fetchImpl: typeof fetch = async (input) => {
+        seenUrls.push(String(input));
+        return Response.json({ jsonrpc: "2.0", result: null, id: 1 });
+      };
+      const conn = createConnection({ fetchImpl });
+      const rpcFetch = conn as unknown as {
+        _rpcRequest: (m: string, args: unknown[]) => Promise<unknown>;
+      };
+      await rpcFetch._rpcRequest("getAccountInfo", ["11111111111111111111111111111111"]);
+      await rpcFetch._rpcRequest("getSignaturesForAddress", ["11111111111111111111111111111111"]);
+      assert.deepEqual(seenUrls, [
+        "https://devnet.rpc.orbitflare.com",
+        "https://devnet.helius-rpc.com/?api-key=secret-helius",
+      ]);
+    },
+  );
 });
