@@ -59,6 +59,7 @@ ODDSAY turns a bounded-cost prediction-market ticket into deterministic **15-min
 | **Trading Terminal**   | [oddsay.sieralabs.com](https://oddsay.sieralabs.com)                           | Live 15m pm-AMM desk, Perp Shield, mobile bottom nav & same-tab `/stats`      |
 | **Demo & Walkthrough** | [oddsay.sieralabs.com/demo](https://oddsay.sieralabs.com/demo)                 | Embedded 1080p walkthrough (`HTTP 206` chapter seeking) + 60s judge checklist |
 | **YouTube Demo**       | [youtube.com/watch?v=zAMLbkt5mKc](https://www.youtube.com/watch?v=zAMLbkt5mKc) | Full 1m 55s end-to-end live devnet demo                                       |
+| **Technical Video**    | [youtube.com/watch?v=wYDQiuMbWyI](https://www.youtube.com/watch?v=wYDQiuMbWyI) | 4-minute architecture deep dive: pm-AMM, Pyth proofs, Perp Shield & agents    |
 | **Stats & Proofs**     | [oddsay-stats.sieralabs.com](https://oddsay-stats.sieralabs.com)               | Round telemetry, cohort breakdown, Brier scores & replay proofs               |
 | **GitBook Docs**       | [oddsay.sieralabs.com/docs](https://oddsay.sieralabs.com/docs)                 | Interactive handbook with live search (`/`), pm-AMM math, REST API & CLI      |
 
