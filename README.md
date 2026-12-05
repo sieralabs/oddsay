@@ -86,7 +86,7 @@ ODDSAY turns a bounded-cost prediction-market ticket into deterministic **15-min
 ODDSAY is built on open infrastructure. Every sponsor below is a building block we actually use in production — not a logo list.
 
 - **PREDICT pm-AMM — main sponsor, core market engine.** The Gaussian-CDF invariant quotes continuous two-sided UP/DOWN liquidity from second zero of every round. ODDSAY does not exist without pm-AMM — it is the market. That is why PREDICT is our main sponsor, and why we entered their $1,000 "Best use of the pm-AMM" bounty.
-- **Phoenix — second price reference.** An independent price source that cross-checks Pyth, so settlement never depends on a single oracle.
+- **Phoenix — independent price reference.** A second price source for reference only; settlement is resolved from Pyth evidence and the on-chain market.
 - **Solflare — wallet connect.** The wallet most Solana users already have. The demo connects with Solflare, and the trade is approved in the wallet the user trusts.
 - **Helius — RPC for on-chain history.** The keeper and indexer read round history with `getSignaturesForAddress`. Helius is our primary RPC for history.
 - **OrbitFlare — RPC fallback.** The fallback endpoint for standard reads when the primary is slow or rate-limited.
