@@ -100,12 +100,21 @@ export function bodyNeedsHistoryRpc(body: unknown): boolean {
     return false;
   }
   const items = Array.isArray(parsed) ? parsed : [parsed];
-  return items.some(
-    (item) =>
-      item !== null &&
-      typeof item === "object" &&
-      HISTORY_RPC_METHODS.has(String((item as { method?: unknown }).method ?? "")),
-  );
+  return items.some((item) => {
+    if (item === null || typeof item !== "object") return false;
+    const rec = item as { method?: unknown; params?: unknown };
+    const method = String(rec.method ?? "");
+    if (HISTORY_RPC_METHODS.has(method)) return true;
+    if (method === "getSignatureStatuses" && Array.isArray(rec.params)) {
+      const opts = rec.params[1];
+      return (
+        opts !== null &&
+        typeof opts === "object" &&
+        (opts as { searchTransactionHistory?: unknown }).searchTransactionHistory === true
+      );
+    }
+    return false;
+  });
 }
 
 function timeoutFetch(timeoutMs: number, fetchImpl: typeof fetch = fetch): typeof fetch {

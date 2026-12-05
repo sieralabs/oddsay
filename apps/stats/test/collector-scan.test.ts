@@ -54,19 +54,20 @@ test("unresolved markets with only a pre-endTs scan are not retired or throttled
   );
 });
 
-test("stale unresolved markets older than 6h scanned at or after endTs are skipped", () => {
-  const endTs1 = NOW - (STALE_UNRESOLVED_SECS + 1);
+test("stale unresolved markets older than 6h get a catch-up scan unless already scanned at or past the 6h cutoff", () => {
+  const endTs = NOW - 86400;
+  // Scanned 1h after close (< 6h cutoff) and now >1h since that scan: run catch-up scan.
   assert.equal(
-    shouldScanMarket({ resolved: false, endTs: endTs1 }, false, false, NOW, {
-      lastScannedAtSec: endTs1,
+    shouldScanMarket({ resolved: false, endTs }, false, false, NOW, {
+      lastScannedAtSec: endTs + 3600,
       resolvedAtLastScan: false,
     }),
-    false,
+    true,
   );
-  const endTs2 = NOW - 86400;
+  // Scanned cleanly at or after endTs + 6h: retired permanently.
   assert.equal(
-    shouldScanMarket({ resolved: false, endTs: endTs2 }, true, false, NOW, {
-      lastScannedAtSec: endTs2 + 3600,
+    shouldScanMarket({ resolved: false, endTs }, false, false, NOW, {
+      lastScannedAtSec: endTs + STALE_UNRESOLVED_SECS,
       resolvedAtLastScan: false,
     }),
     false,

@@ -4,11 +4,10 @@
  * pending an availability retry, rescanning it every cycle is pure RPC burn.
  *
  * Stale unresolved markets (>6h past endTs) are retired only after completing
- * a clean scan at or after endTs (`lastScannedAtSec >= market.endTs`), so an
- * interruption before close can never skip post-close transactions. If
- * `market.resolved` later transitions from false to true (observed by
- * fetchAllMarkets), the hourly throttle is bypassed immediately to capture the
- * resolution and claim.
+ * a clean catch-up scan at or after the 6h cutoff (`endTs + STALE_UNRESOLVED_SECS`),
+ * so downtime or post-close activity before 6h can never strand transactions.
+ * If `market.resolved` later transitions from false to true, throttling is
+ * bypassed immediately to capture the resolution and claim.
  *
  * Kept dependency-free so the policy is unit-testable without RPC config.
  */
@@ -42,10 +41,10 @@ export function shouldScanMarket(
   // Resolution observed after the last scan must bypass throttling/retirement immediately.
   if (market.resolved === true && history?.resolvedAtLastScan === false) return true;
 
-  if (market.resolved !== true) {
-    // Only consider retiring/throttling once a clean scan completed at or after endTs.
-    if (lastScannedAtSec < market.endTs) return true;
-    if (ageSec > STALE_UNRESOLVED_SECS) return false;
+  if (market.resolved !== true && ageSec > STALE_UNRESOLVED_SECS) {
+    // Require a catch-up scan at or past the 6h cutoff before retiring permanently.
+    if (lastScannedAtSec >= market.endTs + STALE_UNRESOLVED_SECS) return false;
+    return nowSec - lastScannedAtSec >= STALE_POLL_INTERVAL_SECS || lastScannedAtSec < market.endTs;
   }
 
   return nowSec - lastScannedAtSec >= STALE_POLL_INTERVAL_SECS;

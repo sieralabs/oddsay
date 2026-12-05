@@ -9,6 +9,19 @@ const ORBIT_HEADERS = { "x-api-key": "secret-orbit" };
 test("bodyNeedsHistoryRpc identifies archival methods and batches", () => {
   assert.equal(bodyNeedsHistoryRpc(JSON.stringify({ method: "getAccountInfo" })), false);
   assert.equal(bodyNeedsHistoryRpc(JSON.stringify({ method: "sendTransaction" })), false);
+  assert.equal(
+    bodyNeedsHistoryRpc(JSON.stringify({ method: "getSignatureStatuses", params: [["sig"]] })),
+    false,
+  );
+  assert.equal(
+    bodyNeedsHistoryRpc(
+      JSON.stringify({
+        method: "getSignatureStatuses",
+        params: [["sig"], { searchTransactionHistory: true }],
+      }),
+    ),
+    true,
+  );
   assert.equal(bodyNeedsHistoryRpc(JSON.stringify({ method: "getSignaturesForAddress" })), true);
   assert.equal(bodyNeedsHistoryRpc(JSON.stringify({ method: "getBlock" })), true);
   assert.equal(

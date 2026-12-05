@@ -57,6 +57,8 @@ const TX_FETCH_CONCURRENCY = 4;
 
 interface CacheShape {
   savedAt: string;
+  /** ISO timestamp of the most recent completed sync cycle, or null if none succeeded yet. */
+  lastSyncAt?: string | null;
   /**
    * Redacted RPC URL the cache was written with. Abandoned signatures are
    * only skipped while the endpoint stays the same (see loadCache).
@@ -140,7 +142,8 @@ class StatsCollector {
   private lastSyncAt: Date | null = null;
   private syncError: string | null = null;
   private proofIndex: ProofIndex | null = null;
-  private persistQueued = false;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private persistInflight: Promise<void> = Promise.resolve();
   private persistSerial = 0;
 
   constructor() {
@@ -308,6 +311,7 @@ class StatsCollector {
     for (const pda of pdas) {
       this.scanIncomplete.add(pda);
     }
+    await this.persistNow();
     const sigLists = await mapWithConcurrency(pdas, 3, async (pda) => {
       // Incremental fetch: only signatures newer than the newest one already
       // processed. `until` is exclusive, so the cursor itself is never
@@ -875,52 +879,71 @@ class StatsCollector {
       this.liquidity = raw.liquidity ?? [];
       this.resolves = new Map(raw.resolves ?? []);
       this.claims = new Map(raw.claims ?? []);
-      this.lastSyncAt = raw.savedAt ? new Date(raw.savedAt) : null;
-      this.syncedOnce = true; // stale snapshot is served while the first refresh runs
+      const syncTs = raw.lastSyncAt === undefined ? raw.savedAt : raw.lastSyncAt;
+      this.lastSyncAt = syncTs ? new Date(syncTs) : null;
+      this.syncedOnce = this.lastSyncAt !== null; // only mark synced when a prior sync actually succeeded
     } catch {
       // No cache yet - first sync builds it.
     }
   }
 
-  private async persist(): Promise<void> {
-    if (this.persistQueued) return;
-    this.persistQueued = true;
-    setTimeout(() => {
-      this.persistQueued = false;
-      const payload: CacheShape = {
-        savedAt: new Date().toISOString(),
-        rpcUrl: redactRpcSecrets(RPC_URL),
-        apiKeyFingerprint: heliusKeyFingerprint() ?? undefined,
-        markets: [...this.markets.values()],
-        // Persist only genuinely indexed signatures as processed; abandoned
-        // ones are stored separately so a future cutover can retry them.
-        processed: [...this.processed.entries()].map(([pda, set]) => {
-          const market = this.abandoned.get(pda);
-          return [pda, market ? [...set].filter((sig) => !market.has(sig)) : [...set]];
-        }),
-        abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
-        unavailable: [...this.unavailable.entries()],
-        scanIncomplete: [...this.scanIncomplete],
-        lastScanState: [...this.lastScanState.entries()].filter(
-          ([pda]) => this.markets.get(pda)?.excludedPair !== true && !this.scanIncomplete.has(pda),
-        ),
-        newestProcessed: [...this.newestProcessed.entries()],
-        swaps: [...this.swaps],
-        liquidity: [...this.liquidity],
-        resolves: [...this.resolves.entries()],
-        claims: [...this.claims.entries()],
-      };
-      void (async () => {
-        try {
-          await mkdir(this.cacheDir, { recursive: true });
-          const file = path.join(this.cacheDir, CACHE_FILENAME);
-          const temporary = `${file}.${process.pid}.${(this.persistSerial += 1)}.tmp`;
-          await writeFile(temporary, JSON.stringify(payload), "utf8");
-          await rename(temporary, file);
-        } catch {
-          // Cache write failures are non-fatal; the next cycle retries.
-        }
-      })();
+  private buildCachePayload(): CacheShape {
+    return {
+      savedAt: new Date().toISOString(),
+      lastSyncAt: this.lastSyncAt ? this.lastSyncAt.toISOString() : null,
+      rpcUrl: redactRpcSecrets(RPC_URL),
+      apiKeyFingerprint: heliusKeyFingerprint() ?? undefined,
+      markets: [...this.markets.values()],
+      // Persist only genuinely indexed signatures as processed; abandoned
+      // ones are stored separately so a future cutover can retry them.
+      processed: [...this.processed.entries()].map(([pda, set]) => {
+        const market = this.abandoned.get(pda);
+        return [pda, market ? [...set].filter((sig) => !market.has(sig)) : [...set]];
+      }),
+      abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
+      unavailable: [...this.unavailable.entries()],
+      scanIncomplete: [...this.scanIncomplete],
+      lastScanState: [...this.lastScanState.entries()].filter(
+        ([pda]) => this.markets.get(pda)?.excludedPair !== true && !this.scanIncomplete.has(pda),
+      ),
+      newestProcessed: [...this.newestProcessed.entries()],
+      swaps: [...this.swaps],
+      liquidity: [...this.liquidity],
+      resolves: [...this.resolves.entries()],
+      claims: [...this.claims.entries()],
+    };
+  }
+
+  private async writeCacheNow(): Promise<void> {
+    const payload = this.buildCachePayload();
+    const run = async () => {
+      try {
+        await mkdir(this.cacheDir, { recursive: true });
+        const file = path.join(this.cacheDir, CACHE_FILENAME);
+        const temporary = `${file}.${process.pid}.${(this.persistSerial += 1)}.tmp`;
+        await writeFile(temporary, JSON.stringify(payload), "utf8");
+        await rename(temporary, file);
+      } catch {
+        // Cache write failures are non-fatal; the next cycle retries.
+      }
+    };
+    this.persistInflight = this.persistInflight.then(run, run);
+    await this.persistInflight;
+  }
+
+  private async persistNow(): Promise<void> {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    await this.writeCacheNow();
+  }
+
+  private persist(): void {
+    if (this.persistTimer) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      void this.writeCacheNow();
     }, 500);
   }
 }
