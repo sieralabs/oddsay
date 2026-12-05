@@ -1,4 +1,4 @@
-<video src="apps/trade-ui/public/demo/oddsay-demo-en.mp4" controls></video>
+https://github.com/user-attachments/assets/818b6e5f-85f6-4715-9bc8-296b568aeb0e
 
 # ODDSAY
 
