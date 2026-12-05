@@ -18,7 +18,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 const offline = spawnSync(
   process.execPath,
-  ["--import", "./ts-resolve.mjs", "--test", "offline.test.mjs"],
+  ["--import", "./ts-resolve.mjs", "--test", "offline.test.mjs", "server-rpc.test.mjs"],
   {
     cwd: here,
     stdio: "inherit",

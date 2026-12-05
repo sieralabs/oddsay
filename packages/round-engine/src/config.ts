@@ -64,69 +64,163 @@ function orbitflareApiKey(): string | undefined {
   return key ? key : undefined;
 }
 
-function timeoutFetch(timeoutMs: number): typeof fetch {
+const HISTORY_RPC_METHODS = new Set([
+  "getSignaturesForAddress",
+  "getTransaction",
+  "getParsedTransaction",
+  "getBlock",
+  "getParsedBlock",
+  "getTransactionsForAddress",
+]);
+
+/**
+ * True when a JSON-RPC payload contains an archival/block method that
+ * OrbitFlare devnet does not serve (-32011) and must hit Helius first.
+ */
+export function bodyNeedsHistoryRpc(body: unknown): boolean {
+  let raw: string;
+  if (typeof body === "string") {
+    raw = body;
+  } else if (body instanceof Uint8Array) {
+    raw = new TextDecoder().decode(body);
+  } else if (body instanceof ArrayBuffer) {
+    raw = new TextDecoder().decode(new Uint8Array(body));
+  } else {
+    return false;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  return items.some(
+    (item) =>
+      item !== null &&
+      typeof item === "object" &&
+      HISTORY_RPC_METHODS.has(String((item as { method?: unknown }).method ?? "")),
+  );
+}
+
+function timeoutFetch(timeoutMs: number, fetchImpl: typeof fetch = fetch): typeof fetch {
   return async (input, init) => {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signals = init?.signal ? [init.signal, timeoutSignal] : [timeoutSignal];
     const signal = AbortSignal.any(signals);
-    return fetch(input, { ...init, signal, redirect: "manual" });
+    return fetchImpl(input, { ...init, signal, redirect: "manual" });
   };
 }
 
+async function isUnsupportedRpcResponse(response: Response): Promise<boolean> {
+  try {
+    const body = (await response.clone().json()) as { error?: { code?: unknown } } | unknown[];
+    const items = Array.isArray(body) ? body : [body];
+    return items.some(
+      (item) =>
+        item !== null &&
+        typeof item === "object" &&
+        (item as { error?: { code?: unknown } }).error?.code === -32011,
+    );
+  } catch {
+    return false;
+  }
+}
+
+function buildTargetHeaders(
+  incoming: RequestInit["headers"] | undefined,
+  extra: Record<string, string>,
+  stripOrbitflareKey: boolean,
+): Headers {
+  const headers = new Headers(incoming);
+  if (stripOrbitflareKey) headers.delete("x-api-key");
+  for (const [k, v] of Object.entries(extra)) {
+    headers.set(k, v);
+  }
+  if (!headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
+  return headers;
+}
+
+export interface RoutedRpcFetchOptions {
+  heliusUrl: string;
+  orbitflareUrl: string;
+  orbitflareHeaders: Record<string, string>;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
 /**
- * Fetch wrapper that falls back to OrbitFlare when the primary RPC answers
- * 429 (rate-limited) or 5xx, or the request fails at the network level.
- * The fallback receives the identical JSON-RPC body; only the URL and the
- * auth header differ (Helius carries its key in the URL query string,
- * OrbitFlare in the x-api-key header). Any other primary response is
- * returned as-is, so a fallback never masks a real client error.
+ * Routes non-history RPC calls (getAccountInfo, getLatestBlockhash,
+ * getSignatureStatuses, simulateTransaction, sendTransaction, etc.) to
+ * OrbitFlare first to preserve Helius credits, falling back to Helius only on
+ * network/429/5xx/-32011 failures. History/block methods go straight to
+ * Helius with OrbitFlare as emergency fallback.
  */
-function fallbackFetch(fallbackUrl: string, fallbackHeaders: Record<string, string>): typeof fetch {
-  const fetchWithTimeout = timeoutFetch(RPC_TIMEOUT_MS);
-  return async (input, init) => {
+export function createRoutedRpcFetch(options: RoutedRpcFetchOptions): typeof fetch {
+  const {
+    heliusUrl,
+    orbitflareUrl,
+    orbitflareHeaders,
+    timeoutMs = RPC_TIMEOUT_MS,
+    fetchImpl = fetch,
+  } = options;
+  const fetchWithTimeout = timeoutFetch(timeoutMs, fetchImpl);
+
+  return async (_input, init) => {
+    const useHeliusFirst = bodyNeedsHistoryRpc(init?.body);
+    const primary = useHeliusFirst
+      ? { url: heliusUrl, headers: buildTargetHeaders(init?.headers, {}, true) }
+      : {
+          url: orbitflareUrl,
+          headers: buildTargetHeaders(init?.headers, orbitflareHeaders, false),
+        };
+    const fallback = useHeliusFirst
+      ? { url: orbitflareUrl, headers: buildTargetHeaders(init?.headers, orbitflareHeaders, false) }
+      : { url: heliusUrl, headers: buildTargetHeaders(init?.headers, {}, true) };
+
     let primaryResponse: Response | null = null;
     try {
-      primaryResponse = await fetchWithTimeout(input, init);
-    } catch {
-      // Network-level failure: go straight to the fallback.
+      primaryResponse = await fetchWithTimeout(primary.url, { ...init, headers: primary.headers });
+    } catch (err) {
+      if (init?.signal?.aborted) throw err;
     }
-    if (primaryResponse && primaryResponse.status !== 429 && primaryResponse.status < 500) {
+
+    const shouldFallback =
+      primaryResponse === null ||
+      primaryResponse.status === 429 ||
+      primaryResponse.status >= 500 ||
+      (!useHeliusFirst && primaryResponse.ok && (await isUnsupportedRpcResponse(primaryResponse)));
+
+    if (!shouldFallback && primaryResponse) {
       return primaryResponse;
     }
-    const headers: Record<string, string> = {};
-    const incoming = init?.headers;
-    if (incoming instanceof Headers) {
-      incoming.forEach((value, key) => {
-        headers[key] = value;
-      });
-    } else if (incoming) {
-      Object.assign(headers, incoming);
-    }
-    Object.assign(headers, fallbackHeaders, { "content-type": "application/json" });
-    return fetchWithTimeout(fallbackUrl, { ...init, headers, body: init?.body });
+    return fetchWithTimeout(fallback.url, { ...init, headers: fallback.headers });
   };
 }
 
 /**
- * Shared devnet Connection for the keeper: Helius is the primary RPC (it
- * serves the full transaction history the keeper's evidence recovery
- * needs), and OrbitFlare is the automatic fallback when Helius answers
- * 429/5xx or is unreachable. OrbitFlare rejects history methods
- * (getSignaturesForAddress, getTransaction) with -32011, but those call
- * sites already treat a failure as "no evidence found", so falling back
- * keeps the open/settle loop alive instead of stalling the keeper.
- * When ORBITFLARE_API_KEY is unset there is no fallback. Every keeper
- * Connection must come from here.
+ * Shared devnet Connection for the keeper: when ORBITFLARE_API_KEY is set,
+ * non-history calls (account reads, blockhashes, tx submission/confirmation)
+ * route to OrbitFlare first while archival/block methods
+ * (getSignaturesForAddress, getTransaction, getBlock) go straight to Helius,
+ * with mutual fallback on 429/5xx/network failures. When ORBITFLARE_API_KEY is
+ * unset all calls use Helius directly.
  */
 export function createConnection(): Connection {
-  const primaryUrl = heliusRpcUrl();
-  const fallbackKey = orbitflareApiKey();
-  return new Connection(primaryUrl, {
+  const heliusUrl = heliusRpcUrl();
+  const orbitKey = orbitflareApiKey();
+  return new Connection(heliusUrl, {
     commitment: "confirmed",
     confirmTransactionInitialTimeout: RPC_TIMEOUT_MS,
     httpHeaders: {},
-    fetch: fallbackKey
-      ? fallbackFetch(ORBITFLARE_DEVNET_RPC, { "x-api-key": fallbackKey })
+    fetch: orbitKey
+      ? createRoutedRpcFetch({
+          heliusUrl,
+          orbitflareUrl: ORBITFLARE_DEVNET_RPC,
+          orbitflareHeaders: { "x-api-key": orbitKey },
+        })
       : timeoutFetch(RPC_TIMEOUT_MS),
   });
 }

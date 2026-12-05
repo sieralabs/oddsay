@@ -78,6 +78,8 @@ interface CacheShape {
   unavailable?: Array<[string, number]>;
   /** Markets whose last scan threw partway — must stay retry-eligible. */
   scanIncomplete?: string[];
+  /** Epoch seconds when each market last completed a clean signature scan. */
+  lastScannedAt?: Array<[string, number]>;
   swaps: SwapRecord[];
   liquidity: LpRecord[];
   resolves: Array<[string, ResolveRecord]>;
@@ -120,6 +122,7 @@ class StatsCollector {
   /** Transactions that returned null from getTransaction, by attempt count. */
   private unavailable = new Map<string, number>();
   private scanIncomplete = new Set<string>();
+  private lastScannedAt = new Map<string, number>();
   /**
    * Signatures given up on after MAX_NULL_TX_RETRIES null responses, kept
    * separate from successfully indexed ones so a cutover to a different RPC
@@ -283,6 +286,7 @@ class StatsCollector {
         this.claims.has(pda),
         needsRetry,
         nowSec,
+        { lastScannedAtSec: this.lastScannedAt.get(pda) },
       );
     });
     if (pdas.length === 0) {
@@ -365,10 +369,21 @@ class StatsCollector {
       done.add(signature);
       this.recordTx(pda, signature, tx);
     });
+    const unavailablePdas = new Set<string>();
+    for (const key of this.unavailable.keys()) {
+      const sep = key.indexOf(":");
+      if (sep > 0) unavailablePdas.add(key.slice(0, sep));
+    }
     for (const { pda } of sigLists) {
       this.processed.set(pda, this.processed.get(pda) ?? new Set());
-      if (failedPdas.has(pda)) this.scanIncomplete.add(pda);
-      else this.scanIncomplete.delete(pda);
+      if (failedPdas.has(pda)) {
+        this.scanIncomplete.add(pda);
+      } else {
+        this.scanIncomplete.delete(pda);
+        if (!unavailablePdas.has(pda)) {
+          this.lastScannedAt.set(pda, nowSec);
+        }
+      }
     }
     if (fetchFailures === 0) {
       // Advance the `until` cursor to the newest signature fetched per
@@ -401,6 +416,7 @@ class StatsCollector {
       this.markets.delete(pda);
       this.processed.delete(pda);
       this.newestProcessed.delete(pda);
+      this.lastScannedAt.delete(pda);
       this.abandoned.delete(pda);
       this.resolves.delete(pda);
       this.claims.delete(pda);
@@ -819,6 +835,31 @@ class StatsCollector {
       // restoring them a restart could retire a partially indexed market the
       // moment its claim is recorded, silently dropping the missing swaps.
       this.scanIncomplete = new Set(raw.scanIncomplete ?? []);
+      if (endpointMatches && keyMatches) {
+        if (Array.isArray(raw.lastScannedAt)) {
+          for (const [pda, ts] of raw.lastScannedAt) {
+            if (
+              typeof pda === "string" &&
+              typeof ts === "number" &&
+              Number.isFinite(ts) &&
+              ts > 0
+            ) {
+              this.lastScannedAt.set(pda, ts);
+            }
+          }
+        } else if (raw.savedAt) {
+          // Migrate legacy caches written before lastScannedAt existed: treat
+          // markets with existing indexed history/cursor as scanned at savedAt.
+          const savedAtSec = Math.floor(Date.parse(raw.savedAt) / 1000);
+          if (Number.isFinite(savedAtSec) && savedAtSec > 0) {
+            for (const pda of this.markets.keys()) {
+              if (this.newestProcessed.has(pda) || (this.processed.get(pda)?.size ?? 0) > 0) {
+                this.lastScannedAt.set(pda, savedAtSec);
+              }
+            }
+          }
+        }
+      }
       this.swaps = raw.swaps ?? [];
       this.liquidity = raw.liquidity ?? [];
       this.resolves = new Map(raw.resolves ?? []);
@@ -849,6 +890,7 @@ class StatsCollector {
         abandoned: [...this.abandoned.entries()].map(([pda, market]) => [pda, [...market]]),
         unavailable: [...this.unavailable.entries()],
         scanIncomplete: [...this.scanIncomplete],
+        lastScannedAt: [...this.lastScannedAt.entries()],
         newestProcessed: [...this.newestProcessed.entries()],
         swaps: [...this.swaps],
         liquidity: [...this.liquidity],
