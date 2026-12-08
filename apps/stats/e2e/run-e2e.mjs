@@ -41,14 +41,14 @@ const PAGE_BUDGET_MS = 3000;
 // override the configuration contract requires.
 // Mirror the server and the verifier: load apps/stats/.env.local first, so an
 // operator-configured Helius key there is honored before the keyless fallback.
-// In CI, run the full devnet Helius backfill E2E only on pushes to `main`
+// In GitHub Actions, run the full devnet Helius backfill E2E only on pushes to `main`
 // (or when ODDSAY_STATS_E2E=1 is explicitly set) instead of every PR push.
-const inCi = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true";
+const inGithubActions = process.env.GITHUB_ACTIONS === "true";
 const isMainPush =
   process.env.GITHUB_EVENT_NAME === "push" && process.env.GITHUB_REF === "refs/heads/main";
-if (inCi && !isMainPush && process.env.ODDSAY_STATS_E2E !== "1") {
+if (inGithubActions && !isMainPush && process.env.ODDSAY_STATS_E2E !== "1") {
   console.log(
-    "[e2e] skipping live devnet stats E2E on non-main CI event (runs on main pushes or with ODDSAY_STATS_E2E=1)",
+    "[e2e] skipping live devnet stats E2E on non-main GitHub Actions event (runs on main pushes or with ODDSAY_STATS_E2E=1)",
   );
   process.exit(0);
 }
