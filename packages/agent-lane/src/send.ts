@@ -23,7 +23,13 @@ import {
 import { PmAmmClient, PROTOCOL_DAO, randomU48, type Side, type SwapDirection } from "@pm-amm/sdk";
 
 import { sleep } from "./util";
-import { samePublicKey, toLegacyPublicKey, toV3Instruction, toV3PublicKey } from "./web3-v3";
+import {
+  samePublicKey,
+  stringifyRpcValue,
+  toLegacyPublicKey,
+  toV3Instruction,
+  toV3PublicKey,
+} from "./web3-v3";
 
 /** Compute budgets mirroring the sdk's send.* wrappers. */
 export const CU = { DEFAULT: 400_000, HEAVY: 1_400_000 } as const;
@@ -52,7 +58,7 @@ export async function confirmHttp(
   for (;;) {
     const statuses = await conn.getSignatureStatuses([signature]);
     const st = statuses.value[0];
-    if (st?.err) throw new Error(`transaction failed: ${JSON.stringify(st.err)}`);
+    if (st?.err) throw new Error(`transaction failed: ${stringifyRpcValue(st.err)}`);
     if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") return;
     if (lastValidBlockHeight !== undefined) {
       const height = Number(await conn.getBlockHeight("confirmed").catch(() => 0));
@@ -65,7 +71,7 @@ export async function confirmHttp(
         // still-null status is genuinely never-landed.
         const recheck = await conn.getSignatureStatuses([signature]).catch(() => null);
         const st2 = recheck?.value[0];
-        if (st2?.err) throw new Error(`transaction failed: ${JSON.stringify(st2.err)}`);
+        if (st2?.err) throw new Error(`transaction failed: ${stringifyRpcValue(st2.err)}`);
         if (st2?.confirmationStatus === "confirmed" || st2?.confirmationStatus === "finalized") {
           return;
         }

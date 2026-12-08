@@ -286,7 +286,7 @@ async function completeSwap(
   const direction = pending.side === "UP" ? "usdcToYes" : "usdcToNo";
   const usdcAfter = await mintBalance(conn, USDC_MINT, wallet.publicKey);
   const tokensAfter = await mintBalance(conn, new PublicKey(pending.mint), wallet.publicKey);
-  const solAfter = await conn.getBalance(wallet.publicKey);
+  const solAfter = Number(await conn.getBalance(wallet.publicKey));
   const received = tokensAfter - pending.tokensBefore;
   assert(
     received >= pending.minOutMicro,
@@ -316,7 +316,7 @@ async function completeSwap(
     usdcBefore: round6(pending.usdcBefore / 1e6),
     usdcAfter: round6(usdcAfter / 1e6),
     solBefore: pending.solBefore,
-    solAfter: Number(solAfter),
+    solAfter,
     tokensBefore: pending.tokensBefore,
     tokensAfter,
     priceBefore: pending.priceBefore,

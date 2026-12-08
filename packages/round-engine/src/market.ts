@@ -37,7 +37,13 @@ import {
   LegacyVersionedTransaction,
   type LegacyTransaction,
 } from "@oddsay/web3-legacy";
-import { samePublicKey, toLegacyPublicKey, toV3Instruction, toV3PublicKey } from "./web3-v3";
+import {
+  samePublicKey,
+  stringifyRpcValue,
+  toLegacyPublicKey,
+  toV3Instruction,
+  toV3PublicKey,
+} from "./web3-v3";
 
 type SplToken = typeof import("@solana/spl-token", { with: { "resolution-mode": "import" } });
 let splTokenModule: SplToken | null = null;
@@ -958,7 +964,7 @@ export class MarketOps {
       const statuses = await this.connection.getSignatureStatuses([signature]);
       const st = statuses.value[0];
       if (st?.err) {
-        throw new Error(`tracked transaction failed: ${JSON.stringify(st.err)}`);
+        throw new Error(`tracked transaction failed: ${stringifyRpcValue(st.err)}`);
       }
       if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") {
         return signature;

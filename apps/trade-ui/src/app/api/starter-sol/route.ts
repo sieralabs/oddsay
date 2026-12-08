@@ -22,6 +22,7 @@ import {
 import bs58 from "bs58";
 import { readFileSync } from "node:fs";
 import { redactSecrets, serverRpcTarget } from "@/lib/server-rpc";
+import { stringifyRpcValue } from "@/lib/web3-v3";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -310,7 +311,7 @@ export async function POST(req: Request) {
       const statuses = await connection.getSignatureStatuses([signature]);
       const st = statuses.value[0];
       if (st?.err) {
-        throw new Error(`transfer failed: ${JSON.stringify(st.err)}`);
+        throw new Error(`transfer failed: ${stringifyRpcValue(st.err)}`);
       }
       if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") {
         confirmed = true;

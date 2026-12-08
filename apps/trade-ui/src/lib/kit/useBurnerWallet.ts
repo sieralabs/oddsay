@@ -13,7 +13,9 @@
  * DEVNET ONLY: see burner.ts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Connection, Keypair } from "@solana/web3.js";
+import { Connection } from "@solana/web3.js";
+import type { LegacyKeypair } from "@oddsay/web3-legacy";
+import { toV3PublicKey } from "../web3-v3";
 import type { PmAmmClient } from "@pm-amm/sdk";
 import {
   type ArchivedBurner,
@@ -53,12 +55,12 @@ export function useBurnerWallet(
       }),
     [rpc],
   );
-  const [keypair, setKeypair] = useState<Keypair | null>(null);
+  const [keypair, setKeypair] = useState<LegacyKeypair | null>(null);
   const [archivedKeys, setArchivedKeys] = useState<ArchivedBurner[]>([]);
   const [balances, setBalances] = useState<Balances | null>(null);
   const [status, setStatus] = useState<BurnerStatus>("loading");
   const [error, setError] = useState<string | null>(null);
-  const keypairRef = useRef<Keypair | null>(null);
+  const keypairRef = useRef<LegacyKeypair | null>(null);
   const onSignedRef = useRef(onSigned);
   const refreshSeq = useRef(0);
   const statusRef = useRef<BurnerStatus>("loading");
@@ -133,7 +135,7 @@ export function useBurnerWallet(
     const seq = ++refreshSeq.current;
     setStatusSafe("funding");
     setBalances(null);
-    ensureFunded(connection, wallet.publicKey)
+    ensureFunded(connection, toV3PublicKey(wallet.publicKey))
       .then(({ balances, fund }) => {
         if (cancelled || seq !== refreshSeq.current || keypairRef.current !== wallet) return;
         setBalances(balances);
@@ -162,7 +164,7 @@ export function useBurnerWallet(
     const wallet = keypair;
     const seq = ++refreshSeq.current;
     try {
-      const next = await getBalances(connection, wallet.publicKey);
+      const next = await getBalances(connection, toV3PublicKey(wallet.publicKey));
       if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
       setBalances(next);
       if (next.sol > 0 && next.usdc > 0) {
@@ -194,7 +196,10 @@ export function useBurnerWallet(
     const seq = ++refreshSeq.current;
     setStatusSafe("funding");
     try {
-      const { balances: next, fund } = await ensureFunded(connection, wallet.publicKey);
+      const { balances: next, fund } = await ensureFunded(
+        connection,
+        toV3PublicKey(wallet.publicKey),
+      );
       if (seq !== refreshSeq.current || keypairRef.current !== wallet) return false;
       setBalances(next);
       const empty = next.sol === 0 || next.usdc === 0;
@@ -230,8 +235,8 @@ export function useBurnerWallet(
     const seq = ++refreshSeq.current;
     setStatusSafe("funding");
     try {
-      const res = await requestDevnetSol(connection, wallet.publicKey);
-      const next = await getBalances(connection, wallet.publicKey);
+      const res = await requestDevnetSol(connection, toV3PublicKey(wallet.publicKey));
+      const next = await getBalances(connection, toV3PublicKey(wallet.publicKey));
       if (seq !== refreshSeq.current || keypairRef.current !== wallet) {
         return { ok: false, message: "Wallet changed before airdrop completed." };
       }
@@ -259,7 +264,7 @@ export function useBurnerWallet(
     }
   }, [connection, keypair, setStatusSafe]);
 
-  const publicKey = useMemo(() => keypair?.publicKey ?? null, [keypair]);
+  const publicKey = useMemo(() => (keypair ? toV3PublicKey(keypair.publicKey) : null), [keypair]);
 
   return {
     publicKey,

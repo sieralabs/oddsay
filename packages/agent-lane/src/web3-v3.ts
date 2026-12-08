@@ -33,3 +33,13 @@ export function toV3Instruction(instruction: LegacyTransactionInstruction): Tran
     data: instruction.data,
   });
 }
+export function stringifyRpcValue(value: unknown): string {
+  return (
+    JSON.stringify(value, (_key, item) => {
+      if (typeof item !== "bigint") return item;
+      return item <= BigInt(Number.MAX_SAFE_INTEGER) && item >= BigInt(-Number.MAX_SAFE_INTEGER)
+        ? Number(item)
+        : item.toString();
+    }) ?? "undefined"
+  );
+}

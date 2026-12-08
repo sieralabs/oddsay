@@ -22,7 +22,7 @@ import {
 import { join } from "node:path";
 import { Connection, PublicKey } from "@solana/web3.js";
 import type { PmAmmClient } from "@pm-amm/sdk";
-import { toLegacyPublicKey } from "./web3-v3";
+import { stringifyRpcValue, toLegacyPublicKey } from "./web3-v3";
 
 import { sha256Hex, canonicalJson, writeCanonical } from "./canonical";
 import { featuresAt, buildSamples, lastClosedIndex, MIN_CANDLES } from "./model/features";
@@ -267,7 +267,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
           log(`${st.agent} round ${st.roundId}: submitted swap reconciled as TRADED`);
         } else if (status?.err) {
           st.decision = "skipped";
-          st.reason = `reconciled: transaction failed ${JSON.stringify(status.err).slice(0, 80)}`;
+          st.reason = `reconciled: transaction failed ${stringifyRpcValue(status.err).slice(0, 80)}`;
           writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
           continue;
         } else {

@@ -33,11 +33,12 @@ import {
   loadKeypair,
   enabledPairs,
 } from "./config";
+import { stringifyRpcValue } from "./web3-v3";
 
 async function readOnlyOps(): Promise<MarketOps> {
   // A random key is never used to sign; it only satisfies the MarketOps shape
   // while readOnlyClient performs public RPC reads.
-  return new MarketOps(await Keypair.generate(), createConnection());
+  return new MarketOps(await Keypair.generate());
 }
 
 function sameKey(a: { toBase58(): string } | undefined, b: { toBase58(): string }): boolean {
@@ -177,7 +178,7 @@ async function reconcileManualTradesOnce(
       recoveredConfirmed.push(intent);
     } else if (tx.state === "failed") {
       intent.status = "failed";
-      store.log(rec, "manual-trade-failed", JSON.stringify(tx.err), intent.signature);
+      store.log(rec, "manual-trade-failed", stringifyRpcValue(tx.err), intent.signature);
     } else {
       intent.status = "expired";
       store.log(
@@ -649,7 +650,6 @@ async function main(): Promise<void> {
 
   const ops = new MarketOps(
     await loadKeypair(flagValue(invocation.flags, "--keypair") ?? KEYPAIR_PATH),
-    createConnection(),
   );
   if (cmd === "balances") {
     await ops.assertSixDecimalCollateral();

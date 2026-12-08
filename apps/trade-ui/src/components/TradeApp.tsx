@@ -2068,7 +2068,7 @@ export default function TradeApp() {
   const runLockedWalletSwitch = useCallback(
     async (
       actionLabel: string,
-      applySwitch: () => void,
+      applySwitch: () => void | Promise<void>,
       options?: { allowPositions?: boolean },
     ): Promise<boolean> => {
       const allowPositions = options?.allowPositions === true;
@@ -2127,7 +2127,7 @@ export default function TradeApp() {
           setResetError(`Cannot ${actionLabel} while active or claimable positions remain.`);
           return false;
         }
-        applySwitch();
+        await applySwitch();
         return true;
       } catch (e) {
         setResetError(`Could not ${actionLabel}: ${e instanceof Error ? e.message : String(e)}`);
@@ -2154,9 +2154,9 @@ export default function TradeApp() {
 
   const resetWallet = useCallback(
     () =>
-      runLockedWalletSwitch("replace the wallet", () => {
+      runLockedWalletSwitch("replace the wallet", async () => {
         switchToBurner();
-        resetBurnerWallet();
+        await resetBurnerWallet();
       }),
     [runLockedWalletSwitch, switchToBurner, resetBurnerWallet],
   );
@@ -2165,9 +2165,9 @@ export default function TradeApp() {
     (address: string) =>
       runLockedWalletSwitch(
         "switch wallets",
-        () => {
+        async () => {
           switchToBurner();
-          restoreBurnerArchived(address);
+          await restoreBurnerArchived(address);
         },
         {
           allowPositions: true,
@@ -2180,9 +2180,9 @@ export default function TradeApp() {
     (secret: string) =>
       runLockedWalletSwitch(
         "import wallet",
-        () => {
+        async () => {
           switchToBurner();
-          importBurnerKey(secret);
+          await importBurnerKey(secret);
         },
         {
           allowPositions: true,

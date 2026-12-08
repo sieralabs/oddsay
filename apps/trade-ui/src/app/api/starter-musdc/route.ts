@@ -12,7 +12,12 @@ import {
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
 import bs58 from "bs58";
-import { toLegacyPublicKey, toV3Instruction, toV3PublicKey } from "@/lib/web3-v3";
+import {
+  stringifyRpcValue,
+  toLegacyPublicKey,
+  toV3Instruction,
+  toV3PublicKey,
+} from "@/lib/web3-v3";
 import { readFileSync } from "node:fs";
 import { redactSecrets, serverRpcTarget } from "@/lib/server-rpc";
 
@@ -166,7 +171,7 @@ export async function POST(req: Request) {
     let confirmed = false;
     while (Date.now() < deadline) {
       const st = (await connection.getSignatureStatuses([signature])).value[0];
-      if (st?.err) throw new Error("transfer failed: " + JSON.stringify(st.err));
+      if (st?.err) throw new Error("transfer failed: " + stringifyRpcValue(st.err));
       if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") {
         confirmed = true;
         break;

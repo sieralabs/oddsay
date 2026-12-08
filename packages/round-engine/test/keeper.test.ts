@@ -19,7 +19,7 @@ import {
   parseSeedRaw,
 } from "../src/config";
 import { signEvidence } from "../src/evidence-attestation";
-import { toLegacyPublicKey } from "../src/web3-v3";
+import { stringifyRpcValue, toLegacyPublicKey } from "../src/web3-v3";
 import { ORACLE_PROOF_TTL_SECS } from "../src/oracle-retry";
 
 function testKeypair(): Keypair {
@@ -1827,6 +1827,13 @@ test("resolve rejects non-integer publish timestamps restored from state", async
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("RPC error serialization preserves nested bigint instruction fields", () => {
+  assert.equal(
+    stringifyRpcValue({ InstructionError: [1n, { Custom: 6007n }] }),
+    '{"InstructionError":[1,{"Custom":6007}]}',
+  );
 });
 
 test("MarketOps recovers create and seed evidence only from exact program instructions", async () => {
