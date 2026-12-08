@@ -377,9 +377,19 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
       if (!chartMath || chartMath.visible.length === 0) return;
-      const rect = e.currentTarget.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const px = ((e.clientX - rect.left) / rect.width) * W;
+      const svg = e.currentTarget;
+      const ctm = svg.getScreenCTM?.();
+      let px: number;
+      if (ctm) {
+        const pt = svg.createSVGPoint();
+        pt.x = e.clientX;
+        pt.y = e.clientY;
+        px = pt.matrixTransform(ctm.inverse()).x;
+      } else {
+        const rect = svg.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        px = ((e.clientX - rect.left) / rect.width) * W;
+      }
       let bestIdx = 0;
       let bestDist = Infinity;
       for (let i = 0; i < chartMath.visible.length; i++) {
