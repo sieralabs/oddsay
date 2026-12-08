@@ -51,9 +51,11 @@ async function loadSponsorKeypair(): Promise<Keypair | null> {
     }
     return await Keypair.fromSecretKey(bs58.decode(material));
   } catch (error) {
+    // Never log the error message itself: Node quotes the malformed input in
+    // parse errors, which would leak sponsor key bytes into the logs.
     console.error(
       "starter mUSDC sponsor keypair load failed:",
-      error instanceof Error ? error.message : String(error),
+      error instanceof Error ? ((error as NodeJS.ErrnoException).code ?? error.name) : typeof error,
     );
     return null;
   }

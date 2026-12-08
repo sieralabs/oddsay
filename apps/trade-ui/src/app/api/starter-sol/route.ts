@@ -75,9 +75,11 @@ async function loadSponsorKeypair(): Promise<Keypair | null> {
   } catch (error) {
     // An unreadable keypair file or malformed material must never crash the
     // route; it simply means no sponsor is configured.
+    // Never log the error message itself: Node quotes the malformed input in
+    // parse errors, which would leak sponsor key bytes into the logs.
     console.error(
       "starter sol sponsor keypair load failed:",
-      error instanceof Error ? error.message : String(error),
+      error instanceof Error ? ((error as NodeJS.ErrnoException).code ?? error.name) : typeof error,
     );
     return null;
   }
