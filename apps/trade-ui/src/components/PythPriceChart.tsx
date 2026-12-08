@@ -416,7 +416,7 @@ export function PythPriceChart({
   const W = svgWidth;
   const H = 190;
   const PAD_L = 8;
-  const PAD_R = W < 520 ? 58 : 74;
+  const PAD_R = W < 520 ? 70 : 76;
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -766,7 +766,7 @@ export function PythPriceChart({
                       strokeWidth="1"
                     />
                     <text
-                      x={W - PAD_R + 8}
+                      x={W - PAD_R + 6}
                       y={t.y + 3}
                       fill="rgba(161, 173, 184, 0.85)"
                       fontSize="10"
