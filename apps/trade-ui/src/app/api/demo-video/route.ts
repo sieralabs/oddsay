@@ -1,5 +1,5 @@
-import fs from "node:fs";
 import path from "node:path";
+import { open, stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { NextRequest } from "next/server";
 
@@ -7,9 +7,28 @@ export const runtime = "nodejs";
 
 const VIDEO_PATH = path.join(process.cwd(), "public", "demo", "oddsay-demo-en.mp4");
 
-function openStreamResponse(start: number, end: number, fileSize: number, status: 200 | 206) {
+async function videoFileSize(): Promise<number | null> {
+  try {
+    return (await stat(VIDEO_PATH)).size;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function openStreamResponse(start: number, end: number, fileSize: number, status: 200 | 206) {
   const chunkSize = end - start + 1;
-  const nodeStream = fs.createReadStream(VIDEO_PATH, { start, end });
+  const file = await open(VIDEO_PATH, "r");
+  const nodeStream = file.createReadStream({ start, end });
+  let fileClosed = false;
+  const closeFile = () => {
+    if (!fileClosed) {
+      fileClosed = true;
+      void file.close().catch(() => {});
+    }
+  };
+  nodeStream.once("close", closeFile);
+  nodeStream.once("error", closeFile);
   const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
 
   const headers: Record<string, string> = {
@@ -25,21 +44,22 @@ function openStreamResponse(start: number, end: number, fileSize: number, status
 }
 
 export async function HEAD() {
-  const stat = fs.statSync(VIDEO_PATH);
+  const fileSize = await videoFileSize();
+  if (fileSize === null) return new Response("Not found", { status: 404 });
   return new Response(null, {
     status: 200,
     headers: {
       "Content-Type": "video/mp4",
       "Accept-Ranges": "bytes",
-      "Content-Length": String(stat.size),
+      "Content-Length": String(fileSize),
       "Cache-Control": "public, max-age=3600",
     },
   });
 }
 
 export async function GET(req: NextRequest) {
-  const stat = fs.statSync(VIDEO_PATH);
-  const fileSize = stat.size;
+  const fileSize = await videoFileSize();
+  if (fileSize === null) return new Response("Not found", { status: 404 });
   const rangeHeader = req.headers.get("range");
 
   if (!rangeHeader) {

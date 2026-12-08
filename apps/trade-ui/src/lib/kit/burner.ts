@@ -445,6 +445,14 @@ async function requestStarterSol(owner: PublicKey): Promise<FundResult | "unavai
   }
 }
 
+function transportHttpStatusCode(error: unknown): number | null {
+  if (typeof error !== "object" || error === null || !("context" in error)) return null;
+  const context = (error as { context?: unknown }).context;
+  if (typeof context !== "object" || context === null) return null;
+  const statusCode = (context as { statusCode?: unknown }).statusCode;
+  return typeof statusCode === "number" ? statusCode : null;
+}
+
 /** Ask Solana public devnet RPC directly for gas SOL when pm-AMM faucet reserve is dry. */
 export async function requestDevnetSol(
   connection: Connection,
@@ -460,7 +468,11 @@ export async function requestDevnetSol(
     return { funded: true, signature: sig, usdc: 0, sol: solAmount };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    const unavailable = /429|410|closed|airdrop|limit|too many/i.test(msg);
+    const statusCode = transportHttpStatusCode(e);
+    const unavailable =
+      statusCode === 410 ||
+      statusCode === 429 ||
+      /429|410|closed|airdrop|limit|too many/i.test(msg);
     return {
       funded: false,
       reason: unavailable

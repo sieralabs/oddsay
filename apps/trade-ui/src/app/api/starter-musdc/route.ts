@@ -18,7 +18,7 @@ import {
   toV3Instruction,
   toV3PublicKey,
 } from "@/lib/web3-v3";
-import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { redactSecrets, serverRpcTarget } from "@/lib/server-rpc";
 
 export const dynamic = "force-dynamic";
@@ -44,13 +44,17 @@ async function loadSponsorKeypair(): Promise<Keypair | null> {
   try {
     const inline = process.env.ODDSAY_STARTER_SOL_KEYPAIR?.trim();
     const path = process.env.ODDSAY_STARTER_SOL_KEYPAIR_PATH?.trim();
-    const material = inline || (path ? readFileSync(path, "utf8").trim() : "");
+    const material = inline || (path ? (await readFile(path, "utf8")).trim() : "");
     if (!material) return null;
     if (material.startsWith("[")) {
       return await Keypair.fromSecretKey(Uint8Array.from(JSON.parse(material) as number[]));
     }
     return await Keypair.fromSecretKey(bs58.decode(material));
-  } catch {
+  } catch (error) {
+    console.error(
+      "starter mUSDC sponsor keypair load failed:",
+      error instanceof Error ? error.message : String(error),
+    );
     return null;
   }
 }
