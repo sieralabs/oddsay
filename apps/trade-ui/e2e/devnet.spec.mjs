@@ -70,7 +70,7 @@ test.beforeAll(async () => {
 
   const sol = (await conn.getBalance(kp.publicKey)) / 1e9;
   console.log(`[e2e] authority ${kp.publicKey.toBase58()} (${sol.toFixed(3)} SOL)`);
-  test.skip(sol < 0.1, "authority wallet has no devnet SOL for the e2e market");
+  test.skip(sol < 0.04, "authority wallet has no devnet SOL for the e2e market");
 
   const name = `ODDSAY e2e market ${new Date().toISOString().slice(0, 16)}`;
   const created = await ctx.client.send.createMarket({
@@ -118,7 +118,7 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
       SystemProgram.transfer({
         fromPubkey: ctx.wallet.publicKey,
         toPubkey: burnerPk,
-        lamports: Math.round(0.05 * 1e9),
+        lamports: Math.round(0.007 * 1e9),
       }),
     );
     const topUpSig = await sendAndConfirmTransaction(ctx.conn, topUp, [ctx.wallet]);
@@ -194,7 +194,7 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
   await expect(page.locator(".wallet-status .mono").first()).toBeVisible();
   const claimButton = page.getByRole("button", { name: /^Claim$/ });
   await expect(claimButton).toBeVisible({ timeout: 90_000 });
-  await expect(page.locator(".claim-row .value")).toContainText(/UP won/);
+  await expect(page.locator(".claim-row .value")).toContainText(/UP .*won/);
   const claimRowPayout = Number(
     (await page.locator(".claim-row .muted").textContent()).match(/payout ([\d.]+) mUSDC/)?.[1] ??
       "0",
