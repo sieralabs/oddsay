@@ -23,15 +23,7 @@ import {
   PublicKey,
 } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { PmAmmClient } from "@pm-amm/sdk";
-import {
-  formatFailedSubmission,
-  formatTransactionErrorMessage,
-  isConfirmedOnChainFailure,
-  isPreflightRejection,
-  mapTransactionAnchorError,
-  resolveConfirmedTransactionFailure,
-} from "@/lib/tx-error";
+import { PmAmmClient, mapAnchorError } from "@pm-amm/sdk";
 import bs58 from "bs58";
 import { round6, TICKET_PAYOUT_MUSDC } from "@oddsay/perp-shield";
 import { isWalletStored, type SignedTransactionInfo } from "@/lib/kit/burner";
@@ -125,6 +117,39 @@ type HistoryScanResult =
   | { outcome: "matched"; signature: string }
   | { outcome: "incomplete"; reason: string }
   | { outcome: "absent" };
+
+function isPreflightRejection(err: unknown, mapped: ReturnType<typeof mapAnchorError>): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return (
+    /simulation failed/i.test(message) &&
+    (mapped !== null || /custom program error|InstructionError/i.test(message))
+  );
+}
+
+function formatFailedSubmission(params: {
+  err: unknown;
+  mapped: ReturnType<typeof mapAnchorError>;
+  fallbackLabel: string;
+  postBalanceMsg: string;
+  sendReturned: boolean;
+  needsRecovery: boolean;
+  effectiveSig: string | null;
+}): string {
+  const { err, mapped, fallbackLabel, postBalanceMsg, sendReturned, needsRecovery, effectiveSig } =
+    params;
+  const reason = mapped
+    ? `${mapped.name}: ${mapped.msg ?? fallbackLabel}`
+    : err instanceof Error
+      ? err.message
+      : String(err);
+  if (sendReturned && effectiveSig) {
+    return `${reason} Transaction ${effectiveSig} was submitted, ${postBalanceMsg}`;
+  }
+  if (needsRecovery && effectiveSig) {
+    return `${reason} Signed transaction ${effectiveSig} did not return confirmation; its outcome is unknown and trading stays locked until verified.`;
+  }
+  return reason;
+}
 
 function isCustomMarketConsentValid(
   round: RoundView,
@@ -1615,25 +1640,12 @@ export default function TradeApp() {
         const captured = activeIntentRef.current;
         const effectiveSig = signature ?? captured?.signature ?? null;
         const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
-        let mapped = mapTransactionAnchorError(e);
-        let displayErr: unknown = e;
-        const preflight = !sendReturned && isPreflightRejection(e, mapped);
-        let confirmedFailure = !sendReturned && isConfirmedOnChainFailure(e);
-        if (signedOrBroadcast && !sendReturned && !preflight && !confirmedFailure && effectiveSig) {
-          const verified = await resolveConfirmedTransactionFailure(connection, effectiveSig, e);
-          confirmedFailure = verified.confirmedFailure;
-          if (verified.mapped) mapped = verified.mapped;
-          if (verified.confirmedFailure) displayErr = verified.displayErr;
-        }
+        const mapped = mapAnchorError(e);
         const needsRecovery =
-          signedOrBroadcast && (sendReturned || (!preflight && !confirmedFailure));
+          signedOrBroadcast && (sendReturned || !isPreflightRejection(e, mapped));
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
-              // ID-scoped clear: only removes the record with this
-              // recoveryId, so the new wallet's distinct record is
-              // preserved. Keep it unguarded so a stale record from the
-              // previous wallet is always cleaned up after a switch.
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
           } else {
@@ -1642,15 +1654,13 @@ export default function TradeApp() {
               signature: effectiveSig,
             };
             writeUncertainTx(uncertain);
-            if (isCurrentWallet()) {
-              setUncertainTx(uncertain);
-            }
+            setUncertainTx(uncertain);
           }
         }
         if (!isCurrentWallet()) return;
         setActionError(
           formatFailedSubmission({
-            err: displayErr,
+            err: e,
             mapped,
             fallbackLabel: "swap failed",
             postBalanceMsg: "but the post-swap balance snapshot failed.",
@@ -1822,25 +1832,12 @@ export default function TradeApp() {
         const captured = activeIntentRef.current;
         const effectiveSig = signature ?? captured?.signature ?? null;
         const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
-        let mapped = mapTransactionAnchorError(e);
-        let displayErr: unknown = e;
-        const preflight = !sendReturned && isPreflightRejection(e, mapped);
-        let confirmedFailure = !sendReturned && isConfirmedOnChainFailure(e);
-        if (signedOrBroadcast && !sendReturned && !preflight && !confirmedFailure && effectiveSig) {
-          const verified = await resolveConfirmedTransactionFailure(connection, effectiveSig, e);
-          confirmedFailure = verified.confirmedFailure;
-          if (verified.mapped) mapped = verified.mapped;
-          if (verified.confirmedFailure) displayErr = verified.displayErr;
-        }
+        const mapped = mapAnchorError(e);
         const needsRecovery =
-          signedOrBroadcast && (sendReturned || (!preflight && !confirmedFailure));
+          signedOrBroadcast && (sendReturned || !isPreflightRejection(e, mapped));
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
-              // ID-scoped clear: only removes the record with this
-              // recoveryId, so the new wallet's distinct record is
-              // preserved. Keep it unguarded so a stale record from the
-              // previous wallet is always cleaned up after a switch.
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
           } else {
@@ -1849,15 +1846,13 @@ export default function TradeApp() {
               signature: effectiveSig,
             };
             writeUncertainTx(uncertain);
-            if (isCurrentWallet()) {
-              setUncertainTx(uncertain);
-            }
+            setUncertainTx(uncertain);
           }
         }
         if (!isCurrentWallet()) return;
         setClaimError(
           formatFailedSubmission({
-            err: displayErr,
+            err: e,
             mapped,
             fallbackLabel: "claim failed",
             postBalanceMsg: "but the post-claim balance lookup failed.",
@@ -1985,7 +1980,7 @@ export default function TradeApp() {
           }
         } catch (e) {
           setActionError(
-            `Could not verify transaction ${current.signature}: ${formatTransactionErrorMessage(e)}`,
+            `Could not verify transaction ${current.signature}: ${e instanceof Error ? e.message : String(e)}`,
           );
           return;
         }

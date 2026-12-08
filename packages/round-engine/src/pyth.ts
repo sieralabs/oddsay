@@ -200,13 +200,6 @@ export class PythDevnetSource {
 
   private feedId: string;
 
-  /** Return a source bound to another receiver account with the same connection and feed id. */
-  forAccount(account: PublicKey): PythDevnetSource {
-    return account.equals(this.account)
-      ? this
-      : new PythDevnetSource(this.connection, account, this.feedId);
-  }
-
   /** Read the account once; throws if the feed id does not match. */
   async read(): Promise<PythSnapshot> {
     // A stalled RPC must never hang a capture beyond its evidence window: race

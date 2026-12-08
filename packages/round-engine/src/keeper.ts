@@ -52,7 +52,6 @@ import {
   TRADE_MUSDC,
   assetForPair,
   enabledPairs,
-  isApprovedPythAccount,
   feedStaleSecs,
   marketIdFor,
   nextBoundary,
@@ -705,7 +704,7 @@ export class Keeper {
       if (normalizeFeedId(evidence.feedId) !== normalizeFeedId(asset.feedId)) {
         throw new Error(`${label} evidence feed mismatch for round ${rec.roundId}`);
       }
-      if (!isApprovedPythAccount(asset, evidence.account)) {
+      if (evidence.account !== asset.pythAccount.toBase58()) {
         throw new Error(`${label} evidence account mismatch for round ${rec.roundId}`);
       }
       if (!Number.isSafeInteger(evidence.publishTime)) {
@@ -1155,14 +1154,7 @@ export class Keeper {
       if (!evidence) throw new Error(`${label} evidence missing for round ${rec.roundId}`);
       let verified: { signature: string; slot: number } | undefined;
       try {
-        const baseSource = this.pythFor(rec);
-        const asset = assetForPair(pairOf(rec));
-        const verifier =
-          isApprovedPythAccount(asset, evidence.account) &&
-          typeof baseSource.forAccount === "function"
-            ? baseSource.forAccount(new PublicKey(evidence.account))
-            : baseSource;
-        const check = await verifier.verifyEvidenceWriteDetailed(evidence);
+        const check = await this.pythFor(rec).verifyEvidenceWriteDetailed(evidence);
         if (check.state === "inconclusive") {
           throw new OracleWriteProofError(
             `${label} oracle write proof is temporarily inconclusive; historical transaction or block data is unavailable`,
