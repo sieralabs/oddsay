@@ -262,6 +262,20 @@ export function legacyBrowserConnection(connection: Connection) {
   });
 }
 
+async function withDeadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function confirmSignatureHttp(
   connection: Connection,
   signature: string,
@@ -269,12 +283,17 @@ async function confirmSignatureHttp(
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const status = (await connection.getSignatureStatuses([signature])).value[0];
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(`confirmation timed out: ${signature}`);
+    const status = await withDeadline(
+      connection.getSignatureStatuses([signature]).then((result) => result.value[0]),
+      remaining,
+      `confirmation timed out: ${signature}`,
+    );
     if (status?.err) throw new Error(`transaction failed: ${stringifyRpcValue(status.err)}`);
     if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") {
       return;
     }
-    if (Date.now() >= deadline) throw new Error(`confirmation timed out: ${signature}`);
     await new Promise((resolve) => setTimeout(resolve, 700));
   }
 }
@@ -309,6 +328,7 @@ async function requestStarterMusdc(owner: PublicKey): Promise<FundResult> {
 }
 
 export async function fundBurner(connection: Connection, owner: PublicKey): Promise<FundResult> {
+  let acceptedSignature: string | null = null;
   try {
     const res = await fetch(DEVNET.faucetUrl, {
       method: "POST",
@@ -322,12 +342,23 @@ export async function fundBurner(connection: Connection, owner: PublicKey): Prom
       const retry = Number(res.headers.get("Retry-After")) || undefined;
       return { funded: false, reason: body.error ?? `faucet ${res.status}`, retryAfterSecs: retry };
     }
-    await confirmSignatureHttp(connection, body.signature);
-    return { funded: true, signature: body.signature, usdc: body.amount, sol: body.sol ?? 0 };
+    if (typeof body.signature !== "string" || body.signature.length === 0) {
+      return { funded: false, reason: body.error ?? "faucet did not return a signature" };
+    }
+    const signature = body.signature;
+    acceptedSignature = signature;
+    await confirmSignatureHttp(connection, signature);
+    return { funded: true, signature, usdc: body.amount, sol: body.sol ?? 0 };
   } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (acceptedSignature) {
+      return {
+        funded: false,
+        reason: `faucet transfer confirmation is uncertain (${msg}) — the transfer may still confirm; wait a few seconds, then retry funding`,
+      };
+    }
     const fallback = await requestStarterMusdc(owner);
     if (fallback.funded) return fallback;
-    const msg = e instanceof Error ? e.message : String(e);
     return { funded: false, reason: `faucet unreachable (${msg})` };
   }
 }
