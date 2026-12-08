@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { SupportedPair } from "@/lib/pairs";
+import type { TxReceipt } from "@/lib/views";
 
 interface RecentSwap {
   signature: string;
@@ -36,10 +37,12 @@ export default function RoundSessionFeed({
   pair,
   activeMarket,
   walletAddress,
+  receipts = [],
 }: {
   pair: SupportedPair;
   activeMarket: string | null;
   walletAddress: string | null;
+  receipts?: TxReceipt[];
 }) {
   const [swaps, setSwaps] = useState<RecentSwap[]>([]);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -66,10 +69,35 @@ export default function RoundSessionFeed({
       clearInterval(id);
       clearInterval(clk);
     };
-  }, []);
+  }, [receipts.length]);
 
-  const currentRoundSwaps = activeMarket ? swaps.filter((x) => x.marketPda === activeMarket) : [];
-  const pairSwaps = swaps.filter((x) => x.pair === pair);
+  const mergedSwaps = useMemo(() => {
+    const indexedSigs = new Set(swaps.map((s) => s.signature));
+    const localSwaps: RecentSwap[] = [];
+    if (walletAddress) {
+      for (const r of receipts) {
+        if (r.kind !== "swap" || !r.signature || indexedSigs.has(r.signature)) continue;
+        if ((r.pair ?? "SOL/USD") !== pair) continue;
+        if (r.debitMicro === undefined || r.debitMicro <= 0n) continue;
+        localSwaps.push({
+          signature: r.signature,
+          blockTime: Math.floor(r.at / 1000),
+          wallet: walletAddress,
+          marketPda: r.marketPda ?? "",
+          direction: r.side === "DOWN" ? "usdcToNo" : "usdcToYes",
+          amountInRaw: r.debitMicro.toString(),
+          pair,
+          cohort: "external",
+        });
+      }
+    }
+    return [...localSwaps, ...swaps];
+  }, [swaps, receipts, walletAddress, pair, activeMarket]);
+
+  const currentRoundSwaps = activeMarket
+    ? mergedSwaps.filter((x) => x.marketPda === activeMarket)
+    : [];
+  const pairSwaps = mergedSwaps.filter((x) => x.pair === pair);
   const rows = (currentRoundSwaps.length > 0 ? currentRoundSwaps : pairSwaps).slice(0, 6);
   const scopeLabel =
     currentRoundSwaps.length > 0

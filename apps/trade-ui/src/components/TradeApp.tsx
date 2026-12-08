@@ -24,6 +24,7 @@ import {
 } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { PmAmmClient } from "@pm-amm/sdk";
+import { PythPriceChart } from "@/components/PythPriceChart";
 import {
   formatFailedSubmission,
   formatTransactionErrorMessage,
@@ -654,7 +655,7 @@ function rememberTraded(pda: string) {
   }
 }
 
-export default function TradeApp() {
+export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean } = {}) {
   const activeIntentRef = useRef<UncertainTransaction | null>(null);
   const activeIntentSignedRef = useRef(false);
   const [uncertainTx, setUncertainTx] = useState<UncertainTransaction | null>(null);
@@ -1088,9 +1089,7 @@ export default function TradeApp() {
   useEffect(() => {
     try {
       setQuickstartOpen(localStorage.getItem("oddsay-quickstart-dismissed") !== "1");
-    } catch {
-      setQuickstartOpen(true);
-    }
+    } catch {}
   }, []);
 
   useEffect(() => {
@@ -1573,6 +1572,7 @@ export default function TradeApp() {
         const txReceipt: TxReceipt = {
           kind: "swap" as const,
           pair: activeRound.pair ?? selectedPair,
+          marketPda: activeRound.pda,
           signature: signature as string,
           side,
           expectedTokensMicro: q.out,
@@ -1630,10 +1630,6 @@ export default function TradeApp() {
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
-              // ID-scoped clear: only removes the record with this
-              // recoveryId, so the new wallet's distinct record is
-              // preserved. Keep it unguarded so a stale record from the
-              // previous wallet is always cleaned up after a switch.
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
           } else {
@@ -1642,9 +1638,7 @@ export default function TradeApp() {
               signature: effectiveSig,
             };
             writeUncertainTx(uncertain);
-            if (isCurrentWallet()) {
-              setUncertainTx(uncertain);
-            }
+            if (isCurrentWallet()) setUncertainTx(uncertain);
           }
         }
         if (!isCurrentWallet()) return;
@@ -1837,10 +1831,6 @@ export default function TradeApp() {
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
-              // ID-scoped clear: only removes the record with this
-              // recoveryId, so the new wallet's distinct record is
-              // preserved. Keep it unguarded so a stale record from the
-              // previous wallet is always cleaned up after a switch.
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
           } else {
@@ -1849,9 +1839,7 @@ export default function TradeApp() {
               signature: effectiveSig,
             };
             writeUncertainTx(uncertain);
-            if (isCurrentWallet()) {
-              setUncertainTx(uncertain);
-            }
+            if (isCurrentWallet()) setUncertainTx(uncertain);
           }
         }
         if (!isCurrentWallet()) return;
@@ -2228,7 +2216,7 @@ export default function TradeApp() {
 
       <main className="page">
         <header className="topbar">
-          <a className="topbar-brand" href="#top" aria-label="ODDSAY Trade Home">
+          <Link className="topbar-brand" href="/" aria-label="ODDSAY Trade Home">
             <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true">
               <rect width="32" height="32" rx="8" fill="#0b0e14" stroke="rgba(255,255,255,0.14)" />
               <circle cx="16" cy="16" r="8.5" fill="none" stroke="#14f195" strokeWidth="2.4" />
@@ -2236,10 +2224,12 @@ export default function TradeApp() {
             </svg>
             <span>ODDSAY</span>
             <span className="badge net">DEVNET</span>
-          </a>
+          </Link>
 
           <nav className="topbar-nav" aria-label="Workspace sections">
-            <a href="#live-desk">Terminal</a>
+            <Link href="/market" aria-current={marketOnly ? "page" : undefined}>
+              Market
+            </Link>
             <Link href="/docs#pillars">Architecture</Link>
             <Link href="/docs#how-it-works">Workflow</Link>
             <Link href="/demo">Demo</Link>
@@ -2251,7 +2241,10 @@ export default function TradeApp() {
 
           <div className="topbar-meta">
             <span className="clock-pill" title="Next 15-minute UTC round boundary">
-              <span className={`live-dot ${activeRound ? "" : "warn"}`} aria-hidden="true" />
+              <span
+                className={`live-dot ${activeRound || (updatedAt === null && pollError === null) ? "" : "warn"}`}
+                aria-hidden="true"
+              />
               {formatCountdown(nextRoundHint)}
             </span>
             <ConnectWalletMenu
@@ -2285,97 +2278,110 @@ export default function TradeApp() {
           </div>
         </header>
 
-        <section className="hero-stage" id="top">
-          <span className="hero-eyebrow">
-            <span className="live-dot" aria-hidden="true" />
-            {selectedPair} · 15-Minute UTC Prediction Markets · Pyth Oracle
-          </span>
-          <h1>
-            ODDSAY{" "}
-            <span className="hero-core-badge" aria-hidden="true">
-              <svg viewBox="0 0 32 32">
-                <circle cx="16" cy="16" r="9.5" fill="none" stroke="#5eead4" strokeWidth="2.4" />
-                <path d="M16 6.5 A9.5 9.5 0 0 1 25.5 16 L16 16 Z" fill="#d6adf2" />
-              </svg>
-            </span>{" "}
-            <span className="serif-it grad-text">protection markets</span>
-          </h1>
-          <p className="tagline">
-            Hedge simulated {pairConfig(selectedPair).base} perpetual exposure in deterministic
-            15-minute rounds on Solana devnet — fixed all-in pm-AMM quotes upfront, browser burner
-            ready, and verifiable Pyth settlement proof on every round.
-          </p>
-          <div className="hero-ctas">
-            <a className="cta-primary" href="#live-desk">
-              Open Trading Terminal ↓
-            </a>
-            <Link className="cta-secondary" href="/docs#how-it-works">
-              How It Works →
-            </Link>
-            <Link className="cta-secondary" href="/demo">
-              Demo &amp; Walkthroughs →
-            </Link>
-            <Link className="cta-secondary" href="/docs">
-              Docs &amp; FAQ →
-            </Link>
-          </div>
-          <div className="hero-facts">
-            <span>Rounds open :00 / :15 / :30 / :45 UTC</span>
-            <span className="dot-sep" aria-hidden="true">
-              ·
-            </span>
-            <span>Zero wallet install ($0 devnet mUSDC)</span>
-            <span className="dot-sep" aria-hidden="true">
-              ·
-            </span>
-            <span>2% fee shown upfront · 0% claim fee</span>
-          </div>
-        </section>
-
-        <PartnerTicker />
-
-        <ProtocolTelemetryStrip onSelectPair={selectPair} />
-
-        <div className="workstation-frame" id="live-desk">
-          <div className="ws-chrome">
-            <div className="ws-dots" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </div>
-            <span className="ws-tab">
-              <span className={`live-dot ${activeRound ? "" : "warn"}`} aria-hidden="true" />
-              oddsay.devnet — PREDICT pm-AMM
-            </span>
-            <div className="ws-chrome-nav">
-              <a href="#live-round">Current Round</a>
-              <a href="#perp-shield">Perp Shield</a>
-              <a href="#claim-panel">Claim</a>
-              <a href="#replay-panel">Decision Proof</a>
-            </div>
-            <div className="ws-epoch" aria-label="Current 15-minute UTC epoch telemetry">
-              <span className="ws-epoch-label">
-                {activeRound ? "ACTIVE ROUND" : "STANDBY · NEXT EPOCH"}
+        {!marketOnly && (
+          <>
+            <section className="hero-stage" id="top">
+              <span className="hero-eyebrow">
+                <span className="live-dot" aria-hidden="true" />
+                {selectedPair} · 15-Minute UTC Prediction Markets · Pyth Oracle
               </span>
-              <span className="mono ws-epoch-win">
-                {roundWindowLabel(roundWindow.T, roundWindow.endTs)}
+              <h1>
+                ODDSAY{" "}
+                <span className="hero-core-badge" aria-hidden="true">
+                  <svg viewBox="0 0 32 32">
+                    <circle
+                      cx="16"
+                      cy="16"
+                      r="9.5"
+                      fill="none"
+                      stroke="#5eead4"
+                      strokeWidth="2.4"
+                    />
+                    <path d="M16 6.5 A9.5 9.5 0 0 1 25.5 16 L16 16 Z" fill="#d6adf2" />
+                  </svg>
+                </span>{" "}
+                <span className="serif-it grad-text">protection markets</span>
+              </h1>
+              <p className="tagline">
+                Hedge simulated {pairConfig(selectedPair).base} perpetual exposure in deterministic
+                15-minute rounds on Solana devnet — fixed all-in pm-AMM quotes upfront, browser
+                burner ready, and verifiable Pyth settlement proof on every round.
+              </p>
+              <div className="hero-ctas">
+                <a className="cta-primary" href="#live-desk">
+                  Open Trading Terminal ↓
+                </a>
+                <Link className="cta-secondary" href="/docs#how-it-works">
+                  How It Works →
+                </Link>
+                <Link className="cta-secondary" href="/demo">
+                  Demo &amp; Walkthroughs →
+                </Link>
+                <Link className="cta-secondary" href="/docs">
+                  Docs &amp; FAQ →
+                </Link>
+              </div>
+              <div className="hero-facts">
+                <span>Rounds open :00 / :15 / :30 / :45 UTC</span>
+                <span className="dot-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span>Zero wallet install ($0 devnet mUSDC)</span>
+                <span className="dot-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span>2% fee shown upfront · 0% claim fee</span>
+              </div>
+            </section>
+
+            <PartnerTicker />
+
+            <ProtocolTelemetryStrip onSelectPair={selectPair} />
+          </>
+        )}
+
+        <div className={marketOnly ? "market-only-shell" : "workstation-frame"} id="live-desk">
+          {!marketOnly && (
+            <div className="ws-chrome">
+              <div className="ws-dots" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </div>
+              <span className="ws-tab">
+                <span className={`live-dot ${activeRound ? "" : "warn"}`} aria-hidden="true" />
+                oddsay.devnet — PREDICT pm-AMM
               </span>
-              <span className="mono ws-epoch-time">{formatCountdown(nextRoundHint)}</span>
-              <div className="ws-epoch-bar" aria-hidden="true">
-                <div
-                  className="ws-epoch-fill"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.max(4, ((ROUND_SECS - nextRoundHint) / ROUND_SECS) * 100),
-                    ).toFixed(1)}%`,
-                  }}
-                />
+              <div className="ws-chrome-nav">
+                <a href="#live-round">Current Round</a>
+                <a href="#perp-shield">Perp Shield</a>
+                <a href="#claim-panel">Claim</a>
+                <a href="#replay-panel">Decision Proof</a>
+              </div>
+              <div className="ws-epoch" aria-label="Current 15-minute UTC epoch telemetry">
+                <span className="ws-epoch-label">
+                  {activeRound ? "ACTIVE ROUND" : "STANDBY · NEXT EPOCH"}
+                </span>
+                <span className="mono ws-epoch-win">
+                  {roundWindowLabel(roundWindow.T, roundWindow.endTs)}
+                </span>
+                <span className="mono ws-epoch-time">{formatCountdown(nextRoundHint)}</span>
+                <div className="ws-epoch-bar" aria-hidden="true">
+                  <div
+                    className="ws-epoch-fill"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.max(4, ((ROUND_SECS - nextRoundHint) / ROUND_SECS) * 100),
+                      ).toFixed(1)}%`,
+                    }}
+                  />
+                </div>
               </div>
             </div>
-          </div>
-          <div className="ws-body">
-            {quickstartOpen && (
+          )}
+          <div className={marketOnly ? "market-only-body" : "ws-body"}>
+            {!marketOnly && quickstartOpen && (
               <div className="quickstart-strip" aria-label="3-step quickstart guide">
                 <div className="quickstart-steps">
                   <span className="quickstart-step">
@@ -2398,16 +2404,13 @@ export default function TradeApp() {
                     setQuickstartOpen(false);
                     try {
                       localStorage.setItem("oddsay-quickstart-dismissed", "1");
-                    } catch {
-                      // ignore storage errors
-                    }
+                    } catch {}
                   }}
                 >
                   Hide guide
                 </button>
               </div>
             )}
-
             {overridePda &&
               activeRound &&
               activeRound.pda === overridePda &&
@@ -2496,64 +2499,84 @@ export default function TradeApp() {
               </div>
             )}
 
-            <WalletBar
-              mode={session.mode}
-              walletName={session.walletName}
-              status={status}
-              error={session.error}
-              address={publicKey ? publicKey.toBase58() : null}
-              sol={session.balances?.sol ?? null}
-              usdc={session.balances?.usdc ?? null}
-              onRefresh={session.mode === "external" ? session.refresh : session.retryOrDrip}
-              onAirdropSol={session.airdropSol}
-              onOpenConnect={() => {
-                session.refreshDiscovered();
-                session.setPickerOpen(true);
-              }}
-              onDripFaucet={session.dripExternalFaucet}
-              onSwitchToBurner={session.switchToBurner}
-              onDisconnect={session.disconnectExternal}
-              modeSwitchDisabled={
-                buyBusy !== null ||
-                claimBusy !== null ||
-                resetBusy ||
-                reconciliationPending ||
-                uncertainTx !== null
-              }
-              onReset={resetWallet}
-              onImportKey={importSecretWallet}
-              exportKey={burner.exportKey}
-              archivedKeys={burner.archivedKeys}
-              onRestoreArchived={restoreArchivedWallet}
-              resetError={resetError}
-              unclassifiedTokenCount={unclassifiedTokenCount}
-              resetDisabled={
-                buyBusy !== null ||
-                claimBusy !== null ||
-                resetBusy ||
-                reconciliationPending ||
-                uncertainTx !== null ||
-                claimable.length > 0 ||
-                hasHeldPositions
-              }
-              restoreDisabled={
-                buyBusy !== null ||
-                claimBusy !== null ||
-                resetBusy ||
-                reconciliationPending ||
-                uncertainTx !== null
-              }
-            />
-
             {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
+            {!marketOnly && (
+              <WalletBar
+                mode={session.mode}
+                walletName={session.walletName}
+                status={status}
+                error={session.error}
+                address={publicKey ? publicKey.toBase58() : null}
+                sol={session.balances?.sol ?? null}
+                usdc={session.balances?.usdc ?? null}
+                onRefresh={session.mode === "external" ? session.refresh : session.retryOrDrip}
+                onAirdropSol={session.airdropSol}
+                onOpenConnect={() => {
+                  session.refreshDiscovered();
+                  session.setPickerOpen(true);
+                }}
+                onDripFaucet={session.dripExternalFaucet}
+                onSwitchToBurner={session.switchToBurner}
+                onDisconnect={session.disconnectExternal}
+                modeSwitchDisabled={
+                  buyBusy !== null ||
+                  claimBusy !== null ||
+                  resetBusy ||
+                  reconciliationPending ||
+                  uncertainTx !== null
+                }
+                onReset={resetWallet}
+                onImportKey={importSecretWallet}
+                exportKey={burner.exportKey}
+                archivedKeys={burner.archivedKeys}
+                onRestoreArchived={restoreArchivedWallet}
+                resetError={resetError}
+                unclassifiedTokenCount={unclassifiedTokenCount}
+                resetDisabled={
+                  buyBusy !== null ||
+                  claimBusy !== null ||
+                  resetBusy ||
+                  reconciliationPending ||
+                  uncertainTx !== null ||
+                  claimable.length > 0 ||
+                  hasHeldPositions
+                }
+                restoreDisabled={
+                  buyBusy !== null ||
+                  claimBusy !== null ||
+                  resetBusy ||
+                  reconciliationPending ||
+                  uncertainTx !== null
+                }
+              />
+            )}
 
             <div id="market-terminal">
               <MarketSelector
                 selectedPair={selectedPair}
                 onSelectPair={selectPair}
                 availability={pairAvailability}
+                loading={updatedAt === null && pollError === null}
               />
             </div>
+
+            <PythPriceChart
+              pair={selectedPair}
+              spot={spot?.price ?? null}
+              strike={strike ? Number(strike) : null}
+              spotStatus={
+                spotStatusByPair[selectedPair] === "unavailable"
+                  ? "unavailable"
+                  : spotStatusByPair[selectedPair] === "stale" || (spot !== null && !oracleLive)
+                    ? "stale"
+                    : "live"
+              }
+              roundWindow={
+                activeRound
+                  ? { startTs: activeRound.startTs, endTs: activeRound.endTs }
+                  : { startTs: roundWindow.T, endTs: roundWindow.endTs }
+              }
+            />
 
             <div className="cockpit">
               <div className="cockpit-main">
@@ -2677,6 +2700,7 @@ export default function TradeApp() {
                 pair={selectedPair}
                 activeMarket={activeRound?.pda ?? null}
                 walletAddress={publicKey?.toBase58() ?? null}
+                receipts={receipts}
               />
             </div>
 
@@ -2690,7 +2714,7 @@ export default function TradeApp() {
           </div>
         </div>
 
-        <SiteFooter showExplore nextRoundHint={nextRoundHint} />
+        {!marketOnly && <SiteFooter showExplore nextRoundHint={nextRoundHint} />}
       </main>
     </>
   );
