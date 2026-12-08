@@ -1,12 +1,13 @@
 import type { SupportedPair } from "./pairs";
 
-export type ChartTimeframe = "5m" | "15m" | "1h" | "4h";
+export type ChartTimeframe = "1m" | "5m" | "15m" | "1h" | "4h";
 
-export const CHART_TIMEFRAMES: readonly ChartTimeframe[] = ["5m", "15m", "1h", "4h"];
+export const CHART_TIMEFRAMES: readonly ChartTimeframe[] = ["1m", "5m", "15m", "1h", "4h"];
 export const DEFAULT_CHART_TIMEFRAME: ChartTimeframe = "15m";
 export const MAX_CANDLES_PER_SERIES = 240;
 
 const TF_SECONDS: Record<ChartTimeframe, number> = {
+  "1m": 60,
   "5m": 300,
   "15m": 900,
   "1h": 3600,
@@ -37,7 +38,7 @@ export interface PythChartSeries {
 }
 
 export function isChartTimeframe(value: unknown): value is ChartTimeframe {
-  return value === "5m" || value === "15m" || value === "1h" || value === "4h";
+  return value === "1m" || value === "5m" || value === "15m" || value === "1h" || value === "4h";
 }
 
 export function normalizeTimeframeParam(raw: string | null | undefined): ChartTimeframe {

@@ -1,12 +1,9 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { isSupportedPair, pairForMarketId, TRADE_PAIRS, type SupportedPair } from "./pairs";
-
 import {
   CHART_TIMEFRAMES,
   MAX_CANDLES_PER_SERIES,
   bucketStart,
-  isChartTimeframe,
-  normalizeTimeframeParam,
   type ChartTimeframe,
   type PythCandle,
   type PythChartSeries,
@@ -26,12 +23,19 @@ export {
   type PythLastTick,
 } from "./pyth-chart-shared";
 
-const DISK_CACHE_PATH = "/tmp/oddsay-pyth-chart-v4.json";
+const DISK_CACHE_PATH = "/tmp/oddsay-pyth-chart-v5.json";
 const DISK_SAVE_THROTTLE_MS = 10_000;
+
+interface CandleTimeMeta {
+  openTime: number;
+  closeTime: number;
+}
 
 interface ChartStore {
   candlesByKey: Map<string, PythCandle[]>;
+  metaByCandleKey: Map<string, CandleTimeMeta>;
   lastTickByPair: Map<SupportedPair, PythLastTick>;
+  lastRoundsMtimeMs: number;
   seededRounds: boolean;
   diskLoaded: boolean;
   seedInflight: Promise<void> | null;
@@ -43,10 +47,16 @@ const STORE_KEY = "__ODDSAY_PYTH_CHART_STORE__";
 function getStore(): ChartStore {
   const g = globalThis as Record<string, unknown>;
   const existing = g[STORE_KEY] as ChartStore | undefined;
-  if (existing) return existing;
+  if (existing) {
+    if (!existing.metaByCandleKey) existing.metaByCandleKey = new Map();
+    if (typeof existing.lastRoundsMtimeMs !== "number") existing.lastRoundsMtimeMs = 0;
+    return existing;
+  }
   const created: ChartStore = {
     candlesByKey: new Map(),
+    metaByCandleKey: new Map(),
     lastTickByPair: new Map(),
+    lastRoundsMtimeMs: 0,
     seededRounds: false,
     diskLoaded: false,
     seedInflight: null,
@@ -60,50 +70,93 @@ function seriesKey(pair: SupportedPair, tf: ChartTimeframe): string {
   return `${pair}:${tf}`;
 }
 
-function upsertCandle(series: PythCandle[], time: number, price: number): void {
+function candleMetaKey(key: string, time: number): string {
+  return `${key}:${time}`;
+}
+
+function applyObservationToCandle(
+  store: ChartStore,
+  key: string,
+  candle: PythCandle,
+  price: number,
+  publishTime: number,
+): void {
+  const mKey = candleMetaKey(key, candle.time);
+  const meta = store.metaByCandleKey.get(mKey) ?? {
+    openTime: candle.time,
+    closeTime: candle.time,
+  };
+  if (price > candle.high) candle.high = price;
+  if (price < candle.low) candle.low = price;
+  if (publishTime < meta.openTime) {
+    candle.open = price;
+    meta.openTime = publishTime;
+  }
+  if (publishTime >= meta.closeTime) {
+    candle.close = price;
+    meta.closeTime = publishTime;
+  }
+  candle.ticks += 1;
+  store.metaByCandleKey.set(mKey, meta);
+}
+
+function upsertCandle(
+  store: ChartStore,
+  key: string,
+  series: PythCandle[],
+  time: number,
+  price: number,
+  publishTime: number,
+): void {
   const len = series.length;
   if (len === 0) {
     series.push({ time, open: price, high: price, low: price, close: price, ticks: 1 });
+    store.metaByCandleKey.set(candleMetaKey(key, time), {
+      openTime: publishTime,
+      closeTime: publishTime,
+    });
     return;
   }
 
   const last = series[len - 1];
   if (time === last.time) {
-    if (price > last.high) last.high = price;
-    if (price < last.low) last.low = price;
-    last.close = price;
-    last.ticks += 1;
+    applyObservationToCandle(store, key, last, price, publishTime);
     return;
   }
 
   if (time > last.time) {
     series.push({ time, open: price, high: price, low: price, close: price, ticks: 1 });
+    store.metaByCandleKey.set(candleMetaKey(key, time), {
+      openTime: publishTime,
+      closeTime: publishTime,
+    });
     if (series.length > MAX_CANDLES_PER_SERIES) {
-      series.splice(0, series.length - MAX_CANDLES_PER_SERIES);
+      const removed = series.splice(0, series.length - MAX_CANDLES_PER_SERIES);
+      for (const r of removed) store.metaByCandleKey.delete(candleMetaKey(key, r.time));
     }
     return;
   }
 
-  // Out-of-order historical tick: find existing bucket or insert sorted.
   const idx = series.findIndex((c) => c.time === time);
   if (idx >= 0) {
-    const c = series[idx];
-    if (price > c.high) c.high = price;
-    if (price < c.low) c.low = price;
-    c.close = price;
-    c.ticks += 1;
+    applyObservationToCandle(store, key, series[idx], price, publishTime);
     return;
   }
 
   const insertAt = series.findIndex((c) => c.time > time);
   const candle: PythCandle = { time, open: price, high: price, low: price, close: price, ticks: 1 };
+  store.metaByCandleKey.set(candleMetaKey(key, time), {
+    openTime: publishTime,
+    closeTime: publishTime,
+  });
   if (insertAt < 0) {
     series.push(candle);
   } else {
     series.splice(insertAt, 0, candle);
   }
   if (series.length > MAX_CANDLES_PER_SERIES) {
-    series.splice(0, series.length - MAX_CANDLES_PER_SERIES);
+    const removed = series.splice(0, series.length - MAX_CANDLES_PER_SERIES);
+    for (const r of removed) store.metaByCandleKey.delete(candleMetaKey(key, r.time));
   }
 }
 
@@ -130,7 +183,7 @@ export function recordPythTick(
   pair: SupportedPair,
   priceRaw: string | number,
   publishTime: number,
-  options: { skipDisk?: boolean } = {},
+  options: { skipDisk?: boolean; timeframes?: readonly ChartTimeframe[] } = {},
 ): boolean {
   const price = typeof priceRaw === "number" ? priceRaw : Number(priceRaw);
   if (!Number.isFinite(price) || price <= 0) return false;
@@ -146,14 +199,15 @@ export function recordPythTick(
     store.lastTickByPair.set(pair, { price, publishTime });
   }
 
-  for (const tf of CHART_TIMEFRAMES) {
+  const targetTfs = options.timeframes ?? CHART_TIMEFRAMES;
+  for (const tf of targetTfs) {
     const key = seriesKey(pair, tf);
     let arr = store.candlesByKey.get(key);
     if (!arr) {
       arr = [];
       store.candlesByKey.set(key, arr);
     }
-    upsertCandle(arr, bucketStart(publishTime, tf), price);
+    upsertCandle(store, key, arr, bucketStart(publishTime, tf), price, publishTime);
   }
 
   if (!options.skipDisk) {
@@ -224,12 +278,48 @@ export function seedFromRoundsData(raw: unknown): number {
   ticks.sort((a, b) => a.publishTime - b.publishTime);
   let recorded = 0;
   for (const t of ticks) {
-    if (recordPythTick(t.pair, t.price, t.publishTime, { skipDisk: true })) {
+    if (
+      recordPythTick(t.pair, t.price, t.publishTime, {
+        skipDisk: true,
+        timeframes: ["15m", "1h", "4h"],
+      })
+    ) {
       recorded += 1;
     }
   }
   store.seededRounds = true;
   return recorded;
+}
+
+function mergeHydratedCandles(store: ChartStore, key: string, diskCandles: PythCandle[]): void {
+  const existing = store.candlesByKey.get(key);
+  if (!existing || existing.length === 0) {
+    store.candlesByKey.set(key, diskCandles);
+    return;
+  }
+  const byTime = new Map<number, PythCandle>();
+  for (const c of diskCandles) {
+    byTime.set(c.time, { ...c });
+  }
+  for (const live of existing) {
+    const prev = byTime.get(live.time);
+    if (!prev) {
+      byTime.set(live.time, { ...live });
+    } else {
+      byTime.set(live.time, {
+        time: live.time,
+        open: prev.open,
+        high: Math.max(prev.high, live.high),
+        low: Math.min(prev.low, live.low),
+        close: live.close,
+        ticks: prev.ticks + live.ticks,
+      });
+    }
+  }
+  const merged = Array.from(byTime.values())
+    .sort((a, b) => a.time - b.time)
+    .slice(-MAX_CANDLES_PER_SERIES);
+  store.candlesByKey.set(key, merged);
 }
 
 async function hydrateFromDiskOnce(store: ChartStore): Promise<void> {
@@ -252,7 +342,10 @@ async function hydrateFromDiskOnce(store: ChartStore): Promise<void> {
         Number.isFinite(tick.publishTime) &&
         tick.publishTime > 0
       ) {
-        store.lastTickByPair.set(pairCfg.pair, tick);
+        const current = store.lastTickByPair.get(pairCfg.pair);
+        if (!current || tick.publishTime > current.publishTime) {
+          store.lastTickByPair.set(pairCfg.pair, tick);
+        }
       }
       for (const tf of CHART_TIMEFRAMES) {
         const key = seriesKey(pairCfg.pair, tf);
@@ -270,8 +363,8 @@ async function hydrateFromDiskOnce(store: ChartStore): Promise<void> {
               c.open > 0,
           )
           .slice(-MAX_CANDLES_PER_SERIES);
-        if (valid.length > 0 && !store.candlesByKey.has(key)) {
-          store.candlesByKey.set(key, valid);
+        if (valid.length > 0) {
+          mergeHydratedCandles(store, key, valid);
         }
       }
     }
@@ -282,23 +375,24 @@ async function hydrateFromDiskOnce(store: ChartStore): Promise<void> {
 
 export async function ensureSeededFromRoundsFile(): Promise<void> {
   const store = getStore();
-  if (store.diskLoaded && store.seededRounds) return;
   if (store.seedInflight) return store.seedInflight;
 
   store.seedInflight = (async () => {
     await hydrateFromDiskOnce(store);
-    if (!store.seededRounds) {
-      const file = process.env.ODDSAY_ROUNDS_FILE?.trim();
-      if (file) {
-        try {
-          const text = await readFile(file, "utf8");
-          seedFromRoundsData(JSON.parse(text));
-        } catch {
-          store.seededRounds = true;
-        }
-      } else {
-        store.seededRounds = true;
+    const file = process.env.ODDSAY_ROUNDS_FILE?.trim();
+    if (!file) {
+      store.seededRounds = true;
+      return;
+    }
+    try {
+      const info = await stat(file);
+      if (!store.seededRounds || info.mtimeMs > store.lastRoundsMtimeMs) {
+        const text = await readFile(file, "utf8");
+        seedFromRoundsData(JSON.parse(text));
+        store.lastRoundsMtimeMs = info.mtimeMs;
       }
+    } catch {
+      store.seededRounds = true;
     }
   })().finally(() => {
     store.seedInflight = null;
@@ -323,7 +417,9 @@ export function getChartSeries(pair: SupportedPair, tf: ChartTimeframe): PythCha
 export function resetChartStoreForTest(): void {
   const store = getStore();
   store.candlesByKey.clear();
+  store.metaByCandleKey.clear();
   store.lastTickByPair.clear();
+  store.lastRoundsMtimeMs = 0;
   store.seededRounds = false;
   store.diskLoaded = false;
   store.seedInflight = null;

@@ -24,7 +24,7 @@ export interface PythPriceChartProps {
 type ChartMode = "line" | "candle";
 
 const MODE_KEY = "oddsay.chart.mode.v2";
-const TF_KEY = "oddsay.chart.tf.v2";
+const TF_KEY = "oddsay.chart.tf.v3";
 const COLLAPSED_KEY = "oddsay.chart.collapsed";
 const SPOT_POLL_MS = 5_000;
 const SERIES_RESYNC_MS = 30_000;
@@ -108,7 +108,7 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [collapsed]);
+  }, [collapsed, candles.length]);
 
   // Hydrate persisted user preferences on client mount.
   useEffect(() => {
@@ -173,14 +173,22 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
         if (!res.ok) return;
         const body = (await res.json()) as PythChartSeries;
         if (cancelled || body.pair !== pair || body.tf !== tf) return;
-        setCandles(Array.isArray(body.candles) ? body.candles : []);
-        if (body.lastTick) {
+        let nextCandles = Array.isArray(body.candles) ? body.candles : [];
+        const liveSeen = lastSeenTickRef.current;
+        if (
+          liveSeen &&
+          liveSeen.pair === pair &&
+          (!body.lastTick || liveSeen.publishTime > body.lastTick.publishTime)
+        ) {
+          nextCandles = mergeTickIntoCandles(nextCandles, liveSeen.price, liveSeen.publishTime, tf);
+        } else if (body.lastTick) {
           lastSeenTickRef.current = {
             pair,
             publishTime: body.lastTick.publishTime,
             price: body.lastTick.price,
           };
         }
+        setCandles(nextCandles);
       } catch {
         // Keep existing candles if transient fetch fails.
       } finally {
@@ -295,21 +303,23 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
         max = Math.max(max, strike);
       }
     }
-    if (min === max) {
-      const pad = Math.max(min * 0.0015, 0.02);
-      min -= pad;
-      max += pad;
+    const rawMid = (min + max) / 2;
+    const tfMinPct = tf === "1m" ? 0.006 : tf === "5m" ? 0.012 : 0.022;
+    const minSpan = Math.max(rawMid * tfMinPct, 0.05);
+    const rawSpan = max - min;
+    if (rawSpan < minSpan) {
+      min = rawMid - minSpan / 2;
+      max = rawMid + minSpan / 2;
     } else {
-      const span = max - min;
-      min -= span * 0.14;
-      max += span * 0.14;
+      min -= rawSpan * 0.1;
+      max += rawSpan * 0.1;
     }
     const span = Math.max(max - min, 1e-9);
     const yFor = (price: number) => PAD_T + ((max - price) / span) * plotH;
 
     // Right-aligned slot geometry so candles never look stretched or sparse.
-    const slotW = Math.min(22, Math.max(12, plotW / Math.max(visible.length, 24)));
-    const candleW = Math.max(6, Math.min(13, slotW * 0.62));
+    const slotW = Math.min(26, Math.max(12, plotW / Math.max(visible.length, 24)));
+    const candleW = Math.max(6, Math.min(15, slotW * 0.62));
     const rightEdge = PAD_L + plotW - 10;
     const xFor = (idx: number) => rightEdge - (visible.length - 1 - idx) * slotW;
 
@@ -349,7 +359,7 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
       lastClose,
       lastY,
     };
-  }, [candles, strike, plotW, plotH]);
+  }, [candles, strike, tf, plotW, plotH]);
 
   const hoveredCandle =
     chartMath && hoverIdx !== null && hoverIdx >= 0 && hoverIdx < chartMath.visible.length
@@ -361,7 +371,7 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
       if (!chartMath || chartMath.visible.length === 0) return;
       const rect = e.currentTarget.getBoundingClientRect();
       if (rect.width <= 0) return;
-      const px = e.clientX - rect.left;
+      const px = ((e.clientX - rect.left) / rect.width) * W;
       let bestIdx = 0;
       let bestDist = Infinity;
       for (let i = 0; i < chartMath.visible.length; i++) {
@@ -373,7 +383,7 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
       }
       setHoverIdx(bestIdx);
     },
-    [chartMath],
+    [chartMath, W],
   );
 
   return (

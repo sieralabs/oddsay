@@ -83,7 +83,7 @@ export default function RoundSessionFeed({
           signature: r.signature,
           blockTime: Math.floor(r.at / 1000),
           wallet: walletAddress,
-          marketPda: activeMarket ?? "",
+          marketPda: r.marketPda ?? "",
           direction: r.side === "DOWN" ? "usdcToNo" : "usdcToYes",
           amountInRaw: r.debitMicro.toString(),
           pair,

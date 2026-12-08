@@ -746,7 +746,7 @@ input {
 }
 
 .cockpit-fine-dock {
-  min-height: 94px;
+  min-height: 108px;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -4082,4 +4082,87 @@ button.ghost.accent-pill:hover:not(:disabled) {
 .telemetry-toggle-btn {
   padding: 4px 10px;
   font-size: 0.76rem;
+}
+
+/* ── Dedicated /market page (no landing/chrome/guide) ────────────────────── */
+.market-only-shell {
+  margin-top: 14px;
+  padding-bottom: 36px;
+}
+
+.market-only-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+#perp-shield .shield-table-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  background: rgba(8, 10, 14, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: var(--r-md, 10px);
+  overflow-x: auto;
+}
+
+.shield-table {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.shield-table th,
+.shield-table td {
+  padding: 7px 10px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.shield-table th:first-child,
+.shield-table td:first-child {
+  text-align: left;
+  color: var(--heading, #f1f5f9);
+}
+
+.shield-table thead th {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted, #94a3b8);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.shield-table tbody tr + tr td {
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.shield-table td.pos {
+  color: var(--mint, #5eead4);
+}
+
+.shield-table td.neg {
+  color: var(--err, #fb7185);
+}
+
+.shield-table td.muted {
+  color: var(--muted, #94a3b8);
+}
+
+#perp-shield .cockpit-cta-dock {
+  padding-top: 20px;
+}
+
+#perp-shield .shield-payoff-summary {
+  min-height: 37px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
 }

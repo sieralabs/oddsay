@@ -62,6 +62,51 @@ function defaultSizeForPair(pair: SupportedPair): string {
   }
 }
 
+function valTone(v: string): string {
+  if (v.startsWith("+") || v.endsWith("%")) return "pos";
+  if (v.startsWith("-")) return "neg";
+  if (v === "—") return "muted";
+  return "";
+}
+
+function ScenarioTable({ text }: { text: string }) {
+  const rows = text
+    .split("\n")
+    .slice(2)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => line.split(/\s+/));
+
+  return (
+    <div className="shield-table-wrap">
+      <table className="shield-table" aria-label="Perp Shield payoff scenarios">
+        <thead>
+          <tr>
+            <th>close</th>
+            <th>skip</th>
+            <th>payout</th>
+            <th>shield</th>
+            <th>shield − skip</th>
+            <th>loss cut</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((cols, idx) => (
+            <tr key={cols[0] ?? idx}>
+              <td className="mono">{cols[0] ?? "—"}</td>
+              <td className={`mono ${valTone(cols[1] ?? "")}`}>{cols[1] ?? "—"}</td>
+              <td className="mono">{cols[2] ?? "—"}</td>
+              <td className={`mono ${valTone(cols[3] ?? "")}`}>{cols[3] ?? "—"}</td>
+              <td className={`mono ${valTone(cols[4] ?? "")}`}>{cols[4] ?? "—"}</td>
+              <td className={`mono ${valTone(cols[5] ?? "")}`}>{cols[5] ?? "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function PerpShieldPanel({
   round,
   roundStatus = null,
@@ -299,7 +344,7 @@ export default function PerpShieldPanel({
                     ? `DOWN selected: tickets win if the next 15m round closes below its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`
                     : `UP selected: tickets win if the next 15m round closes ≥ its opening strike (simulated perp entry: $${simEntry.toFixed(2)}).`}
               </div>
-              <pre className="table-pre">{standbyTable}</pre>
+              <ScenarioTable text={standbyTable} />
               <div className="cockpit-cta-dock">
                 <div className="shield-payoff-summary">
                   Example hedge: fixed upfront mUSDC cost → 1.00 mUSDC payout per winning ticket
@@ -376,7 +421,7 @@ export default function PerpShieldPanel({
             </ul>
           )}
 
-          {table && <pre className="table-pre">{table.text}</pre>}
+          {table && <ScenarioTable text={table.text} />}
 
           <div className="cockpit-cta-dock">
             <div className="shield-payoff-summary">
