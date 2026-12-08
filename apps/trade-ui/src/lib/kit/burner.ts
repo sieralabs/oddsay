@@ -262,6 +262,8 @@ export function legacyBrowserConnection(connection: Connection) {
   });
 }
 
+class TransactionExecutionError extends Error {}
+
 async function withDeadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -290,7 +292,9 @@ async function confirmSignatureHttp(
       remaining,
       `confirmation timed out: ${signature}`,
     );
-    if (status?.err) throw new Error(`transaction failed: ${stringifyRpcValue(status.err)}`);
+    if (status?.err) {
+      throw new TransactionExecutionError(`transaction failed: ${stringifyRpcValue(status.err)}`);
+    }
     if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") {
       return;
     }
@@ -351,6 +355,14 @@ export async function fundBurner(connection: Connection, owner: PublicKey): Prom
     return { funded: true, signature, usdc: body.amount, sol: body.sol ?? 0 };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (e instanceof TransactionExecutionError) {
+      const fallback = await requestStarterMusdc(owner);
+      if (fallback.funded) return fallback;
+      return {
+        funded: false,
+        reason: `faucet transfer failed on-chain (${msg}); starter mUSDC fallback failed: ${fallback.reason}`,
+      };
+    }
     if (acceptedSignature) {
       return {
         funded: false,
