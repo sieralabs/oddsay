@@ -39,7 +39,7 @@ const SUFFICIENT_SOL = 0.005;
 /** Anti-drain guardrails (in-memory per server instance; see notes below). */
 const WALLET_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 1 starter per wallet per day
 const IP_WINDOW_MS = 60 * 60 * 1000;
-const IP_MAX_WALLETS_PER_WINDOW = 3;
+const IP_MAX_WALLETS_PER_WINDOW = 5;
 const DAILY_CAP_LAMPORTS = Math.round(0.5 * LAMPORTS_PER_SOL);
 
 const walletGrants = new Map<string, number>();

@@ -206,7 +206,16 @@ export function recordPythTick(
 
   const store = getStore();
   const prev = store.lastTickByPair.get(pair);
-  if (prev && prev.publishTime === publishTime && prev.price === price) {
+  const targetTfs = options.timeframes ?? CHART_TIMEFRAMES;
+  const isPairDup = Boolean(prev && prev.publishTime === publishTime && prev.price === price);
+  const missingTfs = isPairDup
+    ? targetTfs.filter((tf) => {
+        const arr = store.candlesByKey.get(seriesKey(pair, tf));
+        const bucket = bucketStart(publishTime, tf);
+        return !arr || !arr.some((c) => c.time === bucket);
+      })
+    : targetTfs;
+  if (missingTfs.length === 0) {
     return false;
   }
 
@@ -214,8 +223,7 @@ export function recordPythTick(
     store.lastTickByPair.set(pair, { price, publishTime });
   }
 
-  const targetTfs = options.timeframes ?? CHART_TIMEFRAMES;
-  for (const tf of targetTfs) {
+  for (const tf of missingTfs) {
     const key = seriesKey(pair, tf);
     let arr = store.candlesByKey.get(key);
     if (!arr) {
@@ -312,20 +320,15 @@ function mergeHydratedCandles(
   diskCandles: PythCandle[],
   diskMeta?: Record<string, { openTime: number; closeTime: number }>,
 ): void {
-  for (const c of diskCandles) {
-    const mKey = candleMetaKey(key, c.time);
-    const meta = diskMeta?.[mKey];
-    if (
-      meta &&
-      Number.isFinite(meta.openTime) &&
-      Number.isFinite(meta.closeTime) &&
-      !store.metaByCandleKey.has(mKey)
-    ) {
-      store.metaByCandleKey.set(mKey, { openTime: meta.openTime, closeTime: meta.closeTime });
-    }
-  }
   const existing = store.candlesByKey.get(key);
   if (!existing || existing.length === 0) {
+    for (const c of diskCandles) {
+      const mKey = candleMetaKey(key, c.time);
+      const meta = diskMeta?.[mKey];
+      if (meta && Number.isFinite(meta.openTime) && Number.isFinite(meta.closeTime)) {
+        store.metaByCandleKey.set(mKey, { openTime: meta.openTime, closeTime: meta.closeTime });
+      }
+    }
     store.candlesByKey.set(key, diskCandles);
     return;
   }
@@ -335,17 +338,39 @@ function mergeHydratedCandles(
   }
   for (const live of existing) {
     const prev = byTime.get(live.time);
+    const mKey = candleMetaKey(key, live.time);
+    const dMeta = diskMeta?.[mKey];
+    const lMeta = store.metaByCandleKey.get(mKey);
     if (!prev) {
       byTime.set(live.time, { ...live });
     } else {
+      const dOpen = dMeta?.openTime ?? live.time;
+      const dClose = dMeta?.closeTime ?? live.time;
+      const lOpen = lMeta?.openTime ?? live.time;
+      const lClose = lMeta?.closeTime ?? live.time;
+      const takeDiskOpen = dOpen <= lOpen;
+      const takeLiveClose = lClose >= dClose;
+      store.metaByCandleKey.set(mKey, {
+        openTime: Math.min(dOpen, lOpen),
+        closeTime: Math.max(dClose, lClose),
+      });
       byTime.set(live.time, {
         time: live.time,
-        open: prev.open,
+        open: takeDiskOpen ? prev.open : live.open,
         high: Math.max(prev.high, live.high),
         low: Math.min(prev.low, live.low),
-        close: live.close,
+        close: takeLiveClose ? live.close : prev.close,
         ticks: prev.ticks + live.ticks,
       });
+    }
+  }
+  for (const c of diskCandles) {
+    const mKey = candleMetaKey(key, c.time);
+    if (!store.metaByCandleKey.has(mKey)) {
+      const meta = diskMeta?.[mKey];
+      if (meta && Number.isFinite(meta.openTime) && Number.isFinite(meta.closeTime)) {
+        store.metaByCandleKey.set(mKey, { openTime: meta.openTime, closeTime: meta.closeTime });
+      }
     }
   }
   const merged = Array.from(byTime.values())

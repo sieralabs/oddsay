@@ -1448,6 +1448,26 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
       }
       const amount = Number(amountStr);
       if (!Number.isFinite(amount) || amount <= 0) return;
+      if (session.balances !== null && session.balances.sol <= 0) {
+        if (session.mode === "burner") {
+          setBuyBusy(side);
+          setActionError(null);
+          const drip = await session.airdropSol();
+          setBuyBusy(null);
+          if (!drip.ok) {
+            setActionError(
+              drip.message ||
+                "Burner wallet has 0 devnet SOL for tx fees — use Airdrop SOL / faucet.solana.com or Connect Wallet.",
+            );
+            return;
+          }
+        } else {
+          setActionError(
+            "Connected wallet has 0 devnet SOL for tx fees — fund devSOL via faucet.solana.com.",
+          );
+          return;
+        }
+      }
       const amountIn = Math.round(amount * Number(MICROS));
       const direction = directionFor(side);
       const pda = new PublicKey(activeRound.pda);
@@ -2333,7 +2353,7 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
                 <span className="dot-sep" aria-hidden="true">
                   ·
                 </span>
-                <span>Zero wallet install ($0 devnet mUSDC)</span>
+                <span>Zero wallet install (free devnet mUSDC)</span>
                 <span className="dot-sep" aria-hidden="true">
                   ·
                 </span>
@@ -2392,8 +2412,8 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
               <div className="quickstart-strip" aria-label="3-step quickstart guide">
                 <div className="quickstart-steps">
                   <span className="quickstart-step">
-                    <strong>1. Wallet &amp; Devnet Credits</strong> — Auto-burner ready with 1,000
-                    mUSDC (or connect Solflare / Phantom).
+                    <strong>1. Wallet &amp; Devnet Credits</strong> — Auto-burner ready with devnet
+                    mUSDC &amp; SOL (or connect Solflare / Phantom).
                   </span>
                   <span className="quickstart-step">
                     <strong>2. Spot vs Strike</strong> — Compare live Pyth Spot against Strike,
@@ -2574,7 +2594,9 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
               spotStatus={
                 spotStatusByPair[selectedPair] === "unavailable"
                   ? "unavailable"
-                  : spotStatusByPair[selectedPair] === "stale" || (spot !== null && !oracleLive)
+                  : spotStatusByPair[selectedPair] === "stale" ||
+                      spot?.status === "stale" ||
+                      (spot !== null && !oracleLive)
                     ? "stale"
                     : "live"
               }
@@ -2606,7 +2628,8 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
                     busy={buyBusy}
                     onBuy={buy}
                     disabled={
-                      status !== "ready" ||
+                      status === "loading" ||
+                      status === "funding" ||
                       !walletClient ||
                       claimBusy !== null ||
                       resetBusy ||
@@ -2616,6 +2639,13 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
                         !isCustomMarketConsentValid(activeRound, acceptedCustomMarket))
                     }
                     error={uncertainTx ? null : actionError}
+                    fundingNotice={
+                      session.balances !== null && session.balances.sol <= 0
+                        ? session.mode === "burner"
+                          ? "0 devnet SOL for tx fees — click Buy to retry starter-sol, or use Airdrop SOL / Connect Wallet."
+                          : "Connected wallet has 0 devnet SOL for tx fees — drip devSOL at faucet.solana.com."
+                        : null
+                    }
                     updatedAt={updatedAt}
                   />
                 </div>

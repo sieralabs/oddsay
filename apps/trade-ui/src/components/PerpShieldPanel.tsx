@@ -87,7 +87,9 @@ function ScenarioTable({ text }: { text: string }) {
             <th>payout</th>
             <th>shield</th>
             <th>shield − skip</th>
-            <th>loss cut</th>
+            <th title="Loss reduction = (shield − skip) / |skip|; >100% means hedge turns loss into net profit">
+              loss cut
+            </th>
           </tr>
         </thead>
         <tbody>

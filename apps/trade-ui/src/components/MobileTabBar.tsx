@@ -182,7 +182,12 @@ export default function MobileTabBar() {
                 setMoreOpen(false);
                 setActiveTab("trade");
                 if (pathname !== "/market") {
-                  window.location.href = "/market";
+                  const pairParam =
+                    typeof window !== "undefined"
+                      ? new URLSearchParams(window.location.search).get("pair")
+                      : null;
+                  const qs = pairParam ? `?pair=${encodeURIComponent(pairParam)}` : "";
+                  window.location.href = `/market${qs}`;
                   return;
                 }
                 window.scrollTo({ top: 0, behavior: "smooth" });

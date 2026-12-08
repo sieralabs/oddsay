@@ -25,7 +25,7 @@ interface CompactStatsResponse {
   >;
 }
 
-const FEATURED_PAIRS: readonly SupportedPair[] = ["SOL/USD", "BTC/USD", "XAU/USD"];
+const FEATURED_PAIRS: readonly SupportedPair[] = ["SOL/USD", "BTC/USD", "ETH/USD", "XAU/USD"];
 
 function fmtInt(n: number | undefined): string {
   return typeof n === "number" ? n.toLocaleString("en-US") : "—";

@@ -213,11 +213,12 @@ export function lastResolved(rounds: ReplayRound[], pair?: SupportedPair): Repla
  * PENDING with the exact timestamp being retried — never a later price.
  */
 export function missingDataExample(rounds: ReplayRound[]): ReplayRound | null {
+  const nowSecs = Math.floor(Date.now() / 1000);
   return (
     sortRounds(rounds).find(
       (r) =>
         (r.status === "void" ||
-          r.status === "pending" ||
+          (r.status === "pending" && r.endTs <= nowSecs) ||
           r.status === "closed" ||
           r.status === "resolved" ||
           r.status === "claimed") &&

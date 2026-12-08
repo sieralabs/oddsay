@@ -136,6 +136,9 @@ export function PythPriceChart({
     publishTime: number;
     price: number;
   } | null>(null);
+  const pendingTicksRef = useRef<
+    Array<{ pair: SupportedPair; publishTime: number; price: number }>
+  >([]);
 
   // Measure actual container width for 1:1 crisp SVG coordinates (zero stretching).
   useEffect(() => {
@@ -149,7 +152,7 @@ export function PythPriceChart({
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [collapsed, loading, candles.length]);
+  }, [collapsed, loading, candles.length, spotStatus]);
 
   useEffect(() => {
     setVisibleCount(null);
@@ -255,9 +258,11 @@ export function PythPriceChart({
       setLoading(false);
       return;
     }
+    pendingTicksRef.current = [];
     let cancelled = false;
     const loadSeries = async (initial: boolean) => {
       if (initial) setLoading(true);
+      const reqIdx = pendingTicksRef.current.length;
       try {
         const res = await fetch(
           `/api/chart?pair=${encodeURIComponent(pair)}&tf=${encodeURIComponent(tf)}`,
@@ -267,14 +272,22 @@ export function PythPriceChart({
         const body = (await res.json()) as PythChartSeries;
         if (cancelled || body.pair !== pair || body.tf !== tf) return;
         let nextCandles = Array.isArray(body.candles) ? body.candles : [];
-        const liveSeen = lastSeenTickRef.current;
-        if (
-          liveSeen &&
-          liveSeen.pair === pair &&
-          (!body.lastTick || liveSeen.publishTime > body.lastTick.publishTime)
+        const livePending = pendingTicksRef.current
+          .slice(reqIdx)
+          .filter(
+            (t) =>
+              t.pair === pair && (!body.lastTick || t.publishTime >= body.lastTick.publishTime),
+          );
+        if (livePending.length > 0) {
+          for (const t of livePending) {
+            nextCandles = mergeTickIntoCandles(nextCandles, t.price, t.publishTime, tf);
+          }
+        } else if (
+          body.lastTick &&
+          (!lastSeenTickRef.current ||
+            lastSeenTickRef.current.pair !== pair ||
+            body.lastTick.publishTime >= lastSeenTickRef.current.publishTime)
         ) {
-          nextCandles = mergeTickIntoCandles(nextCandles, liveSeen.price, liveSeen.publishTime, tf);
-        } else if (body.lastTick) {
           lastSeenTickRef.current = {
             pair,
             publishTime: body.lastTick.publishTime,
@@ -315,10 +328,14 @@ export function PythPriceChart({
       return;
     }
     const prev = lastSeenTickRef.current;
-    if (prev && prev.pair === pair && prev.publishTime === spotPublishTime && prev.price === spot) {
-      return;
+    if (prev && prev.pair === pair) {
+      if (spotPublishTime < prev.publishTime) return;
+      if (spotPublishTime === prev.publishTime && prev.price === spot) return;
     }
-    lastSeenTickRef.current = { pair, publishTime: spotPublishTime, price: spot };
+    const nextTick = { pair, publishTime: spotPublishTime, price: spot };
+    lastSeenTickRef.current = nextTick;
+    pendingTicksRef.current.push(nextTick);
+    if (pendingTicksRef.current.length > 64) pendingTicksRef.current.shift();
     setCandles((curr) => mergeTickIntoCandles(curr, spot, spotPublishTime, tf));
   }, [pair, tf, collapsed, cfg.available, spotStatus, spot, spotPublishTime, spotAgeSecs]);
 
@@ -350,19 +367,14 @@ export function PythPriceChart({
           return;
         }
         const prev = lastSeenTickRef.current;
-        if (
-          prev &&
-          prev.pair === pair &&
-          prev.publishTime === data.publishTime &&
-          prev.price === data.price
-        ) {
-          return;
+        if (prev && prev.pair === pair) {
+          if (data.publishTime < prev.publishTime) return;
+          if (data.publishTime === prev.publishTime && prev.price === data.price) return;
         }
-        lastSeenTickRef.current = {
-          pair,
-          publishTime: data.publishTime,
-          price: data.price,
-        };
+        const nextTick = { pair, publishTime: data.publishTime, price: data.price };
+        lastSeenTickRef.current = nextTick;
+        pendingTicksRef.current.push(nextTick);
+        if (pendingTicksRef.current.length > 64) pendingTicksRef.current.shift();
         setCandles((curr) => mergeTickIntoCandles(curr, data.price!, data.publishTime!, tf));
       } catch {
         // Non-fatal.
@@ -414,7 +426,7 @@ export function PythPriceChart({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [collapsed, loading, candles.length, PAD_R, zoomBy]);
+  }, [collapsed, loading, candles.length, spotStatus, PAD_R, zoomBy]);
   const PAD_T = 16;
   const PAD_B = 22;
   const plotW = Math.max(80, W - PAD_L - PAD_R);
@@ -501,14 +513,14 @@ export function PythPriceChart({
     if (visible.length === 1) {
       xTicks.push({
         x: xFor(0),
-        label: formatUtcAxisLabel(visible[0].time, true),
+        label: formatUtcAxisLabel(visible[0].time, true) + " UTC",
         anchor: "middle",
         isEdge: true,
       });
     } else if (visible.length > 1) {
       const n = visible.length;
-      const desired = W < 520 ? 3 : 5;
-      const minGap = W < 520 ? 74 : 88;
+      const desired = W < 520 ? 2 : 5;
+      const minGap = W < 520 ? 150 : 145;
       const picked: number[] = [0];
       let lastX = xFor(0);
       const endX = xFor(n - 1);
@@ -521,22 +533,16 @@ export function PythPriceChart({
           lastX = cx;
         }
       }
-      if (endX - xFor(0) >= 64) {
+      if (endX - xFor(0) >= minGap) {
         picked.push(n - 1);
       }
-      let prevDay = -1;
       for (let j = 0; j < picked.length; j++) {
         const idx = picked[j];
         const ts = visible[idx].time;
-        const day = Math.floor(ts / 86400);
-        const includeDate = j === 0 || day !== prevDay;
-        prevDay = day;
         const isLast = j === picked.length - 1 && picked.length > 1;
         xTicks.push({
           x: xFor(idx),
-          label: isLast
-            ? `${formatUtcAxisLabel(ts, includeDate)} UTC`
-            : formatUtcAxisLabel(ts, includeDate),
+          label: `${formatUtcAxisLabel(ts, true)} UTC`,
           anchor: j === 0 ? "start" : isLast ? "end" : "middle",
           isEdge: j === 0 || isLast,
         });
