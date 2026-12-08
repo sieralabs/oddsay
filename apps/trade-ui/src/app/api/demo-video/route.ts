@@ -19,7 +19,14 @@ async function videoFileSize(): Promise<number | null> {
 async function openStreamResponse(start: number, end: number, fileSize: number, status: 200 | 206) {
   const chunkSize = end - start + 1;
   const file = await open(VIDEO_PATH, "r");
-  const nodeStream = file.createReadStream({ start, end });
+  let nodeStream;
+  try {
+    nodeStream = file.createReadStream({ start, end });
+  } catch (error) {
+    // An invalid range (e.g. an empty asset) must not leak the descriptor.
+    void file.close().catch(() => {});
+    throw error;
+  }
   let fileClosed = false;
   const closeFile = () => {
     if (!fileClosed) {

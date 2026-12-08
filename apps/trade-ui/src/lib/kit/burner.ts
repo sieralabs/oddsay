@@ -461,13 +461,25 @@ export async function requestDevnetSol(
 ): Promise<FundResult> {
   const starter = await requestStarterSol(owner);
   if (starter !== "unavailable") return starter;
+  let airdropSignature: string | null = null;
   try {
     const airdropConn = new Connection(DEVNET.rpc, "confirmed");
-    const sig = await airdropConn.requestAirdrop(owner, Math.round(solAmount * LAMPORTS_PER_SOL));
-    await confirmSignatureHttp(connection, sig);
-    return { funded: true, signature: sig, usdc: 0, sol: solAmount };
+    airdropSignature = await airdropConn.requestAirdrop(
+      owner,
+      Math.round(solAmount * LAMPORTS_PER_SOL),
+    );
+    await confirmSignatureHttp(connection, airdropSignature);
+    return { funded: true, signature: airdropSignature, usdc: 0, sol: solAmount };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (airdropSignature) {
+      // The transfer was accepted; a status-read failure here is not a refusal
+      // and the airdrop may still confirm, so another faucet drip could double-fund.
+      return {
+        funded: false,
+        reason: `devSOL airdrop confirmation is uncertain (${msg.slice(0, 80)}) — the transfer may still confirm; wait a few seconds, then click Retry funding`,
+      };
+    }
     const statusCode = transportHttpStatusCode(e);
     const unavailable =
       statusCode === 410 ||
