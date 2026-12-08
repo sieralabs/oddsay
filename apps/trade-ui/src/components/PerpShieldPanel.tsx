@@ -63,8 +63,8 @@ function defaultSizeForPair(pair: SupportedPair): string {
 }
 
 function valTone(v: string): string {
-  if (v.startsWith("+") || v.endsWith("%")) return "pos";
   if (v.startsWith("-")) return "neg";
+  if (v.startsWith("+") || v.endsWith("%")) return "pos";
   if (v === "—") return "muted";
   return "";
 }
@@ -92,7 +92,7 @@ function ScenarioTable({ text }: { text: string }) {
         </thead>
         <tbody>
           {rows.map((cols, idx) => (
-            <tr key={cols[0] ?? idx}>
+            <tr key={idx}>
               <td className="mono">{cols[0] ?? "—"}</td>
               <td className={`mono ${valTone(cols[1] ?? "")}`}>{cols[1] ?? "—"}</td>
               <td className="mono">{cols[2] ?? "—"}</td>

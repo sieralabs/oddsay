@@ -1586,7 +1586,7 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
         const storedReceipt = appendStoredReceipt(
           walletAtStart.toBase58(),
           txReceipt,
-          receiptsRef.current,
+          isCurrentWallet() ? receiptsRef.current : [],
         );
         if (!isCurrentWallet()) return;
         setReceipts(storedReceipt.receipts);
@@ -1790,7 +1790,7 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
         const storedReceipt = appendStoredReceipt(
           walletAtStart.toBase58(),
           txReceipt,
-          receiptsRef.current,
+          isCurrentWallet() ? receiptsRef.current : [],
         );
         if (!isCurrentWallet()) return;
         setReceipts(storedReceipt.receipts);
