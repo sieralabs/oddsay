@@ -632,6 +632,15 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
                       strokeWidth="1"
                       strokeDasharray="3 3"
                     />
+                    <line
+                      x1={PAD_L}
+                      x2={W - PAD_R}
+                      y1={chartMath.yFor(hoveredCandle.close)}
+                      y2={chartMath.yFor(hoveredCandle.close)}
+                      stroke="rgba(255,255,255,0.18)"
+                      strokeWidth="1"
+                      strokeDasharray="3 3"
+                    />
                     <circle
                       cx={chartMath.xFor(hoverIdx)}
                       cy={chartMath.yFor(hoveredCandle.close)}
