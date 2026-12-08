@@ -4011,6 +4011,11 @@ button.ghost.accent-pill:hover:not(:disabled) {
     color 0.15s ease;
 }
 
+.pyth-seg button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .pyth-seg button.active {
   background: rgba(94, 234, 212, 0.14);
   color: var(--mint, #5eead4);

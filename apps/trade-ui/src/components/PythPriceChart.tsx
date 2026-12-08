@@ -16,6 +16,8 @@ import {
 export interface PythPriceChartProps {
   pair: SupportedPair;
   spot?: number | null;
+  spotPublishTime?: number | null;
+  spotAgeSecs?: number | null;
   strike?: number | null;
   spotStatus?: "live" | "stale" | "unavailable";
   roundWindow?: { startTs: number; endTs: number } | null;
@@ -71,12 +73,11 @@ function mergeTickIntoCandles(
     return next;
   }
   if (time > last.time) {
-    const open = last.close;
     next.push({
       time,
-      open,
-      high: Math.max(open, price),
-      low: Math.min(open, price),
+      open: price,
+      high: price,
+      low: price,
       close: price,
       ticks: 1,
     });
@@ -87,7 +88,14 @@ function mergeTickIntoCandles(
   return prev;
 }
 
-export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChartProps) {
+export function PythPriceChart({
+  pair,
+  spot,
+  spotPublishTime,
+  spotAgeSecs,
+  strike,
+  spotStatus,
+}: PythPriceChartProps) {
   const gradId = useId().replace(/:/g, "");
   const cfg = pairConfig(pair);
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -131,14 +139,16 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
     setPriceZoom(1);
   }, []);
 
+  const isZoomed = visibleCount !== null || Math.abs(priceZoom - 1) > 0.02;
+
   const zoomBy = useCallback(
     (factor: number, axisOnly = false) => {
       if (axisOnly) {
-        setPriceZoom((prev) => Math.min(4, Math.max(0.35, Number((prev * factor).toFixed(3)))));
+        setPriceZoom((prev) => Math.min(10, Math.max(0.25, Number((prev * factor).toFixed(3)))));
         return;
       }
-      if (candles.length <= 6) {
-        setPriceZoom((prev) => Math.min(4, Math.max(0.35, Number((prev * factor).toFixed(3)))));
+      if (candles.length <= 4) {
+        setPriceZoom((prev) => Math.min(10, Math.max(0.25, Number((prev * factor).toFixed(3)))));
         return;
       }
       setVisibleCount((prev) => {
@@ -147,19 +157,27 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
           Math.max(20, Math.floor(Math.max(80, svgWidth - 74) / 8)),
         );
         const base = prev ?? autoCount;
-        const next = Math.round(base / factor);
+        let next = Math.round(base / factor);
+        if (next === base) {
+          next = factor > 1 ? base - 1 : base + 1;
+        }
         if (next >= candles.length && factor < 1) {
-          setPriceZoom((pz) => Math.max(0.35, Number((pz * factor).toFixed(3))));
+          setPriceZoom((pz) => Math.max(0.25, Number((pz * factor).toFixed(3))));
           return candles.length;
         }
-        if (next <= 6 && factor > 1) {
-          setPriceZoom((pz) => Math.min(4, Number((pz * factor).toFixed(3))));
-          return 6;
+        if (next <= 4 && factor > 1) {
+          setPriceZoom((pz) => Math.min(10, Number((pz * factor).toFixed(3))));
+          return 4;
         }
-        return Math.min(candles.length, Math.max(6, next));
+        if (next <= 12 && factor > 1) {
+          setPriceZoom((pz) => Math.min(10, Number((pz * Math.sqrt(factor)).toFixed(3))));
+        } else if (factor < 1 && priceZoom > 1) {
+          setPriceZoom((pz) => Math.max(1, Number((pz / Math.sqrt(1 / factor)).toFixed(3))));
+        }
+        return Math.min(candles.length, Math.max(4, next));
       });
     },
-    [candles.length, svgWidth],
+    [candles.length, svgWidth, priceZoom],
   );
 
   // Hydrate persisted user preferences on client mount.
@@ -261,7 +279,29 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
   }, [pair, tf, collapsed, cfg.available]);
 
   useEffect(() => {
-    if (collapsed || !cfg.available) return;
+    if (typeof spotAgeSecs === "number") {
+      setLastAgeSecs(spotAgeSecs);
+    }
+    if (
+      collapsed ||
+      !cfg.available ||
+      spotStatus !== "live" ||
+      typeof spot !== "number" ||
+      !Number.isFinite(spot) ||
+      typeof spotPublishTime !== "number"
+    ) {
+      return;
+    }
+    const prev = lastSeenTickRef.current;
+    if (prev && prev.pair === pair && prev.publishTime === spotPublishTime && prev.price === spot) {
+      return;
+    }
+    lastSeenTickRef.current = { pair, publishTime: spotPublishTime, price: spot };
+    setCandles((curr) => mergeTickIntoCandles(curr, spot, spotPublishTime, tf));
+  }, [pair, tf, collapsed, cfg.available, spotStatus, spot, spotPublishTime, spotAgeSecs]);
+
+  useEffect(() => {
+    if (collapsed || !cfg.available || spotPublishTime !== undefined) return;
     let cancelled = false;
     const pollTick = async () => {
       if (document.visibilityState !== "visible") return;
@@ -312,7 +352,7 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [pair, tf, collapsed, cfg.available]);
+  }, [pair, tf, collapsed, cfg.available, spotPublishTime]);
 
   const latestPrice = useMemo(() => {
     if (!cfg.available || spotStatus === "unavailable") return null;
@@ -381,9 +421,8 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
       }
     }
     const rawMid = (min + max) / 2;
-    const tfMinPct =
-      visibleCount !== null ? 0.0015 : tf === "1m" ? 0.006 : tf === "5m" ? 0.012 : 0.022;
-    const minSpan = Math.max(rawMid * tfMinPct, 0.01);
+    const tfMinPct = tf === "1m" ? 0.004 : tf === "5m" ? 0.008 : 0.014;
+    const minSpan = Math.max(rawMid * tfMinPct, 0.005);
     const rawSpan = max - min;
     if (rawSpan < minSpan) {
       min = rawMid - minSpan / 2;
@@ -405,9 +444,9 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
     const usableW = Math.max(40, plotW - 6);
     const slotW =
       visibleCount !== null
-        ? Math.max(4, Math.min(36, usableW / Math.max(visible.length, 1)))
+        ? Math.min(36, usableW / Math.max(visible.length, 1))
         : Math.min(12, Math.max(5.5, usableW / Math.max(visible.length, 1)));
-    const candleW = Math.max(3.5, Math.min(18, slotW * 0.72));
+    const candleW = Math.max(1.2, Math.min(18, slotW * 0.72));
     const rightEdge = PAD_L + plotW - 4;
     const xFor = (idx: number) => rightEdge - (visible.length - 1 - idx) * slotW;
 
@@ -548,7 +587,7 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
               type="button"
               title="Zoom out"
               aria-label="Zoom out chart"
-              onClick={() => zoomBy(1 / 1.2)}
+              onClick={() => zoomBy(1 / 1.25)}
             >
               −
             </button>
@@ -556,20 +595,19 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
               type="button"
               title="Zoom in"
               aria-label="Zoom in chart"
-              onClick={() => zoomBy(1.2)}
+              onClick={() => zoomBy(1.25)}
             >
               +
             </button>
-            {(visibleCount !== null || Math.abs(priceZoom - 1) > 0.02) && (
-              <button
-                type="button"
-                title="Reset zoom"
-                aria-label="Reset chart zoom"
-                onClick={resetZoom}
-              >
-                Reset
-              </button>
-            )}
+            <button
+              type="button"
+              title="Reset zoom"
+              aria-label="Reset chart zoom"
+              disabled={!isZoomed}
+              onClick={resetZoom}
+            >
+              Reset
+            </button>
           </div>
 
           <button

@@ -125,12 +125,11 @@ function upsertCandle(
   }
 
   if (time > last.time) {
-    const open = last.close;
     series.push({
       time,
-      open,
-      high: Math.max(open, price),
-      low: Math.min(open, price),
+      open: price,
+      high: price,
+      low: price,
       close: price,
       ticks: 1,
     });
@@ -181,7 +180,15 @@ function maybePersistToDisk(store: ChartStore): void {
   for (const [p, t] of store.lastTickByPair.entries()) {
     lastTicks[p] = t;
   }
-  const payload = JSON.stringify({ version: 1, savedAt: now, series, lastTicks });
+  const candleMeta: Record<string, { openTime: number; closeTime: number }> = {};
+  for (const [k, v] of store.candlesByKey.entries()) {
+    for (const c of v) {
+      const mKey = candleMetaKey(k, c.time);
+      const meta = store.metaByCandleKey.get(mKey);
+      if (meta) candleMeta[mKey] = meta;
+    }
+  }
+  const payload = JSON.stringify({ version: 2, savedAt: now, series, lastTicks, candleMeta });
   void writeFile(DISK_CACHE_PATH, payload, "utf8").catch(() => {
     // Non-fatal: /tmp persistence is best-effort.
   });
@@ -299,7 +306,24 @@ export function seedFromRoundsData(raw: unknown): number {
   return recorded;
 }
 
-function mergeHydratedCandles(store: ChartStore, key: string, diskCandles: PythCandle[]): void {
+function mergeHydratedCandles(
+  store: ChartStore,
+  key: string,
+  diskCandles: PythCandle[],
+  diskMeta?: Record<string, { openTime: number; closeTime: number }>,
+): void {
+  for (const c of diskCandles) {
+    const mKey = candleMetaKey(key, c.time);
+    const meta = diskMeta?.[mKey];
+    if (
+      meta &&
+      Number.isFinite(meta.openTime) &&
+      Number.isFinite(meta.closeTime) &&
+      !store.metaByCandleKey.has(mKey)
+    ) {
+      store.metaByCandleKey.set(mKey, { openTime: meta.openTime, closeTime: meta.closeTime });
+    }
+  }
   const existing = store.candlesByKey.get(key);
   if (!existing || existing.length === 0) {
     store.candlesByKey.set(key, diskCandles);
@@ -339,8 +363,9 @@ async function hydrateFromDiskOnce(store: ChartStore): Promise<void> {
       version?: number;
       series?: Record<string, PythCandle[]>;
       lastTicks?: Record<string, PythLastTick>;
+      candleMeta?: Record<string, { openTime: number; closeTime: number }>;
     };
-    if (parsed.version !== 1 || !parsed.series) return;
+    if ((parsed.version !== 1 && parsed.version !== 2) || !parsed.series) return;
     for (const pairCfg of TRADE_PAIRS) {
       const tick = parsed.lastTicks?.[pairCfg.pair];
       if (
@@ -372,7 +397,7 @@ async function hydrateFromDiskOnce(store: ChartStore): Promise<void> {
           )
           .slice(-MAX_CANDLES_PER_SERIES);
         if (valid.length > 0) {
-          mergeHydratedCandles(store, key, valid);
+          mergeHydratedCandles(store, key, valid, parsed.candleMeta);
         }
       }
     }
@@ -388,20 +413,41 @@ export async function ensureSeededFromRoundsFile(): Promise<void> {
   store.seedInflight = (async () => {
     await hydrateFromDiskOnce(store);
     const file = process.env.ODDSAY_ROUNDS_FILE?.trim();
-    if (!file) {
-      store.seededRounds = true;
-      return;
-    }
-    try {
-      const info = await stat(file);
-      if (!store.seededRounds || info.mtimeMs > store.lastRoundsMtimeMs) {
-        const text = await readFile(file, "utf8");
-        seedFromRoundsData(JSON.parse(text));
-        store.lastRoundsMtimeMs = info.mtimeMs;
+    if (file) {
+      try {
+        const info = await stat(file);
+        if (!store.seededRounds || info.mtimeMs > store.lastRoundsMtimeMs) {
+          const text = await readFile(file, "utf8");
+          seedFromRoundsData(JSON.parse(text));
+          store.lastRoundsMtimeMs = info.mtimeMs;
+        }
+        return;
+      } catch {
+        // Fall through to ODDSAY_ROUNDS_URL if configured.
       }
-    } catch {
-      store.seededRounds = true;
     }
+    const roundsUrl = process.env.ODDSAY_ROUNDS_URL?.trim();
+    if (roundsUrl) {
+      const now = Date.now();
+      if (!store.seededRounds || now - store.lastRoundsMtimeMs > 30_000) {
+        try {
+          const res = await fetch(roundsUrl, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (res.ok) {
+            const text = await res.text();
+            if (new TextEncoder().encode(text).byteLength <= 1_000_000) {
+              seedFromRoundsData(JSON.parse(text));
+              store.lastRoundsMtimeMs = now;
+            }
+          }
+        } catch {
+          // Non-fatal: keep existing series.
+        }
+      }
+    }
+    store.seededRounds = true;
   })().finally(() => {
     store.seedInflight = null;
   });

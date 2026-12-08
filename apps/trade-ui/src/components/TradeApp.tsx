@@ -1166,7 +1166,7 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
       for (const pair of watchedPairs) loadSpot(pair);
     };
     loadWatchedSpots();
-    const spotTimer = setInterval(loadWatchedSpots, 5_000);
+    const spotTimer = setInterval(loadWatchedSpots, 3_000);
     return () => {
       // Clearing the interval must not discard an already-started dedicated
       // response: after a pair switch that response may still own admission
@@ -2227,7 +2227,14 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
           </Link>
 
           <nav className="topbar-nav" aria-label="Workspace sections">
-            <Link href="/market" aria-current={marketOnly ? "page" : undefined}>
+            <Link
+              href={
+                selectedPair && selectedPair !== "SOL/USD"
+                  ? `/market?pair=${encodeURIComponent(selectedPair)}`
+                  : "/market"
+              }
+              aria-current={marketOnly ? "page" : undefined}
+            >
               Market
             </Link>
             <Link href="/docs#pillars">Architecture</Link>
@@ -2563,6 +2570,8 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
             <PythPriceChart
               pair={selectedPair}
               spot={spot?.price ?? null}
+              spotPublishTime={spot?.publishTime ?? null}
+              spotAgeSecs={spot?.ageSecs ?? null}
               strike={strike ? Number(strike) : null}
               spotStatus={
                 spotStatusByPair[selectedPair] === "unavailable"

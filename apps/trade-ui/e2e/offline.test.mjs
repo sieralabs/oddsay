@@ -1071,3 +1071,26 @@ test("pyth-chart seeds candles chronologically from rounds data", () => {
   assert.equal(eth15m.candles[0].open, 2390.0);
   assert.equal(eth15m.candles[2].close, 2410.0);
 });
+
+test("pyth-chart isolates new bucket OHLC from prior close and preserves newer closes", () => {
+  resetChartStoreForTest();
+  const baseBucket = Math.floor(1_700_000_000 / 3600) * 3600;
+  recordPythTick("SOL/USD", 100, baseBucket + 60, { skipDisk: true });
+  recordPythTick("SOL/USD", 103, baseBucket + 3660, { skipDisk: true });
+  const s1h = getChartSeries("SOL/USD", "1h");
+  assert.equal(s1h.candles.length, 2);
+  assert.deepEqual(s1h.candles[1], {
+    time: baseBucket + 3600,
+    open: 103,
+    high: 103,
+    low: 103,
+    close: 103,
+    ticks: 1,
+  });
+
+  // Newer close at +3500 inside bucket 1 must not be overwritten by older +2700 observation
+  recordPythTick("SOL/USD", 104, baseBucket + 3500, { skipDisk: true });
+  recordPythTick("SOL/USD", 102, baseBucket + 2700, { skipDisk: true });
+  const updated = getChartSeries("SOL/USD", "1h");
+  assert.equal(updated.candles[0].close, 104);
+});

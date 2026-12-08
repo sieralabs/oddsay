@@ -91,7 +91,7 @@ export default function RoundSessionFeed({
         });
       }
     }
-    return [...localSwaps, ...swaps];
+    return [...localSwaps, ...swaps].sort((a, b) => (b.blockTime ?? 0) - (a.blockTime ?? 0));
   }, [swaps, receipts, walletAddress, pair, activeMarket]);
 
   const currentRoundSwaps = activeMarket

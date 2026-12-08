@@ -44,13 +44,18 @@ export default function MobileTabBar() {
   const jumpTo = (id: string, tab: "home" | "shield" | "trade" | "stats") => {
     setMoreOpen(false);
     setActiveTab(tab);
+    const pairParam =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("pair")
+        : null;
+    const qs = pairParam ? `?pair=${encodeURIComponent(pairParam)}` : "";
     if (id === "top") {
       if (pathname !== "/") {
-        window.location.href = "/";
+        window.location.href = `/${qs}`;
         return;
       }
     } else if (pathname !== "/market") {
-      window.location.href = `/market#${id}`;
+      window.location.href = `/market${qs}#${id}`;
       return;
     }
     window.requestAnimationFrame(() => {
