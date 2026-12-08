@@ -2507,56 +2507,54 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
             )}
 
             {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
-            {!marketOnly && (
-              <WalletBar
-                mode={session.mode}
-                walletName={session.walletName}
-                status={status}
-                error={session.error}
-                address={publicKey ? publicKey.toBase58() : null}
-                sol={session.balances?.sol ?? null}
-                usdc={session.balances?.usdc ?? null}
-                onRefresh={session.mode === "external" ? session.refresh : session.retryOrDrip}
-                onAirdropSol={session.airdropSol}
-                onOpenConnect={() => {
-                  session.refreshDiscovered();
-                  session.setPickerOpen(true);
-                }}
-                onDripFaucet={session.dripExternalFaucet}
-                onSwitchToBurner={session.switchToBurner}
-                onDisconnect={session.disconnectExternal}
-                modeSwitchDisabled={
-                  buyBusy !== null ||
-                  claimBusy !== null ||
-                  resetBusy ||
-                  reconciliationPending ||
-                  uncertainTx !== null
-                }
-                onReset={resetWallet}
-                onImportKey={importSecretWallet}
-                exportKey={burner.exportKey}
-                archivedKeys={burner.archivedKeys}
-                onRestoreArchived={restoreArchivedWallet}
-                resetError={resetError}
-                unclassifiedTokenCount={unclassifiedTokenCount}
-                resetDisabled={
-                  buyBusy !== null ||
-                  claimBusy !== null ||
-                  resetBusy ||
-                  reconciliationPending ||
-                  uncertainTx !== null ||
-                  claimable.length > 0 ||
-                  hasHeldPositions
-                }
-                restoreDisabled={
-                  buyBusy !== null ||
-                  claimBusy !== null ||
-                  resetBusy ||
-                  reconciliationPending ||
-                  uncertainTx !== null
-                }
-              />
-            )}
+            <WalletBar
+              mode={session.mode}
+              walletName={session.walletName}
+              status={status}
+              error={session.error}
+              address={publicKey ? publicKey.toBase58() : null}
+              sol={session.balances?.sol ?? null}
+              usdc={session.balances?.usdc ?? null}
+              onRefresh={session.mode === "external" ? session.refresh : session.retryOrDrip}
+              onAirdropSol={session.airdropSol}
+              onOpenConnect={() => {
+                session.refreshDiscovered();
+                session.setPickerOpen(true);
+              }}
+              onDripFaucet={session.dripExternalFaucet}
+              onSwitchToBurner={session.switchToBurner}
+              onDisconnect={session.disconnectExternal}
+              modeSwitchDisabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null
+              }
+              onReset={resetWallet}
+              onImportKey={importSecretWallet}
+              exportKey={burner.exportKey}
+              archivedKeys={burner.archivedKeys}
+              onRestoreArchived={restoreArchivedWallet}
+              resetError={resetError}
+              unclassifiedTokenCount={unclassifiedTokenCount}
+              resetDisabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null ||
+                claimable.length > 0 ||
+                hasHeldPositions
+              }
+              restoreDisabled={
+                buyBusy !== null ||
+                claimBusy !== null ||
+                resetBusy ||
+                reconciliationPending ||
+                uncertainTx !== null
+              }
+            />
 
             <div id="market-terminal">
               <MarketSelector

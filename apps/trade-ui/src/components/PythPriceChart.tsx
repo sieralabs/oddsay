@@ -40,11 +40,33 @@ function formatPrice(value: number, pair: SupportedPair): string {
   })}`;
 }
 
+const UTC_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
 function formatUtcHm(unixSec: number): string {
   const d = new Date(unixSec * 1000);
   const hh = String(d.getUTCHours()).padStart(2, "0");
   const mm = String(d.getUTCMinutes()).padStart(2, "0");
   return `${hh}:${mm}`;
+}
+
+function formatUtcAxisLabel(unixSec: number, includeDate: boolean): string {
+  const d = new Date(unixSec * 1000);
+  const hm = formatUtcHm(unixSec);
+  if (!includeDate) return hm;
+  return `${UTC_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${hm}`;
 }
 
 function mergeTickIntoCandles(
@@ -470,6 +492,57 @@ export function PythPriceChart({
         ? yFor(strike)
         : null;
 
+    const xTicks: Array<{
+      x: number;
+      label: string;
+      anchor: "start" | "middle" | "end";
+      isEdge: boolean;
+    }> = [];
+    if (visible.length === 1) {
+      xTicks.push({
+        x: xFor(0),
+        label: formatUtcAxisLabel(visible[0].time, true),
+        anchor: "middle",
+        isEdge: true,
+      });
+    } else if (visible.length > 1) {
+      const n = visible.length;
+      const desired = W < 520 ? 3 : 5;
+      const minGap = W < 520 ? 74 : 88;
+      const picked: number[] = [0];
+      let lastX = xFor(0);
+      const endX = xFor(n - 1);
+      for (let k = 1; k < desired - 1; k++) {
+        const idx = Math.round((k * (n - 1)) / (desired - 1));
+        if (idx <= 0 || idx >= n - 1) continue;
+        const cx = xFor(idx);
+        if (cx - lastX >= minGap && endX - cx >= minGap) {
+          picked.push(idx);
+          lastX = cx;
+        }
+      }
+      if (endX - xFor(0) >= 64) {
+        picked.push(n - 1);
+      }
+      let prevDay = -1;
+      for (let j = 0; j < picked.length; j++) {
+        const idx = picked[j];
+        const ts = visible[idx].time;
+        const day = Math.floor(ts / 86400);
+        const includeDate = j === 0 || day !== prevDay;
+        prevDay = day;
+        const isLast = j === picked.length - 1 && picked.length > 1;
+        xTicks.push({
+          x: xFor(idx),
+          label: isLast
+            ? `${formatUtcAxisLabel(ts, includeDate)} UTC`
+            : formatUtcAxisLabel(ts, includeDate),
+          anchor: j === 0 ? "start" : isLast ? "end" : "middle",
+          isEdge: j === 0 || isLast,
+        });
+      }
+    }
+
     const lastClose = visible[visible.length - 1].close;
     const lastY = yFor(lastClose);
 
@@ -480,6 +553,7 @@ export function PythPriceChart({
       yFor,
       xFor,
       yTicks,
+      xTicks,
       linePoints,
       areaPath,
       strikeY,
@@ -640,7 +714,7 @@ export function PythPriceChart({
               )}
               {hoveredCandle && (
                 <div className="pyth-tooltip">
-                  <span>{formatUtcHm(hoveredCandle.time)} UTC</span>
+                  <span>{formatUtcAxisLabel(hoveredCandle.time, true)} UTC</span>
                   {mode === "candle" ? (
                     <>
                       <span>O {formatPrice(hoveredCandle.open, pair)}</span>
@@ -819,30 +893,30 @@ export function PythPriceChart({
                   </g>
                 )}
 
-                {chartMath.visible.length > 0 && (
-                  <text
-                    x={chartMath.xFor(0)}
-                    y={H - 4}
-                    textAnchor={chartMath.visible.length > 1 ? "start" : "middle"}
-                    fill="rgba(161, 173, 184, 0.72)"
-                    fontSize="10"
-                    fontFamily="var(--font-mono, monospace)"
-                  >
-                    {formatUtcHm(chartMath.visible[0].time)}
-                  </text>
-                )}
-                {chartMath.visible.length > 1 && (
-                  <text
-                    x={chartMath.xFor(chartMath.visible.length - 1)}
-                    y={H - 4}
-                    textAnchor="end"
-                    fill="rgba(161, 173, 184, 0.72)"
-                    fontSize="10"
-                    fontFamily="var(--font-mono, monospace)"
-                  >
-                    {formatUtcHm(chartMath.visible[chartMath.visible.length - 1].time)}
-                  </text>
-                )}
+                {chartMath.xTicks.map((t, i) => (
+                  <g key={i}>
+                    {!t.isEdge && (
+                      <line
+                        x1={t.x}
+                        x2={t.x}
+                        y1={PAD_T}
+                        y2={PAD_T + plotH}
+                        stroke="rgba(255,255,255,0.04)"
+                        strokeWidth="1"
+                      />
+                    )}
+                    <text
+                      x={t.x}
+                      y={H - 4}
+                      textAnchor={t.anchor}
+                      fill="rgba(161, 173, 184, 0.72)"
+                      fontSize="10"
+                      fontFamily="var(--font-mono, monospace)"
+                    >
+                      {t.label}
+                    </text>
+                  </g>
+                ))}
               </svg>
             </div>
           )}
