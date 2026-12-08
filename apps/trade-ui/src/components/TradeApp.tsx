@@ -24,6 +24,7 @@ import {
 } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { PmAmmClient } from "@pm-amm/sdk";
+import { PythPriceChart } from "@/components/PythPriceChart";
 import {
   formatFailedSubmission,
   formatTransactionErrorMessage,
@@ -1088,9 +1089,7 @@ export default function TradeApp() {
   useEffect(() => {
     try {
       setQuickstartOpen(localStorage.getItem("oddsay-quickstart-dismissed") !== "1");
-    } catch {
-      setQuickstartOpen(true);
-    }
+    } catch {}
   }, []);
 
   useEffect(() => {
@@ -1630,10 +1629,6 @@ export default function TradeApp() {
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
-              // ID-scoped clear: only removes the record with this
-              // recoveryId, so the new wallet's distinct record is
-              // preserved. Keep it unguarded so a stale record from the
-              // previous wallet is always cleaned up after a switch.
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
           } else {
@@ -1642,9 +1637,7 @@ export default function TradeApp() {
               signature: effectiveSig,
             };
             writeUncertainTx(uncertain);
-            if (isCurrentWallet()) {
-              setUncertainTx(uncertain);
-            }
+            setUncertainTx(uncertain);
           }
         }
         if (!isCurrentWallet()) return;
@@ -1837,10 +1830,6 @@ export default function TradeApp() {
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
-              // ID-scoped clear: only removes the record with this
-              // recoveryId, so the new wallet's distinct record is
-              // preserved. Keep it unguarded so a stale record from the
-              // previous wallet is always cleaned up after a switch.
               setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
           } else {
@@ -1849,9 +1838,7 @@ export default function TradeApp() {
               signature: effectiveSig,
             };
             writeUncertainTx(uncertain);
-            if (isCurrentWallet()) {
-              setUncertainTx(uncertain);
-            }
+            setUncertainTx(uncertain);
           }
         }
         if (!isCurrentWallet()) return;
@@ -2398,16 +2385,13 @@ export default function TradeApp() {
                     setQuickstartOpen(false);
                     try {
                       localStorage.setItem("oddsay-quickstart-dismissed", "1");
-                    } catch {
-                      // ignore storage errors
-                    }
+                    } catch {}
                   }}
                 >
                   Hide guide
                 </button>
               </div>
             )}
-
             {overridePda &&
               activeRound &&
               activeRound.pda === overridePda &&
@@ -2496,6 +2480,7 @@ export default function TradeApp() {
               </div>
             )}
 
+            {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
             <WalletBar
               mode={session.mode}
               walletName={session.walletName}
@@ -2545,8 +2530,6 @@ export default function TradeApp() {
               }
             />
 
-            {pollError && <div className="banner error-text">devnet poll: {pollError}</div>}
-
             <div id="market-terminal">
               <MarketSelector
                 selectedPair={selectedPair}
@@ -2554,6 +2537,24 @@ export default function TradeApp() {
                 availability={pairAvailability}
               />
             </div>
+
+            <PythPriceChart
+              pair={selectedPair}
+              spot={spot?.price ?? null}
+              strike={strike ? Number(strike) : null}
+              spotStatus={
+                spotStatusByPair[selectedPair] === "unavailable"
+                  ? "unavailable"
+                  : oracleLive
+                    ? "live"
+                    : "stale"
+              }
+              roundWindow={
+                activeRound
+                  ? { startTs: activeRound.startTs, endTs: activeRound.endTs }
+                  : { startTs: roundWindow.T, endTs: roundWindow.endTs }
+              }
+            />
 
             <div className="cockpit">
               <div className="cockpit-main">
@@ -2677,6 +2678,7 @@ export default function TradeApp() {
                 pair={selectedPair}
                 activeMarket={activeRound?.pda ?? null}
                 walletAddress={publicKey?.toBase58() ?? null}
+                receipts={receipts}
               />
             </div>
 
