@@ -1630,7 +1630,13 @@ export default function TradeApp() {
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
-              setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+              // Persistence for the originating wallet stays, but only update
+              // component recovery state while that wallet is still active;
+              // otherwise a wallet switch mid-lookup would lock the new
+              // wallet with the old wallet's uncertain transaction.
+              if (isCurrentWallet()) {
+                setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+              }
             }
           } else {
             const uncertain: UncertainTransaction = {
@@ -1638,7 +1644,9 @@ export default function TradeApp() {
               signature: effectiveSig,
             };
             writeUncertainTx(uncertain);
-            setUncertainTx(uncertain);
+            if (isCurrentWallet()) {
+              setUncertainTx(uncertain);
+            }
           }
         }
         if (!isCurrentWallet()) return;
@@ -1831,7 +1839,13 @@ export default function TradeApp() {
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
-              setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+              // Persistence for the originating wallet stays, but only update
+              // component recovery state while that wallet is still active;
+              // otherwise a wallet switch mid-lookup would lock the new
+              // wallet with the old wallet's uncertain transaction.
+              if (isCurrentWallet()) {
+                setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
+              }
             }
           } else {
             const uncertain: UncertainTransaction = {
@@ -1839,7 +1853,9 @@ export default function TradeApp() {
               signature: effectiveSig,
             };
             writeUncertainTx(uncertain);
-            setUncertainTx(uncertain);
+            if (isCurrentWallet()) {
+              setUncertainTx(uncertain);
+            }
           }
         }
         if (!isCurrentWallet()) return;
