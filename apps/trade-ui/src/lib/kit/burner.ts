@@ -292,7 +292,10 @@ async function confirmSignatureHttp(
       remaining,
       `confirmation timed out: ${signature}`,
     );
-    if (status?.err) {
+    if (
+      status?.err &&
+      (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")
+    ) {
       throw new TransactionExecutionError(`transaction failed: ${stringifyRpcValue(status.err)}`);
     }
     if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") {
