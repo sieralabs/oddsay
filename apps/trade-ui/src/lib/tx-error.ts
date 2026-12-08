@@ -1,8 +1,20 @@
 import { mapAnchorError } from "@pm-amm/sdk";
+import type { Connection } from "@solana/web3.js";
 import { stringifyRpcValue } from "./web3-v3";
+
+const CONFIRM_CHECK_TIMEOUT_MS = 4_000;
+const FAILED_TX_LOGS_TIMEOUT_MS = 3_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function safeRpcValue(value: unknown): string {
+  try {
+    return stringifyRpcValue(value);
+  } catch {
+    return "[unserializable value]";
+  }
 }
 
 function logArray(err: Record<string, unknown>): string[] {
@@ -40,9 +52,9 @@ function collectErrorText(err: unknown, depth = 0, seen = new Set<unknown>()): s
       parts.push(...collectErrorText(err.err, depth + 1, seen));
     }
     if ("InstructionError" in err) {
-      parts.push(stringifyRpcValue(err));
+      parts.push(safeRpcValue(err));
     } else if (!(err instanceof Error)) {
-      parts.push(stringifyRpcValue(err));
+      parts.push(safeRpcValue(err));
     }
   }
   return parts;
@@ -51,7 +63,7 @@ function collectErrorText(err: unknown, depth = 0, seen = new Set<unknown>()): s
 /**
  * Flatten Errors, Anchor SendTransactionError logs, and plain RPC/web3
  * error objects (e.g. `{ InstructionError: [3, { Custom: 6007 }] }`) into
- * normalized searchable text without `[object Object]`.
+ * normalized searchable text without `[object Object]` or throwing on cycles.
  */
 export function extractTransactionErrorText(err: unknown): string {
   const joined = collectErrorText(err).join("\n");
@@ -61,8 +73,7 @@ export function extractTransactionErrorText(err: unknown): string {
 /**
  * Map a thrown transaction error to a known pm-AMM Anchor error even when
  * `@solana/web3.js` `confirmTransaction` rejects with a raw `InstructionError`
- * object or `@anchor-lang/core` `SendTransactionError(msg, logs)` misformats
- * its message as `"Unknown action \x27undefined\x27"`.
+ * object or when log lines carry the error code.
  */
 export function mapTransactionAnchorError(err: unknown): ReturnType<typeof mapAnchorError> {
   const direct = mapAnchorError(err);
@@ -91,11 +102,11 @@ export function formatTransactionErrorMessage(err: unknown): string {
       }
       if (logs.length > 0) return logs.slice(-2).join(" | ");
     }
-    return err.message || "Transaction failed";
+    return "Transaction failed";
   }
   if (isRecord(err)) {
     if (typeof err.message === "string" && err.message.trim()) return err.message;
-    return stringifyRpcValue(err);
+    return safeRpcValue(err);
   }
   return String(err);
 }
@@ -112,45 +123,117 @@ export function isPreflightRejection(
 }
 
 /**
- * True when the error proves the signed transaction landed on chain and
- * reverted atomically (no swap or claim occurred), so outcome recovery is
- * unnecessary and trading can stay unlocked.
+ * Synchronous check only for Error subclasses that guarantee confirmed/finalized
+ * commitment (never raw `getSignatureStatus` `value.err` rejections or
+ * malformed `"Unknown action 'undefined'"` wrappers without verified logs).
  */
 export function isConfirmedOnChainFailure(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
-  const rec = err as Record<string, unknown>;
-  if ("InstructionError" in rec) return true;
-  if (isRecord(rec.err) && "InstructionError" in rec.err) return true;
-  if (isRecord(rec.value) && rec.value.err !== null && rec.value.err !== undefined) return true;
+  if (!(err instanceof Error)) return false;
+  const rec = err as unknown as Record<string, unknown>;
+  if (err.name === "TransactionExecutionError" && /^transaction failed:/i.test(err.message)) {
+    return true;
+  }
+  if (
+    /^Raw transaction [1-9A-HJ-NP-Za-km-z]+ failed \(/i.test(err.message) &&
+    /"err"\s*:/.test(err.message)
+  ) {
+    return true;
+  }
+  if (
+    typeof rec.transactionMessage === "string" &&
+    /^Status:\s*\(\{"err":/i.test(rec.transactionMessage)
+  ) {
+    return true;
+  }
+  const logs = logArray(rec);
+  return (
+    logs.length > 0 &&
+    !/simulation failed/i.test(err.message) &&
+    logs.some((line) =>
+      /AnchorError thrown|failed: custom program error|Program .* failed:/i.test(line),
+    )
+  );
+}
 
-  if (err instanceof Error) {
-    if (err.name === "TransactionExecutionError" && /^transaction failed:/i.test(err.message)) {
-      return true;
-    }
-    if (
-      /^Raw transaction [1-9A-HJ-NP-Za-km-z]+ failed \(/i.test(err.message) &&
-      /"err"\s*:/.test(err.message)
-    ) {
-      return true;
-    }
-    if (
-      typeof rec.transactionMessage === "string" &&
-      /^Status:\s*\(\{"err":/i.test(rec.transactionMessage)
-    ) {
-      return true;
-    }
-    const logs = logArray(rec);
-    if (
-      logs.length > 0 &&
-      !/simulation failed/i.test(err.message) &&
-      logs.some((line) =>
-        /AnchorError thrown|failed: custom program error|Program .* failed:/i.test(line),
-      )
-    ) {
-      return true;
+async function withBoundedTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export type SignatureStatusLookup = Pick<Connection, "getSignatureStatus"> &
+  Partial<Pick<Connection, "getTransaction">>;
+
+/**
+ * Verify via RPC whether a broadcast failure already reached confirmed or
+ * finalized commitment with an on-chain error (atomic revert), and recover
+ * program logs when Anchor's SendTransactionError constructor discarded them.
+ */
+export async function resolveConfirmedTransactionFailure(
+  connection: SignatureStatusLookup,
+  signature: string,
+  err: unknown,
+): Promise<{
+  confirmedFailure: boolean;
+  mapped: ReturnType<typeof mapAnchorError>;
+  displayErr: unknown;
+}> {
+  const initialMapped = mapTransactionAnchorError(err);
+  const statusRes = await withBoundedTimeout(
+    connection.getSignatureStatus(signature, { searchTransactionHistory: false }),
+    CONFIRM_CHECK_TIMEOUT_MS,
+  );
+  const status = statusRes?.value;
+  const confirmed =
+    status !== null &&
+    status !== undefined &&
+    (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized") &&
+    status.err !== null;
+  if (!confirmed) {
+    return { confirmedFailure: false, mapped: initialMapped, displayErr: err };
+  }
+
+  let logs: string[] = [];
+  if (typeof connection.getTransaction === "function") {
+    const failedTx = await withBoundedTimeout(
+      connection.getTransaction(signature, {
+        commitment: "confirmed",
+        maxSupportedTransactionVersion: 0,
+      }),
+      FAILED_TX_LOGS_TIMEOUT_MS,
+    );
+    if (Array.isArray(failedTx?.meta?.logMessages)) {
+      logs = failedTx.meta.logMessages;
     }
   }
-  return false;
+
+  const enrichedErr =
+    logs.length > 0 || status.err
+      ? Object.assign(new Error(safeRpcValue(status.err)), {
+          err: status.err,
+          transactionLogs: logs,
+        })
+      : err;
+  const resolvedMapped = mapTransactionAnchorError(enrichedErr) ?? initialMapped;
+  return {
+    confirmedFailure: true,
+    mapped: resolvedMapped,
+    displayErr: resolvedMapped
+      ? enrichedErr
+      : err instanceof Error && !/^Unknown action 'undefined'/i.test(err.message)
+        ? err
+        : enrichedErr,
+  };
 }
 
 export function formatFailedSubmission(params: {

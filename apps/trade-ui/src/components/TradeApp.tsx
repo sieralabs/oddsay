@@ -30,6 +30,7 @@ import {
   isConfirmedOnChainFailure,
   isPreflightRejection,
   mapTransactionAnchorError,
+  resolveConfirmedTransactionFailure,
 } from "@/lib/tx-error";
 import bs58 from "bs58";
 import { round6, TICKET_PAYOUT_MUSDC } from "@oddsay/perp-shield";
@@ -1614,10 +1615,18 @@ export default function TradeApp() {
         const captured = activeIntentRef.current;
         const effectiveSig = signature ?? captured?.signature ?? null;
         const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
-        const mapped = mapTransactionAnchorError(e);
+        let mapped = mapTransactionAnchorError(e);
+        let displayErr: unknown = e;
+        const preflight = !sendReturned && isPreflightRejection(e, mapped);
+        let confirmedFailure = !sendReturned && isConfirmedOnChainFailure(e);
+        if (signedOrBroadcast && !sendReturned && !preflight && !confirmedFailure && effectiveSig) {
+          const verified = await resolveConfirmedTransactionFailure(connection, effectiveSig, e);
+          confirmedFailure = verified.confirmedFailure;
+          if (verified.mapped) mapped = verified.mapped;
+          if (verified.confirmedFailure) displayErr = verified.displayErr;
+        }
         const needsRecovery =
-          signedOrBroadcast &&
-          (sendReturned || (!isPreflightRejection(e, mapped) && !isConfirmedOnChainFailure(e)));
+          signedOrBroadcast && (sendReturned || (!preflight && !confirmedFailure));
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
@@ -1635,7 +1644,7 @@ export default function TradeApp() {
         if (!isCurrentWallet()) return;
         setActionError(
           formatFailedSubmission({
-            err: e,
+            err: displayErr,
             mapped,
             fallbackLabel: "swap failed",
             postBalanceMsg: "but the post-swap balance snapshot failed.",
@@ -1807,10 +1816,18 @@ export default function TradeApp() {
         const captured = activeIntentRef.current;
         const effectiveSig = signature ?? captured?.signature ?? null;
         const signedOrBroadcast = effectiveSig !== null || activeIntentSignedRef.current;
-        const mapped = mapTransactionAnchorError(e);
+        let mapped = mapTransactionAnchorError(e);
+        let displayErr: unknown = e;
+        const preflight = !sendReturned && isPreflightRejection(e, mapped);
+        let confirmedFailure = !sendReturned && isConfirmedOnChainFailure(e);
+        if (signedOrBroadcast && !sendReturned && !preflight && !confirmedFailure && effectiveSig) {
+          const verified = await resolveConfirmedTransactionFailure(connection, effectiveSig, e);
+          confirmedFailure = verified.confirmedFailure;
+          if (verified.mapped) mapped = verified.mapped;
+          if (verified.confirmedFailure) displayErr = verified.displayErr;
+        }
         const needsRecovery =
-          signedOrBroadcast &&
-          (sendReturned || (!isPreflightRejection(e, mapped) && !isConfirmedOnChainFailure(e)));
+          signedOrBroadcast && (sendReturned || (!preflight && !confirmedFailure));
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
@@ -1828,7 +1845,7 @@ export default function TradeApp() {
         if (!isCurrentWallet()) return;
         setClaimError(
           formatFailedSubmission({
-            err: e,
+            err: displayErr,
             mapped,
             fallbackLabel: "claim failed",
             postBalanceMsg: "but the post-claim balance lookup failed.",

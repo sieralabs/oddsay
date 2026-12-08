@@ -349,6 +349,8 @@ export interface AssetFeed {
   feedId: string;
   pythAccountEnv: string;
   category: "crypto" | "metal" | "fx";
+  /** Prior pinned receiver accounts accepted when settling/verifying previously-captured rounds. */
+  legacyPythAccounts?: PublicKey[];
   /** False when no devnet receiver account exists (scan-verified); the pair fails loudly. */
   available: boolean;
 }
@@ -379,6 +381,7 @@ export const ASSETS: AssetFeed[] = [
     ),
     feedId: "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
     pythAccountEnv: "ODDSAY_PYTH_BTC_USD_ACCOUNT",
+    legacyPythAccounts: [new PublicKey("3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N")],
     category: "crypto",
     available: true,
   },
@@ -403,6 +406,7 @@ export const ASSETS: AssetFeed[] = [
     ),
     feedId: "765d2ba906dbc32ca17cc11f5310a89e9ee1f6420508c63861f2f8ba4ee34bb2",
     pythAccountEnv: "ODDSAY_PYTH_XAU_USD_ACCOUNT",
+    legacyPythAccounts: [new PublicKey("5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6")],
     category: "metal",
     available: true,
   },
@@ -419,6 +423,11 @@ export const ASSETS: AssetFeed[] = [
     available: false,
   },
 ];
+
+export function isApprovedPythAccount(asset: AssetFeed, account: string): boolean {
+  if (account === asset.pythAccount.toBase58()) return true;
+  return asset.legacyPythAccounts?.some((key) => key.toBase58() === account) ?? false;
+}
 
 export function assetForPair(pair: string | undefined): AssetFeed {
   const found = ASSETS.find((a) => a.pair === (pair ?? "SOL/USD"));

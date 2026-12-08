@@ -863,61 +863,150 @@ test("summary self-fetch falls back to the IPv4 loopback listener when request o
   assert.equal(body.mode, "deterministic-fallback");
 });
 
+const { LegacySendTransactionError } = (() => {
+  const { SendTransactionError } = require("@solana/web3.js");
+  return { LegacySendTransactionError: SendTransactionError };
+})();
+
 const {
   formatFailedSubmission,
   formatTransactionErrorMessage,
   isConfirmedOnChainFailure,
   isPreflightRejection,
   mapTransactionAnchorError,
+  resolveConfirmedTransactionFailure,
 } = await import(join(root, "src/lib/tx-error.ts"));
 
-test("raw InstructionError from web3 confirmTransaction maps to Anchor error without locking trading", () => {
+const SAMPLE_SIG =
+  "4d2cpywCHTb3juWJyTTH6FGTHPfq9wh53WcGPcoPy5YJBBkMbipztojzbXM2yBEhBwPEux1dpU9RdbKWLtXQEcWB";
+
+test("raw InstructionError from web3 confirmTransaction maps SlippageExceeded without unlocking on processed status", async () => {
   const err = { InstructionError: [3, { Custom: 6007 }] };
   const mapped = mapTransactionAnchorError(err);
   assert.equal(mapped?.name, "SlippageExceeded");
-  assert.equal(isConfirmedOnChainFailure(err), true);
-  assert.equal(isPreflightRejection(err, mapped), false);
-  const needsRecovery =
-    false || (!isPreflightRejection(err, mapped) && !isConfirmedOnChainFailure(err));
-  assert.equal(needsRecovery, false);
-  const msg = formatFailedSubmission({
+  assert.equal(isConfirmedOnChainFailure(err), false);
+
+  const processedCheck = await resolveConfirmedTransactionFailure(
+    {
+      getSignatureStatus: async () => ({
+        context: { slot: 1 },
+        value: { slot: 1, confirmations: 0, err, confirmationStatus: "processed" },
+      }),
+    },
+    SAMPLE_SIG,
     err,
-    mapped,
+  );
+  assert.equal(processedCheck.confirmedFailure, false);
+  assert.equal(processedCheck.mapped?.name, "SlippageExceeded");
+  const lockedMsg = formatFailedSubmission({
+    err: processedCheck.displayErr,
+    mapped: processedCheck.mapped,
     fallbackLabel: "swap failed",
     postBalanceMsg: "but the post-swap balance snapshot failed.",
     sendReturned: false,
-    needsRecovery,
-    effectiveSig:
-      "4d2cpywCHTb3juWJyTTH6FGTHPfq9wh53WcGPcoPy5YJBBkMbipztojzbXM2yBEhBwPEux1dpU9RdbKWLtXQEcWB",
+    needsRecovery: true,
+    effectiveSig: SAMPLE_SIG,
   });
-  assert.equal(msg.includes("[object Object]"), false);
+  assert.equal(lockedMsg.includes("[object Object]"), false);
+  assert.match(lockedMsg, /SlippageExceeded/);
+  assert.match(lockedMsg, /outcome is unknown and trading stays locked/);
+
+  const confirmedCheck = await resolveConfirmedTransactionFailure(
+    {
+      getSignatureStatus: async () => ({
+        context: { slot: 1 },
+        value: { slot: 1, confirmations: 1, err, confirmationStatus: "confirmed" },
+      }),
+    },
+    SAMPLE_SIG,
+    err,
+  );
+  assert.equal(confirmedCheck.confirmedFailure, true);
+  assert.equal(confirmedCheck.mapped?.name, "SlippageExceeded");
+  const unlockedMsg = formatFailedSubmission({
+    err: confirmedCheck.displayErr,
+    mapped: confirmedCheck.mapped,
+    fallbackLabel: "swap failed",
+    postBalanceMsg: "but the post-swap balance snapshot failed.",
+    sendReturned: false,
+    needsRecovery: false,
+    effectiveSig: SAMPLE_SIG,
+  });
+  assert.equal(unlockedMsg.includes("outcome is unknown"), false);
+  assert.match(unlockedMsg, /SlippageExceeded/);
+});
+
+test("real positional Anchor SendTransactionError(msg, logs) does not auto-unlock alone and recovers SlippageExceeded from tx logs", async () => {
+  const logs = [
+    "Program GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y invoke [1]",
+    "Program log: AnchorError thrown in programs/pm_amm/src/instructions/swap.rs:171. Error Code: SlippageExceeded. Error Number: 6007. Error Message: Slippage tolerance exceeded.",
+    "Program GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y failed: custom program error: 0x1777",
+  ];
+  // Reproduce @anchor-lang/core's positional call against web3.js 1.98 SendTransactionError.
+  const err = new LegacySendTransactionError(
+    `Raw transaction ${SAMPLE_SIG} failed ({"err":{"InstructionError":[3,{"Custom":6007}]}})`,
+    logs,
+  );
+  assert.equal(err.message, "Unknown action 'undefined'");
+  assert.equal(err.transactionLogs, undefined);
+  assert.equal(isConfirmedOnChainFailure(err), false);
+
+  const verified = await resolveConfirmedTransactionFailure(
+    {
+      getSignatureStatus: async () => ({
+        context: { slot: 10 },
+        value: {
+          slot: 10,
+          confirmations: null,
+          err: { InstructionError: [3, { Custom: 6007 }] },
+          confirmationStatus: "finalized",
+        },
+      }),
+      getTransaction: async () => ({
+        meta: { err: { InstructionError: [3, { Custom: 6007 }] }, logMessages: logs },
+      }),
+    },
+    SAMPLE_SIG,
+    err,
+  );
+  assert.equal(verified.confirmedFailure, true);
+  assert.equal(verified.mapped?.name, "SlippageExceeded");
+  const msg = formatFailedSubmission({
+    err: verified.displayErr,
+    mapped: verified.mapped,
+    fallbackLabel: "swap failed",
+    postBalanceMsg: "but the post-swap balance snapshot failed.",
+    sendReturned: false,
+    needsRecovery: false,
+    effectiveSig: SAMPLE_SIG,
+  });
+  assert.equal(msg.includes("Unknown action"), false);
   assert.equal(msg.includes("outcome is unknown"), false);
   assert.match(msg, /SlippageExceeded/);
 });
 
-test("Anchor SendTransactionError with Unknown action undefined and logs decodes SlippageExceeded cleanly", () => {
-  const err = Object.assign(new Error("Unknown action 'undefined'"), {
-    transactionLogs: [
-      "Program GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y invoke [1]",
-      "Program log: AnchorError thrown in programs/pm_amm/src/instructions/swap.rs:171. Error Code: SlippageExceeded. Error Number: 6007. Error Message: Slippage tolerance exceeded.",
-      "Program GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y failed: custom program error: 0x1777",
-    ],
-  });
-  const mapped = mapTransactionAnchorError(err);
-  assert.equal(mapped?.name, "SlippageExceeded");
-  assert.equal(isConfirmedOnChainFailure(err), true);
-  assert.match(formatTransactionErrorMessage(err), /SlippageExceeded/);
+test("circular error objects do not throw during error formatting or mapping", () => {
+  const circular = {};
+  circular.self = circular;
+  assert.equal(mapTransactionAnchorError(circular), null);
+  assert.equal(formatTransactionErrorMessage(circular), "[unserializable value]");
+  assert.equal(isConfirmedOnChainFailure(circular), false);
 });
 
-test("unknown confirmation timeout stays uncertain and formats clearly", () => {
+test("unknown confirmation timeout stays uncertain and formats clearly", async () => {
   const err = new Error("Transaction was not confirmed in 60.00 seconds");
-  const mapped = mapTransactionAnchorError(err);
-  assert.equal(mapped, null);
-  assert.equal(isConfirmedOnChainFailure(err), false);
-  assert.equal(isPreflightRejection(err, mapped), false);
-  const msg = formatFailedSubmission({
+  const verified = await resolveConfirmedTransactionFailure(
+    {
+      getSignatureStatus: async () => ({ context: { slot: 1 }, value: null }),
+    },
+    "5xSigTimeoutExample",
     err,
-    mapped,
+  );
+  assert.equal(verified.confirmedFailure, false);
+  assert.equal(verified.mapped, null);
+  const msg = formatFailedSubmission({
+    err: verified.displayErr,
+    mapped: verified.mapped,
     fallbackLabel: "swap failed",
     postBalanceMsg: "but the post-swap balance snapshot failed.",
     sendReturned: false,
