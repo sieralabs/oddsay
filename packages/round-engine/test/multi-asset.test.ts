@@ -61,7 +61,7 @@ test("registered feeds pin scan-verified devnet accounts and EUR/USD fails loudl
   );
   assert.equal(
     byPair["BTC/USD"].pythAccount.toBase58(),
-    "3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N",
+    "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
   );
   assert.equal(
     byPair["ETH/USD"].pythAccount.toBase58(),
@@ -69,7 +69,7 @@ test("registered feeds pin scan-verified devnet accounts and EUR/USD fails loudl
   );
   assert.equal(
     byPair["XAU/USD"].pythAccount.toBase58(),
-    "5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6",
+    "2uPQGpm8X4ZkxMHxrAW1QuhXcse1AHEgPih6Xp9NuEWW",
   );
   // EUR/USD has no devnet receiver account: registered unavailable, never silently enabled.
   assert.equal(byPair["EUR/USD"].available, false);
