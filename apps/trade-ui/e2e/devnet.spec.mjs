@@ -91,7 +91,7 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
 
   // 1. Open the built app on the e2e market's direct link.
   await page.goto(`/?market=${marketPda}`);
-  await expect(page.getByRole("heading", { name: /ODDSAY/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /ODDSAY/ }).first()).toBeVisible();
 
   // 2. A burner wallet is created and funded by the faucet (no wallet install).
   const walletLine = page.locator(".wallet-status .mono").first();
@@ -123,6 +123,12 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
     );
     const topUpSig = await sendAndConfirmTransaction(ctx.conn, topUp, [ctx.wallet]);
     console.log(`[e2e] burner SOL top-up from the authority: ${topUpSig}`);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: /ODDSAY/ }).first()).toBeVisible();
+    await expect(walletLine).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator(".wallet-status .muted")).toContainText(/SOL/, {
+      timeout: 60_000,
+    });
   }
 
   // 3. The live round view shows the e2e market with an exact quote.
