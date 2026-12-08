@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PublicKey } from "@solana/web3.js";
 import { bodyNeedsHistoryRpc, createConnection, createRoutedRpcFetch } from "../src/config";
 
 const HELIUS = "https://devnet.helius-rpc.com/?api-key=secret-helius";
@@ -158,18 +159,20 @@ test("createConnection sends both live and history calls to explicit ODDSAY_RPC_
     },
     async () => {
       const seenUrls: string[] = [];
-      const fetchImpl: typeof fetch = async (input) => {
+      const fetchImpl: typeof fetch = async (input, init) => {
         seenUrls.push(String(input));
-        return Response.json({ jsonrpc: "2.0", result: null, id: 1 });
+        const method = JSON.parse(String(init?.body)).method;
+        return Response.json({
+          jsonrpc: "2.0",
+          result: method === "getSignaturesForAddress" ? [] : { context: { slot: 1 }, value: null },
+          id: 1,
+        });
       };
       const conn = createConnection({ fetchImpl });
       assert.equal(conn.rpcEndpoint, "http://127.0.0.1:8899/");
-      // Call through the connection custom fetch directly for both live and history methods.
-      const rpcFetch = conn as unknown as {
-        _rpcRequest: (m: string, args: unknown[]) => Promise<unknown>;
-      };
-      await rpcFetch._rpcRequest("getAccountInfo", ["11111111111111111111111111111111"]);
-      await rpcFetch._rpcRequest("getSignaturesForAddress", ["11111111111111111111111111111111"]);
+      const key = new PublicKey("11111111111111111111111111111111");
+      await conn.getAccountInfo(key);
+      await conn.getSignaturesForAddress(key);
       assert.ok(seenUrls.length >= 2);
       assert.ok(seenUrls.every((u) => u === "http://127.0.0.1:8899/"));
     },
@@ -185,16 +188,19 @@ test("createConnection routes live calls to OrbitFlare and history calls to Heli
     },
     async () => {
       const seenUrls: string[] = [];
-      const fetchImpl: typeof fetch = async (input) => {
+      const fetchImpl: typeof fetch = async (input, init) => {
         seenUrls.push(String(input));
-        return Response.json({ jsonrpc: "2.0", result: null, id: 1 });
+        const method = JSON.parse(String(init?.body)).method;
+        return Response.json({
+          jsonrpc: "2.0",
+          result: method === "getSignaturesForAddress" ? [] : { context: { slot: 1 }, value: null },
+          id: 1,
+        });
       };
       const conn = createConnection({ fetchImpl });
-      const rpcFetch = conn as unknown as {
-        _rpcRequest: (m: string, args: unknown[]) => Promise<unknown>;
-      };
-      await rpcFetch._rpcRequest("getAccountInfo", ["11111111111111111111111111111111"]);
-      await rpcFetch._rpcRequest("getSignaturesForAddress", ["11111111111111111111111111111111"]);
+      const key = new PublicKey("11111111111111111111111111111111");
+      await conn.getAccountInfo(key);
+      await conn.getSignaturesForAddress(key);
       assert.deepEqual(seenUrls, [
         "https://devnet.rpc.orbitflare.com",
         "https://devnet.helius-rpc.com/?api-key=secret-helius",

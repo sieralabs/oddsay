@@ -24,10 +24,20 @@ import {
   COLLATERAL_MINT,
   PROGRAM_ID,
   createConnection,
+  createLegacyConnection,
   sleep,
   TX_EXPIRY_GRACE_BLOCKS,
 } from "./config";
 import { Side } from "./rounds";
+import {
+  legacyConnection as createRawLegacyConnection,
+  legacyKeypair,
+  type LegacyConnection,
+  type LegacyKeypair,
+  LegacyVersionedTransaction,
+  type LegacyTransaction,
+} from "@oddsay/web3-legacy";
+import { samePublicKey, toLegacyPublicKey, toV3Instruction, toV3PublicKey } from "./web3-v3";
 
 type SplToken = typeof import("@solana/spl-token", { with: { "resolution-mode": "import" } });
 let splTokenModule: SplToken | null = null;
@@ -302,10 +312,29 @@ export class MarketOps {
   private roClient: PmAmmClient | null = null;
   private provider: AnchorProvider | null = null;
   private collateralDecimalsChecked = false;
+  private readonly defaultConnection: boolean;
+  private legacyRpc: LegacyConnection | null = null;
+  private legacyPayer: LegacyKeypair | null = null;
 
   constructor(payer: Keypair, connection?: Connection) {
     this.payer = payer;
     this.connection = connection ?? createConnection();
+    this.defaultConnection = connection === undefined;
+  }
+
+  private legacyConnection(): LegacyConnection {
+    if (!this.legacyRpc) {
+      this.legacyRpc =
+        this.defaultConnection || !/^https?:\/\//u.test(this.connection.rpcEndpoint)
+          ? createLegacyConnection()
+          : createRawLegacyConnection(this.connection.rpcEndpoint, { commitment: "confirmed" });
+    }
+    return this.legacyRpc;
+  }
+
+  private legacySigner(): LegacyKeypair {
+    if (!this.legacyPayer) this.legacyPayer = legacyKeypair(this.payer);
+    return this.legacyPayer;
   }
 
   get payerPubkey(): PublicKey {
@@ -316,7 +345,7 @@ export class MarketOps {
   async assertSixDecimalCollateral(): Promise<void> {
     if (this.collateralDecimalsChecked) return;
     const token = await splToken();
-    const mint = await token.getMint(this.connection, COLLATERAL_MINT);
+    const mint = await token.getMint(this.legacyConnection(), toLegacyPublicKey(COLLATERAL_MINT));
     if (mint.decimals !== 6) {
       throw new Error(
         `collateral mint ${COLLATERAL_MINT.toBase58()} has ${mint.decimals} decimals; round-engine fixed amounts require 6`,
@@ -328,23 +357,33 @@ export class MarketOps {
   /** Signing client (built once). */
   signing(): PmAmmClient {
     if (!this.signClient) {
+      const payer = this.legacySigner();
       const wallet = {
-        publicKey: this.payer.publicKey,
-        signTransaction: async (tx: { sign: (p: Keypair) => void }) => {
-          tx.sign(this.payer);
+        publicKey: payer.publicKey,
+        signTransaction: async (tx: LegacyTransaction | LegacyVersionedTransaction) => {
+          if (tx instanceof LegacyVersionedTransaction) tx.sign([payer]);
+          else tx.sign(payer);
           return tx;
         },
-        signAllTransactions: async (txs: { sign: (p: Keypair) => void }[]) => {
-          txs.forEach((tx) => tx.sign(this.payer));
+        signAllTransactions: async (txs: (LegacyTransaction | LegacyVersionedTransaction)[]) => {
+          txs.forEach((tx) => {
+            if (tx instanceof LegacyVersionedTransaction) tx.sign([payer]);
+            else tx.sign(payer);
+          });
           return txs;
         },
       };
-      this.provider = new AnchorProvider(this.connection, wallet as never, {
+      this.provider = new AnchorProvider(this.legacyConnection(), wallet as never, {
         commitment: "confirmed",
       });
-      this.signClient = PmAmmClient.fromProvider(this.provider, PROGRAM_ID, COLLATERAL_MINT, {
-        commitment: "confirmed",
-      });
+      this.signClient = PmAmmClient.fromProvider(
+        this.provider,
+        toLegacyPublicKey(PROGRAM_ID),
+        toLegacyPublicKey(COLLATERAL_MINT),
+        {
+          commitment: "confirmed",
+        },
+      );
     }
     return this.signClient;
   }
@@ -352,7 +391,11 @@ export class MarketOps {
   readOnlyClient(): PmAmmClient {
     if (!this.signClient) {
       if (!this.roClient) {
-        this.roClient = PmAmmClient.readOnly(this.connection, PROGRAM_ID, COLLATERAL_MINT);
+        this.roClient = PmAmmClient.readOnly(
+          this.legacyConnection(),
+          toLegacyPublicKey(PROGRAM_ID),
+          toLegacyPublicKey(COLLATERAL_MINT),
+        );
       }
       return this.roClient;
     }
@@ -360,13 +403,17 @@ export class MarketOps {
   }
 
   marketPda(marketId: number | bigint): PublicKey {
-    return this.readOnlyClient().marketPda(marketId);
+    return toV3PublicKey(this.readOnlyClient().marketPda(marketId));
   }
 
   async ataExists(owner: PublicKey, mint: PublicKey): Promise<boolean> {
     const { getAccount } = await splToken();
     try {
-      await getAccount(this.connection, await this.ataAddress(owner, mint), "confirmed");
+      await getAccount(
+        this.legacyConnection(),
+        toLegacyPublicKey(await this.ataAddress(owner, mint)),
+        "confirmed",
+      );
       return true;
     } catch (err) {
       if (isMissingTokenAccountError(err)) return false;
@@ -381,7 +428,13 @@ export class MarketOps {
     allowOffCurve = false,
   ): Promise<PublicKey> {
     const { getAssociatedTokenAddress } = await splToken();
-    return getAssociatedTokenAddress(mint, owner, allowOffCurve);
+    return toV3PublicKey(
+      await getAssociatedTokenAddress(
+        toLegacyPublicKey(mint),
+        toLegacyPublicKey(owner),
+        allowOffCurve,
+      ),
+    );
   }
 
   /** ATA-creation instruction when the account is missing. */
@@ -393,15 +446,17 @@ export class MarketOps {
     const { createAssociatedTokenAccountIdempotentInstruction, getAccount } = await splToken();
     const ata = await this.ataAddress(owner, mint, allowOffCurve);
     try {
-      await getAccount(this.connection, ata, "confirmed");
+      await getAccount(this.legacyConnection(), toLegacyPublicKey(ata), "confirmed");
       return undefined;
     } catch (err) {
       if (isMissingTokenAccountError(err)) {
-        return createAssociatedTokenAccountIdempotentInstruction(
-          this.payer.publicKey,
-          ata,
-          owner,
-          mint,
+        return toV3Instruction(
+          createAssociatedTokenAccountIdempotentInstruction(
+            toLegacyPublicKey(this.payer.publicKey),
+            toLegacyPublicKey(ata),
+            toLegacyPublicKey(owner),
+            toLegacyPublicKey(mint),
+          ),
         );
       }
       throw err;
@@ -411,7 +466,7 @@ export class MarketOps {
   async balances(): Promise<{ solLamports: number; musdcRaw: bigint }> {
     await this.assertSixDecimalCollateral();
     const sol = await this.connection.getBalance(this.payer.publicKey, "confirmed");
-    return { solLamports: sol, musdcRaw: await this.tokenBalance(COLLATERAL_MINT) };
+    return { solLamports: Number(sol), musdcRaw: await this.tokenBalance(COLLATERAL_MINT) };
   }
 
   /**
@@ -430,36 +485,44 @@ export class MarketOps {
     await this.assertSixDecimalCollateral();
     const client = this.signing();
     const authority = this.payer.publicKey;
-    const market = client.marketPda(input.marketId);
+    const authorityLegacy = toLegacyPublicKey(authority);
+    const marketLegacy = client.marketPda(input.marketId);
+    const market = toV3PublicKey(marketLegacy);
     const ixs: TransactionInstruction[] = [computeBudget()];
 
     if (!(await this.ataExists(authority, COLLATERAL_MINT))) {
       const { createAssociatedTokenAccountIdempotentInstruction } = await splToken();
       ixs.push(
-        createAssociatedTokenAccountIdempotentInstruction(
-          authority,
-          await this.ataAddress(authority, COLLATERAL_MINT),
-          authority,
-          COLLATERAL_MINT,
+        toV3Instruction(
+          createAssociatedTokenAccountIdempotentInstruction(
+            authorityLegacy,
+            toLegacyPublicKey(await this.ataAddress(authority, COLLATERAL_MINT)),
+            authorityLegacy,
+            toLegacyPublicKey(COLLATERAL_MINT),
+          ),
         ),
       );
     }
 
     ixs.push(
-      await client.ix.initializeMarket({
-        authority,
-        marketId: input.marketId,
-        endTs: input.endTs,
-        name: input.name,
-        initialPriceBps: 5000,
-      }),
+      toV3Instruction(
+        await client.ix.initializeMarket({
+          authority: authorityLegacy,
+          marketId: input.marketId,
+          endTs: input.endTs,
+          name: input.name,
+          initialPriceBps: 5000,
+        }),
+      ),
     );
     ixs.push(
-      await client.ix.depositLiquidity({
-        signer: authority,
-        market,
-        amount: input.seedRaw,
-      }),
+      toV3Instruction(
+        await client.ix.depositLiquidity({
+          signer: authorityLegacy,
+          market: marketLegacy,
+          amount: input.seedRaw,
+        }),
+      ),
     );
 
     const signature = await this.sendTracked(ixs, onSignature);
@@ -479,7 +542,9 @@ export class MarketOps {
     await this.assertSixDecimalCollateral();
     const client = this.signing();
     const signer = this.payer.publicKey;
-    let m = await client.fetchMarket(input.market);
+    const signerLegacy = toLegacyPublicKey(signer);
+    const marketLegacy = toLegacyPublicKey(input.market);
+    let m = await client.fetchMarket(marketLegacy);
     if (!m) throw new Error("trade: market not found");
     const now = Math.floor(Date.now() / 1000);
     if (now >= Number(m.endTs)) throw new Error("trade: market already ended");
@@ -491,7 +556,7 @@ export class MarketOps {
     }
     const amountInRaw = BigInt(Math.round(input.musdc * 1_000_000));
     if (amountInRaw < 1n) throw new Error("trade: amount rounds below one raw unit");
-    const accrualSignature = await client.send.accrue(input.market);
+    const accrualSignature = await client.send.accrue(marketLegacy);
     // The accrual is confirmed and paid for the moment send returns. If the RPC
     // view is still catching up, throwing here would make the caller retry the
     // whole trade and pay for another accrual on every pass; absorb the lag by
@@ -522,21 +587,23 @@ export class MarketOps {
 
     const ixs: TransactionInstruction[] = [computeBudget()];
     for (const pre of [
-      await this.ensureAtaIx(this.payer.publicKey, m.collateralMint),
-      await this.ensureAtaIx(this.payer.publicKey, m.yesMint),
-      await this.ensureAtaIx(this.payer.publicKey, m.noMint),
-      await this.ensureAtaIx(PROTOCOL_DAO, m.collateralMint, true),
+      await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.collateralMint)),
+      await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.yesMint)),
+      await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.noMint)),
+      await this.ensureAtaIx(toV3PublicKey(PROTOCOL_DAO), toV3PublicKey(m.collateralMint), true),
     ]) {
       if (pre) ixs.push(pre);
     }
     ixs.push(
-      await client.ix.swap({
-        signer,
-        market: input.market,
-        direction: input.side === "yes" ? "usdcToYes" : "usdcToNo",
-        amountIn: amountInRaw,
-        minOutput: minOutputRaw,
-      }),
+      toV3Instruction(
+        await client.ix.swap({
+          signer: signerLegacy,
+          market: marketLegacy,
+          direction: input.side === "yes" ? "usdcToYes" : "usdcToNo",
+          amountIn: amountInRaw,
+          minOutput: minOutputRaw,
+        }),
+      ),
     );
     // The accrual round-trip and ATA lookups above can take many seconds; the
     // initial expiry check at entry no longer proves the swap can still land.
@@ -589,7 +656,7 @@ export class MarketOps {
       market,
       minSlot !== undefined ? { commitment: "confirmed", minContextSlot: minSlot } : "confirmed",
     );
-    if (minSlot !== undefined && context.slot < minSlot) {
+    if (minSlot !== undefined && Number(context.slot) < minSlot) {
       throw new Error(
         `RPC view slot ${context.slot} is behind required transaction slot ${minSlot}`,
       );
@@ -610,13 +677,15 @@ export class MarketOps {
     minSlot?: number,
     observedSlot?: { slot?: number },
   ): Promise<ReturnType<typeof decodeLpPositionAccount> | null> {
-    const pda = client.lpPosition(market, this.payer.publicKey);
+    const pda = toV3PublicKey(
+      client.lpPosition(toLegacyPublicKey(market), toLegacyPublicKey(this.payer.publicKey)),
+    );
     const { context, value } = await this.connection.getAccountInfoAndContext(
       pda,
       minSlot !== undefined ? { commitment: "confirmed", minContextSlot: minSlot } : "confirmed",
     );
-    if (observedSlot) observedSlot.slot = context.slot;
-    if (minSlot !== undefined && context.slot < minSlot) {
+    if (observedSlot) observedSlot.slot = Number(context.slot);
+    if (minSlot !== undefined && Number(context.slot) < minSlot) {
       throw new Error(
         `RPC view slot ${context.slot} is behind required transaction slot ${minSlot}`,
       );
@@ -640,7 +709,7 @@ export class MarketOps {
     await this.assertSixDecimalCollateral();
     const client = this.signing();
     const [m, lp] = await Promise.all([
-      client.fetchMarket(market),
+      client.fetchMarket(toLegacyPublicKey(market)),
       this.fetchLpPositionAt(client, market, minLpSlot, lpObservation),
     ]);
     if (!m) throw new Error("claimLpResiduals: market not found");
@@ -661,14 +730,19 @@ export class MarketOps {
     if (yesRaw === 0n && noRaw === 0n) return undefined;
 
     const pre = [
-      await this.ensureAtaIx(this.payer.publicKey, m.yesMint),
-      await this.ensureAtaIx(this.payer.publicKey, m.noMint),
+      await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.yesMint)),
+      await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.noMint)),
     ].filter((ix): ix is TransactionInstruction => !!ix);
     const signature = await this.sendTracked(
       [
         computeBudget(),
         ...pre,
-        await client.ix.claimLpResiduals({ signer: this.payer.publicKey, market }),
+        toV3Instruction(
+          await client.ix.claimLpResiduals({
+            signer: toLegacyPublicKey(this.payer.publicKey),
+            market: toLegacyPublicKey(market),
+          }),
+        ),
       ],
       onSignature,
     );
@@ -685,11 +759,13 @@ export class MarketOps {
     const client = this.signing();
     const ixs = [
       computeBudget(),
-      await client.ix.resolveMarket({
-        signer: this.payer.publicKey,
-        market,
-        side,
-      }),
+      toV3Instruction(
+        await client.ix.resolveMarket({
+          signer: toLegacyPublicKey(this.payer.publicKey),
+          market: toLegacyPublicKey(market),
+          side,
+        }),
+      ),
     ];
     return this.sendTracked(ixs, onSignature);
   }
@@ -707,26 +783,31 @@ export class MarketOps {
   ): Promise<{ signature?: string; winningRaw: bigint; losingRaw: bigint } | undefined> {
     await this.assertSixDecimalCollateral();
     const client = this.signing();
-    const m = await client.fetchMarket(market);
+    const m = await client.fetchMarket(toLegacyPublicKey(market));
     if (!m) throw new Error("claim: market not found");
     if (!m.resolved) throw new Error("claim: market not resolved");
     const winner = decodeWinningSide(m.winningSide);
     if (!winner) throw new Error("claim: market has no valid winning side");
-    const winnerMint = winner === "yes" ? m.yesMint : m.noMint;
-    const loserMint = winner === "yes" ? m.noMint : m.yesMint;
+    const winnerMint = toV3PublicKey(winner === "yes" ? m.yesMint : m.noMint);
+    const loserMint = toV3PublicKey(winner === "yes" ? m.noMint : m.yesMint);
     const winningRaw = await this.tokenBalanceAt(winnerMint, minBalanceSlot);
     const losingRaw = await this.tokenBalanceAt(loserMint, minBalanceSlot);
     if (winningRaw === 0n && losingRaw === 0n) return { winningRaw, losingRaw };
     const pre = [
-      await this.ensureAtaIx(this.payer.publicKey, m.collateralMint),
-      await this.ensureAtaIx(this.payer.publicKey, m.yesMint),
-      await this.ensureAtaIx(this.payer.publicKey, m.noMint),
+      await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.collateralMint)),
+      await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.yesMint)),
+      await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.noMint)),
     ].filter((ix): ix is TransactionInstruction => !!ix);
     const signature = await this.sendTracked(
       [
         computeBudget(),
         ...pre,
-        await client.ix.claimWinnings({ signer: this.payer.publicKey, market }),
+        toV3Instruction(
+          await client.ix.claimWinnings({
+            signer: toLegacyPublicKey(this.payer.publicKey),
+            market: toLegacyPublicKey(market),
+          }),
+        ),
       ],
       onSignature,
     );
@@ -764,7 +845,7 @@ export class MarketOps {
   }> {
     await this.assertSixDecimalCollateral();
     const client = this.signing();
-    const m = await client.fetchMarket(market);
+    const m = await client.fetchMarket(toLegacyPublicKey(market));
     if (!m) throw new Error("recoverVoid: market not found");
     if (m.resolved) throw new Error("recoverVoid: market is already resolved");
 
@@ -782,19 +863,21 @@ export class MarketOps {
     let withdrawSignature: string | undefined;
     if (!skipWithdraw && sharesRaw > 0n && lp) {
       const pre = [
-        await this.ensureAtaIx(this.payer.publicKey, m.yesMint),
-        await this.ensureAtaIx(this.payer.publicKey, m.noMint),
+        await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.yesMint)),
+        await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.noMint)),
       ].filter((ix): ix is TransactionInstruction => !!ix);
       withdrawSignature = await this.sendTracked(
         [
           computeBudget(),
           ...pre,
-          await client.ix.withdrawLiquidity({
-            signer: this.payer.publicKey,
-            market,
-            sharesToBurn: lp.shares,
-            collateralMint: m.collateralMint,
-          }),
+          toV3Instruction(
+            await client.ix.withdrawLiquidity({
+              signer: toLegacyPublicKey(this.payer.publicKey),
+              market: toLegacyPublicKey(market),
+              sharesToBurn: lp.shares,
+              collateralMint: toLegacyPublicKey(m.collateralMint),
+            }),
+          ),
         ],
         (signature, lastValidBlockHeight) =>
           onWithdraw?.({ signature, lastValidBlockHeight, sharesRaw }),
@@ -820,26 +903,28 @@ export class MarketOps {
         noRaw: 0n,
       };
     }
-    const yesRaw = await this.tokenBalanceAt(m.yesMint, withdrawSlot);
-    const noRaw = await this.tokenBalanceAt(m.noMint, withdrawSlot);
+    const yesRaw = await this.tokenBalanceAt(toV3PublicKey(m.yesMint), withdrawSlot);
+    const noRaw = await this.tokenBalanceAt(toV3PublicKey(m.noMint), withdrawSlot);
     const pairRaw = yesRaw < noRaw ? yesRaw : noRaw;
     let redeemSignature: string | undefined;
     if (pairRaw > 0n) {
       const pre = [
-        await this.ensureAtaIx(this.payer.publicKey, m.collateralMint),
-        await this.ensureAtaIx(this.payer.publicKey, m.yesMint),
-        await this.ensureAtaIx(this.payer.publicKey, m.noMint),
+        await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.collateralMint)),
+        await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.yesMint)),
+        await this.ensureAtaIx(this.payer.publicKey, toV3PublicKey(m.noMint)),
       ].filter((ix): ix is TransactionInstruction => !!ix);
       redeemSignature = await this.sendTracked(
         [
           computeBudget(),
           ...pre,
-          await client.ix.redeemPair({
-            signer: this.payer.publicKey,
-            market,
-            amount: pairRaw,
-            collateralMint: m.collateralMint,
-          }),
+          toV3Instruction(
+            await client.ix.redeemPair({
+              signer: toLegacyPublicKey(this.payer.publicKey),
+              market: toLegacyPublicKey(market),
+              amount: pairRaw,
+              collateralMint: toLegacyPublicKey(m.collateralMint),
+            }),
+          ),
         ],
         (signature, lastValidBlockHeight) =>
           onRedeem?.({ signature, lastValidBlockHeight, pairRaw }),
@@ -857,11 +942,12 @@ export class MarketOps {
     tx.feePayer = this.payer.publicKey;
     const latest = await this.connection.getLatestBlockhash("confirmed");
     tx.recentBlockhash = latest.blockhash;
-    tx.sign(this.payer);
+    await tx.sign(this.payer);
     if (!tx.signature) throw new Error("tracked transaction was not signed");
     const signature = base58Encode(tx.signature);
-    onSignature?.(signature, latest.lastValidBlockHeight);
-    const wire = tx.serialize();
+    const lastValidBlockHeight = Number(latest.lastValidBlockHeight);
+    onSignature?.(signature, lastValidBlockHeight);
+    const wire = await tx.serialize();
     await this.connection.sendRawTransaction(wire);
     // Confirm over plain HTTP polling: web3.js confirmTransaction lazily opens
     // an internal rpc-websockets client with infinite reconnects and never
@@ -877,8 +963,8 @@ export class MarketOps {
       if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") {
         return signature;
       }
-      const height = await this.connection.getBlockHeight("confirmed").catch(() => 0);
-      if (height > latest.lastValidBlockHeight + 8) {
+      const height = Number(await this.connection.getBlockHeight("confirmed").catch(() => 0));
+      if (height > lastValidBlockHeight + 8) {
         throw new Error(`tracked transaction expired before confirmation: ${signature}`);
       }
       if (Date.now() >= deadline) {
@@ -892,7 +978,12 @@ export class MarketOps {
     const status = await this.connection.getSignatureStatus(signature, {
       searchTransactionHistory: true,
     });
-    return status.value;
+    if (!status.value) return null;
+    return {
+      ...status.value,
+      slot: Number(status.value.slot),
+      confirmationStatus: status.value.confirmationStatus ?? undefined,
+    };
   }
 
   async signatureSlot(signature: string): Promise<number | undefined> {
@@ -917,7 +1008,9 @@ export class MarketOps {
     marketId: number,
     endTs: number,
   ): Promise<{ signature: string; slot: number; seedRaw: string } | undefined> {
-    const expectedLp = this.signing().lpPosition(market, this.payer.publicKey);
+    const expectedLp = toV3PublicKey(
+      this.signing().lpPosition(toLegacyPublicKey(market), toLegacyPublicKey(this.payer.publicKey)),
+    );
     let before: string | undefined;
     for (let batch = 0; batch < 20; batch++) {
       const signatures = await this.connection.getSignaturesForAddress(
@@ -962,7 +1055,7 @@ export class MarketOps {
         if (Number(initData.readBigInt64LE(16)) !== endTs) continue;
         return {
           signature: info.signature,
-          slot: tx.slot ?? info.slot,
+          slot: Number(tx.slot ?? info.slot),
           seedRaw: depositData.readBigUInt64LE(8).toString(),
         };
       }
@@ -992,7 +1085,7 @@ export class MarketOps {
       if (!signatures.length) return undefined;
       let reachedFloor = false;
       for (const info of signatures) {
-        if (minSlot !== undefined && info.slot < minSlot) {
+        if (minSlot !== undefined && Number(info.slot) < minSlot) {
           reachedFloor = true;
           break;
         }
@@ -1011,7 +1104,7 @@ export class MarketOps {
           const instructionMarket = keys[ix.accountIndexes[1]];
           return signer?.equals(this.payer.publicKey) && instructionMarket?.equals(market);
         });
-        if (matched) return { signature: info.signature, slot: tx.slot ?? info.slot };
+        if (matched) return { signature: info.signature, slot: Number(tx.slot ?? info.slot) };
       }
       if (reachedFloor || signatures.length < 100) return undefined;
       before = signatures[signatures.length - 1].signature;
@@ -1019,17 +1112,20 @@ export class MarketOps {
   }
 
   async blockHeight(): Promise<number> {
-    return this.connection.getBlockHeight("confirmed");
+    return Number(await this.connection.getBlockHeight("confirmed"));
   }
 
   /** On-chain market state for status output. */
   async fetchMarket(market: PublicKey) {
-    return this.readOnlyClient().fetchMarket(market);
+    return this.readOnlyClient().fetchMarket(toLegacyPublicKey(market));
   }
 
   /** LP shares held for a market (shares remain open after post-resolution residual claims). */
   async fetchLpShares(market: PublicKey): Promise<bigint> {
-    const lp = await this.readOnlyClient().fetchLpPosition(market, this.payer.publicKey);
+    const lp = await this.readOnlyClient().fetchLpPosition(
+      toLegacyPublicKey(market),
+      toLegacyPublicKey(this.payer.publicKey),
+    );
     return lp ? BigInt(lp.shares.toString()) : 0n;
   }
 
@@ -1040,15 +1136,22 @@ export class MarketOps {
       ata,
       minSlot !== undefined ? { commitment: "confirmed", minContextSlot: minSlot } : "confirmed",
     );
-    if (minSlot !== undefined && context.slot < minSlot) {
+    if (minSlot !== undefined && Number(context.slot) < minSlot) {
       throw new Error(
         `RPC view slot ${context.slot} is behind required transaction slot ${minSlot}`,
       );
     }
     if (!value) return 0n;
     const { unpackAccount } = await splToken();
-    const account = unpackAccount(ata, value);
-    if (!account.mint.equals(mint) || !account.owner.equals(this.payer.publicKey)) {
+    const legacyInfo = {
+      ...value,
+      data: Buffer.from(value.data),
+      lamports: Number(value.lamports),
+      owner: toLegacyPublicKey(value.owner),
+      rentEpoch: Number(value.rentEpoch),
+    };
+    const account = unpackAccount(toLegacyPublicKey(ata), legacyInfo);
+    if (!samePublicKey(account.mint, mint) || !samePublicKey(account.owner, this.payer.publicKey)) {
       throw new Error(`unexpected token account binding for ${ata.toBase58()}`);
     }
     return account.amount;

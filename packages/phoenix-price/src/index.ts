@@ -6,6 +6,7 @@ import {
   PROGRAM_ID,
   type LadderLevel,
 } from "@ellipsis-labs/phoenix-sdk";
+import { legacyPublicKey } from "@oddsay/web3-legacy";
 
 export const DEFAULT_DEVNET_RPC_URL = "https://api.devnet.solana.com";
 export const PHOENIX_PROGRAM_ID = PROGRAM_ADDRESS;
@@ -499,7 +500,7 @@ export async function fetchPhoenixSolUsdcPrice(
     if (clockAccount === null) {
       return failure("CLOCK_NOT_FOUND", "the Solana clock sysvar account was not found");
     }
-    if (!marketAccount.owner.equals(PROGRAM_ID)) {
+    if (marketAccount.owner.toBase58() !== PROGRAM_ID.toBase58()) {
       return failure(
         "WRONG_MARKET",
         "the Phoenix SOL/USDC market account is not owned by the Phoenix program",
@@ -508,7 +509,10 @@ export async function fetchPhoenixSolUsdcPrice(
 
     let marketState: MarketState;
     try {
-      marketState = MarketState.load({ address: marketKey, buffer: marketAccount.data });
+      marketState = MarketState.load({
+        address: legacyPublicKey(marketKey),
+        buffer: Buffer.from(marketAccount.data),
+      });
     } catch (error) {
       return failure(
         "MARKET_DESERIALIZATION_ERROR",
@@ -520,7 +524,7 @@ export async function fetchPhoenixSolUsdcPrice(
 
     let clock: ReturnType<typeof deserializeClockData>;
     try {
-      clock = deserializeClockData(clockAccount.data);
+      clock = deserializeClockData(Buffer.from(clockAccount.data));
     } catch (error) {
       return failure(
         "CLOCK_DESERIALIZATION_ERROR",

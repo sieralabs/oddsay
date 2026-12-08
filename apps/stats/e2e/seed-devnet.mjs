@@ -24,7 +24,15 @@ import { readFileSync } from "node:fs";
 import { getHeliusRpcUrl, redactHeliusApiKey } from "@oddsay/rpc-config";
 
 const require = createRequire(import.meta.url);
-const { Connection, Keypair, PublicKey, LAMPORTS_PER_SOL } = require("@solana/web3.js");
+const {
+  LegacyConnection: Connection,
+  LegacyKeypair: Keypair,
+  LegacyPublicKey: PublicKey,
+  LegacyTransaction: Transaction,
+  LegacySystemProgram: SystemProgram,
+  LegacyLAMPORTS_PER_SOL: LAMPORTS_PER_SOL,
+  legacySendAndConfirmTransaction: sendAndConfirmTransaction,
+} = require("@oddsay/web3-legacy");
 const { AnchorProvider, Wallet } = require("@anchor-lang/core");
 const { PmAmmClient } = require("@pm-amm/sdk");
 const { getAssociatedTokenAddress, getAccount, TOKEN_PROGRAM_ID } = require("@solana/spl-token");
@@ -146,7 +154,6 @@ async function main() {
     if (burnerSol < 5_000_000) {
       // Public airdrop is rate-limited; the builder wallet (devnet-only,
       // faucet-funded) funds the burner instead.
-      const { SystemProgram, Transaction, sendAndConfirmTransaction } = require("@solana/web3.js");
       const transfer = new Transaction().add(
         SystemProgram.transfer({
           fromPubkey: builder.publicKey,

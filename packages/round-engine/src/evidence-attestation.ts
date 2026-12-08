@@ -27,7 +27,7 @@ function privateKeyFromSolana(secretKey: Uint8Array): crypto.KeyObject {
 
 function publicKeyFromSolana(publicKey: PublicKey): crypto.KeyObject {
   return crypto.createPublicKey({
-    key: Buffer.concat([SPKI_ED25519_PREFIX, publicKey.toBuffer()]),
+    key: Buffer.concat([SPKI_ED25519_PREFIX, Buffer.from(publicKey.toBytes())]),
     format: "der",
     type: "spki",
   });

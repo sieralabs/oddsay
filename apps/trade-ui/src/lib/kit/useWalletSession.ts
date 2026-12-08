@@ -427,7 +427,7 @@ export function useWalletSession(opts: {
   }, [mode, airdropBurnerSol, extKey, connection, readExternalBalances]);
 
   const isSubmissionValid = useCallback(
-    (address: string) => {
+    async (address: string) => {
       if (mode === "external") return extKeyRef.current?.toBase58() === address;
       return isWalletStored(address, storageKey);
     },

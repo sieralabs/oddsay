@@ -20,7 +20,7 @@ const ORACLE_ACCOUNT = "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE";
 function update(opts: { price?: bigint; expo?: number; publishTime?: number } = {}): Buffer {
   const b = Buffer.alloc(PRICE_UPDATE_MIN_LEN);
   PRICE_UPDATE_V2_DISCRIMINATOR.copy(b, 0);
-  new PublicKey(WRITE_AUTHORITY).toBuffer().copy(b, 8);
+  Buffer.from(new PublicKey(WRITE_AUTHORITY).toBytes()).copy(b, 8);
   const { price = 15_012_345_678n, expo = -8, publishTime = 1_800_000_001 } = opts;
   b.writeUInt8(1, 40); // VerificationLevel::Full
   Buffer.from(FEED, "hex").copy(b, 41);

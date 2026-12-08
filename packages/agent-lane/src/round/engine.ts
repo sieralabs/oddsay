@@ -16,14 +16,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import {
-  Connection,
-  Keypair,
-  PublicKey,
-  SystemProgram,
-  Transaction,
-  LAMPORTS_PER_SOL,
-} from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SystemProgram, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PmAmmClient, type MarketAccount } from "@pm-amm/sdk";
 
@@ -55,12 +48,13 @@ import { iso, nowSec, round6, sleep } from "../util";
 import { balances, faucetFund, loadWallet, makeClient, RPC_URL, USDC_MINT } from "../wallet";
 import {
   claimWinningsHttp,
-  confirmHttp,
+  sendIxsHttp,
   createMarketHttp,
   resolveMarketHttp,
   swapHttp,
 } from "../send";
 import { buildReceipt } from "./receipt";
+import { toLegacyPublicKey, toV3PublicKey } from "../web3-v3";
 import type {
   ClaimRecord,
   DecisionRecord,
@@ -124,7 +118,7 @@ function findUnfinished(stateDir: string): string | null {
 }
 
 async function ensureSol(conn: Connection, kp: Keypair, minSol: number) {
-  const sol = (await conn.getBalance(kp.publicKey)) / LAMPORTS_PER_SOL;
+  const sol = Number(await conn.getBalance(kp.publicKey)) / LAMPORTS_PER_SOL;
   if (sol >= minSol) return;
   throw new FundingRequiredError(
     kp.publicKey.toBase58(),
@@ -145,17 +139,13 @@ async function fundUsdc(conn: Connection, pk: PublicKey, min: number, log: (m: s
 }
 
 async function sendSol(conn: Connection, from: Keypair, to: PublicKey, sol: number) {
-  const sig = await conn.sendTransaction(
-    new Transaction().add(
-      SystemProgram.transfer({
-        fromPubkey: from.publicKey,
-        toPubkey: to,
-        lamports: Math.floor(sol * LAMPORTS_PER_SOL),
-      }),
-    ),
-    [from],
-  );
-  await confirmHttp(conn, sig);
+  await sendIxsHttp(conn, from, [
+    SystemProgram.transfer({
+      fromPubkey: from.publicKey,
+      toPubkey: to,
+      lamports: Math.floor(sol * LAMPORTS_PER_SOL),
+    }),
+  ]);
 }
 
 /** Next 900-second clock boundary (rounds align to UTC :00/:15/:30/:45). */
@@ -176,7 +166,9 @@ async function waitUntil(ts: number, log: (m: string) => void) {
 }
 
 async function mintBalance(conn: Connection, mint: PublicKey, owner: PublicKey): Promise<number> {
-  const ata = getAssociatedTokenAddressSync(mint, owner);
+  const ata = toV3PublicKey(
+    getAssociatedTokenAddressSync(toLegacyPublicKey(mint), toLegacyPublicKey(owner)),
+  );
   try {
     return Number((await conn.getTokenAccountBalance(ata)).value.amount);
   } catch {
@@ -226,7 +218,7 @@ function trainModel(file: string): { model: LogisticModel; card: ModelCard } {
 }
 
 async function fetchMarket(client: PmAmmClient, market: PublicKey): Promise<MarketAccount> {
-  const m = await client.fetchMarket(market);
+  const m = await client.fetchMarket(toLegacyPublicKey(market));
   if (!m) throw new Error(`market ${market.toBase58()} not found`);
   return m;
 }
@@ -306,7 +298,7 @@ async function completeSwap(
       maxSupportedTransactionVersion: 0,
       commitment: "confirmed",
     });
-    blockTime = tx?.blockTime ?? null;
+    blockTime = tx?.blockTime === null || tx?.blockTime === undefined ? null : Number(tx.blockTime);
   } catch {
     blockTime = null;
   }
@@ -324,7 +316,7 @@ async function completeSwap(
     usdcBefore: round6(pending.usdcBefore / 1e6),
     usdcAfter: round6(usdcAfter / 1e6),
     solBefore: pending.solBefore,
-    solAfter,
+    solAfter: Number(solAfter),
     tokensBefore: pending.tokensBefore,
     tokensAfter,
     priceBefore: pending.priceBefore,
@@ -369,7 +361,7 @@ async function swapFor(
   save: () => void,
 ): Promise<FillRecord> {
   const direction = side === "UP" ? "usdcToYes" : "usdcToNo";
-  const mint = side === "UP" ? market.yesMint : market.noMint;
+  const mint = toV3PublicKey(side === "UP" ? market.yesMint : market.noMint);
 
   if (state.pendingSwap) {
     const pending = state.pendingSwap;
@@ -414,7 +406,7 @@ async function swapFor(
   const minOut = minOutput(quote, 100);
   const usdcBefore = await mintBalance(conn, USDC_MINT, wallet.publicKey);
   const tokensBefore = await mintBalance(conn, mint, wallet.publicKey);
-  const solBefore = await conn.getBalance(wallet.publicKey);
+  const solBefore = Number(await conn.getBalance(wallet.publicKey));
   const pre = poolStateFromRaw(rawFromMarket(market), nowSec());
   const pending: PendingSwapRecord = {
     agent,
@@ -475,9 +467,9 @@ export async function runRound(
   mkdirSync(o.stateDir, { recursive: true });
 
   const conn = new Connection(RPC_URL, "confirmed");
-  const creator = loadWallet(o.keysDir, "creator");
-  const executorA = loadWallet(o.keysDir, "A");
-  const walletB = loadWallet(o.keysDir, "B");
+  const creator = await loadWallet(o.keysDir, "creator");
+  const executorA = await loadWallet(o.keysDir, "A");
+  const walletB = await loadWallet(o.keysDir, "B");
 
   let state: RoundState | null = null;
   const resumeId = opts.resume ?? findUnfinished(o.stateDir);
@@ -501,7 +493,7 @@ export async function runRound(
     await fundUsdc(conn, executorA.publicKey, 40, log);
     await fundUsdc(conn, walletB.publicKey, 40, log);
     for (const w of [executorA, walletB]) {
-      const sol = (await conn.getBalance(w.publicKey)) / LAMPORTS_PER_SOL;
+      const sol = Number(await conn.getBalance(w.publicKey)) / LAMPORTS_PER_SOL;
       if (sol < 0.004) {
         await sendSol(conn, creator, w.publicKey, 0.02);
         log(`funded ${w.publicKey.toBase58().slice(0, 8)}… with 0.02 devSOL for fees`);
@@ -1019,7 +1011,8 @@ export async function runRound(
           maxSupportedTransactionVersion: 0,
           commitment: "confirmed",
         });
-        resolveBlockTime = tx?.blockTime ?? null;
+        resolveBlockTime =
+          tx?.blockTime === null || tx?.blockTime === undefined ? null : Number(tx.blockTime);
       } catch {
         resolveBlockTime = null;
       }
@@ -1068,7 +1061,8 @@ export async function runRound(
             maxSupportedTransactionVersion: 0,
             commitment: "confirmed",
           });
-          settlement.resolveBlockTime = tx?.blockTime ?? null;
+          settlement.resolveBlockTime =
+            tx?.blockTime === null || tx?.blockTime === undefined ? null : Number(tx.blockTime);
         } catch {
           settlement.resolveBlockTime = null;
         }
@@ -1105,7 +1099,7 @@ export async function runRound(
           reason: "no fill",
           usdcBefore: round6(before / 1e6),
           usdcAfter: round6(before / 1e6),
-          solAfter: await conn.getBalance(kp.publicKey),
+          solAfter: Number(await conn.getBalance(kp.publicKey)),
         });
         save();
         continue;
@@ -1147,7 +1141,7 @@ export async function runRound(
             : "losing tokens burned, 0 payout",
         usdcBefore: round6((state.pendingClaim?.usdcBefore ?? before) / 1e6),
         usdcAfter: round6(after / 1e6),
-        solAfter: await conn.getBalance(kp.publicKey),
+        solAfter: Number(await conn.getBalance(kp.publicKey)),
       };
       settlement.claims.push(claim);
       state.pendingClaim = null;

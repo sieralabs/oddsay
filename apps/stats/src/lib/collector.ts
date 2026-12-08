@@ -12,8 +12,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { Connection, PublicKey } from "@solana/web3.js";
 import { PmAmmClient } from "@pm-amm/sdk";
+import { legacyConnection, legacyPublicKey } from "@oddsay/web3-legacy";
 import {
   CACHE_DIR,
   MUSDC_MINT,
@@ -151,14 +151,14 @@ class StatsCollector {
     // import resolves to the SDK's CJS build (dist/index.cjs) in the built
     // server - its ESM build does a named BN import from CommonJS
     // @anchor-lang/core, which Node 22 rejects.
-    const connection = new Connection(RPC_URL, {
+    const connection = legacyConnection(RPC_URL, {
       commitment: "confirmed",
       httpHeaders: RPC_HEADERS,
     });
     this.client = PmAmmClient.readOnly(
       connection,
-      new PublicKey(PM_AMM_PROGRAM_ID),
-      new PublicKey(MUSDC_MINT),
+      legacyPublicKey(PM_AMM_PROGRAM_ID),
+      legacyPublicKey(MUSDC_MINT),
     );
     bindCoder(this.client);
     this.swapAccountNames = accountNamesOf(this.client, "swap");

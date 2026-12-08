@@ -14,15 +14,15 @@
  * with real funds; for mainnet, use a real wallet or an embedded-wallet
  * provider.
  */
-import {
-  Connection,
-  Keypair,
-  LAMPORTS_PER_SOL,
-  PublicKey,
-  Transaction,
-  VersionedTransaction,
-} from "@solana/web3.js";
+import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import { AnchorProvider } from "@anchor-lang/core";
+import {
+  legacyConnection,
+  legacyKeypair,
+  type LegacyTransaction,
+  LegacyVersionedTransaction,
+} from "@oddsay/web3-legacy";
+import { toLegacyPublicKey, toV3PublicKey } from "../web3-v3";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PmAmmClient } from "@pm-amm/sdk";
 import bs58 from "bs58";
@@ -74,12 +74,12 @@ export function listArchivedBurners(storageKey = DEFAULT_KEY): ArchivedBurner[] 
   }
 }
 
-export function archiveBurnerSecret(
+export async function archiveBurnerSecret(
   secretBase58: string,
   storageKey = DEFAULT_KEY,
-): ArchivedBurner[] {
+): Promise<ArchivedBurner[]> {
   const trimmed = secretBase58.trim();
-  const kp = Keypair.fromSecretKey(bs58.decode(trimmed));
+  const kp = await Keypair.fromSecretKey(bs58.decode(trimmed));
   const address = kp.publicKey.toBase58();
   const existing = listArchivedBurners(storageKey).filter((entry) => entry.address !== address);
   const next: ArchivedBurner[] = [
@@ -93,35 +93,35 @@ export function archiveBurnerSecret(
   return next;
 }
 
-export function isWalletStored(address: string, storageKey = DEFAULT_KEY): boolean {
+export async function isWalletStored(address: string, storageKey = DEFAULT_KEY): Promise<boolean> {
   try {
     const saved = localStorage.getItem(storageKey);
     if (!saved) return false;
-    return Keypair.fromSecretKey(bs58.decode(saved)).publicKey.toBase58() === address;
+    return (await Keypair.fromSecretKey(bs58.decode(saved))).publicKey.toBase58() === address;
   } catch {
     return false;
   }
 }
 
 /** The saved burner, or a new one (saved immediately). Browser only. */
-export function loadOrCreateBurner(storageKey = DEFAULT_KEY): Keypair {
+export async function loadOrCreateBurner(storageKey = DEFAULT_KEY): Promise<Keypair> {
   const saved = localStorage.getItem(storageKey);
   if (saved) {
     try {
-      return Keypair.fromSecretKey(bs58.decode(saved));
+      return await Keypair.fromSecretKey(bs58.decode(saved));
     } catch {
       // corrupted entry: fall through and replace it
     }
   }
-  const kp = Keypair.generate();
+  const kp = await Keypair.generate();
   localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
   return kp;
 }
 
 /** Derive the public base58 address from a secret key string, or return null if invalid. */
-export function addressFromSecret(secretBase58: string): string | null {
+export async function addressFromSecret(secretBase58: string): Promise<string | null> {
   try {
-    return Keypair.fromSecretKey(bs58.decode(secretBase58.trim())).publicKey.toBase58();
+    return (await Keypair.fromSecretKey(bs58.decode(secretBase58.trim()))).publicKey.toBase58();
   } catch {
     return null;
   }
@@ -137,18 +137,21 @@ export function exportBurner(storageKey = DEFAULT_KEY): string | null {
 }
 
 /** Replace the burner with an exported one (archiving any previous valid key first). Throws on an invalid key. */
-export function importBurner(secretBase58: string, storageKey = DEFAULT_KEY): Keypair {
-  const kp = Keypair.fromSecretKey(bs58.decode(secretBase58.trim()));
+export async function importBurner(
+  secretBase58: string,
+  storageKey = DEFAULT_KEY,
+): Promise<Keypair> {
+  const kp = await Keypair.fromSecretKey(bs58.decode(secretBase58.trim()));
   const previous = localStorage.getItem(storageKey);
   if (previous) {
     let prevAddress: string | null = null;
     try {
-      prevAddress = Keypair.fromSecretKey(bs58.decode(previous)).publicKey.toBase58();
+      prevAddress = (await Keypair.fromSecretKey(bs58.decode(previous))).publicKey.toBase58();
     } catch {
       prevAddress = null;
     }
     if (prevAddress && prevAddress !== kp.publicKey.toBase58()) {
-      archiveBurnerSecret(previous, storageKey);
+      await archiveBurnerSecret(previous, storageKey);
     }
   }
   localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
@@ -156,42 +159,45 @@ export function importBurner(secretBase58: string, storageKey = DEFAULT_KEY): Ke
 }
 
 /** Archive the previous keypair durably, then replace the burner with a fresh key. */
-export function replaceBurner(storageKey = DEFAULT_KEY): Keypair {
+export async function replaceBurner(storageKey = DEFAULT_KEY): Promise<Keypair> {
   const previous = localStorage.getItem(storageKey);
   if (previous) {
     let validPrevious = false;
     try {
-      Keypair.fromSecretKey(bs58.decode(previous));
+      await Keypair.fromSecretKey(bs58.decode(previous));
       validPrevious = true;
     } catch {
       validPrevious = false;
     }
     if (validPrevious) {
-      archiveBurnerSecret(previous, storageKey);
+      await archiveBurnerSecret(previous, storageKey);
     }
   }
-  const kp = Keypair.generate();
+  const kp = await Keypair.generate();
   localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
   return kp;
 }
 
 /** Restore a previously archived burner key, archiving the active key first if valid and different. */
-export function restoreArchivedBurner(address: string, storageKey = DEFAULT_KEY): Keypair {
+export async function restoreArchivedBurner(
+  address: string,
+  storageKey = DEFAULT_KEY,
+): Promise<Keypair> {
   const entry = listArchivedBurners(storageKey).find((item) => item.address === address);
   if (!entry) {
     throw new Error(`archived burner key for ${address} was not found`);
   }
-  const target = Keypair.fromSecretKey(bs58.decode(entry.secretKey));
+  const target = await Keypair.fromSecretKey(bs58.decode(entry.secretKey));
   const previous = localStorage.getItem(storageKey);
   if (previous) {
     let prevAddress: string | null = null;
     try {
-      prevAddress = Keypair.fromSecretKey(bs58.decode(previous)).publicKey.toBase58();
+      prevAddress = (await Keypair.fromSecretKey(bs58.decode(previous))).publicKey.toBase58();
     } catch {
       prevAddress = null;
     }
     if (prevAddress && prevAddress !== target.publicKey.toBase58()) {
-      archiveBurnerSecret(previous, storageKey);
+      await archiveBurnerSecret(previous, storageKey);
     }
   }
   localStorage.setItem(storageKey, bs58.encode(target.secretKey));
@@ -211,7 +217,9 @@ export interface Balances {
 }
 
 export async function getBalances(connection: Connection, owner: PublicKey): Promise<Balances> {
-  const ata = getAssociatedTokenAddressSync(DEVNET.usdcMint, owner);
+  const ata = toV3PublicKey(
+    getAssociatedTokenAddressSync(toLegacyPublicKey(DEVNET.usdcMint), toLegacyPublicKey(owner)),
+  );
   const [lamports, usdc] = await Promise.all([
     connection.getBalance(owner),
     connection
@@ -219,12 +227,39 @@ export async function getBalances(connection: Connection, owner: PublicKey): Pro
       .then((b) => Number(b.value.uiAmount ?? 0))
       .catch(() => 0), // no token account yet
   ]);
-  return { sol: lamports / LAMPORTS_PER_SOL, usdc };
+  return { sol: Number(lamports) / LAMPORTS_PER_SOL, usdc };
 }
 
 export type FundResult =
   | { funded: true; signature: string; usdc: number; sol: number }
   | { funded: false; reason: string; retryAfterSecs?: number };
+
+/** Recreate the browser connection at the v1 dependency boundary. */
+export function legacyBrowserConnection(connection: Connection) {
+  return legacyConnection(connection.rpcEndpoint, {
+    commitment: "confirmed",
+    ...(connection.rpcEndpoint.includes("/api/rpc")
+      ? { wsEndpoint: "wss://api.devnet.solana.com" }
+      : {}),
+  });
+}
+
+async function confirmSignatureHttp(
+  connection: Connection,
+  signature: string,
+  timeoutMs = 60_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const status = (await connection.getSignatureStatuses([signature])).value[0];
+    if (status?.err) throw new Error(`transaction failed: ${JSON.stringify(status.err)}`);
+    if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") {
+      return;
+    }
+    if (Date.now() >= deadline) throw new Error(`confirmation timed out: ${signature}`);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  }
+}
 
 /**
  * Ask the faucet for mUSDC (+ devnet SOL for fees) as a "player" wallet.
@@ -269,7 +304,7 @@ export async function fundBurner(connection: Connection, owner: PublicKey): Prom
       const retry = Number(res.headers.get("Retry-After")) || undefined;
       return { funded: false, reason: body.error ?? `faucet ${res.status}`, retryAfterSecs: retry };
     }
-    await connection.confirmTransaction(body.signature, "confirmed");
+    await confirmSignatureHttp(connection, body.signature);
     return { funded: true, signature: body.signature, usdc: body.amount, sol: body.sol ?? 0 };
   } catch (e) {
     const fallback = await requestStarterMusdc(owner);
@@ -357,7 +392,7 @@ export async function requestDevnetSol(
   try {
     const airdropConn = new Connection(DEVNET.rpc, "confirmed");
     const sig = await airdropConn.requestAirdrop(owner, Math.round(solAmount * LAMPORTS_PER_SOL));
-    await connection.confirmTransaction(sig, "confirmed");
+    await confirmSignatureHttp(connection, sig);
     return { funded: true, signature: sig, usdc: 0, sol: solAmount };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -415,17 +450,18 @@ export function keypairWallet(
   isCurrent?: () => boolean,
   onSigned?: (info: SignedTransactionInfo) => void,
 ) {
-  const sign = <T extends Transaction | VersionedTransaction>(tx: T): T => {
+  const legacyKp = legacyKeypair(kp);
+  const sign = <T extends LegacyTransaction | LegacyVersionedTransaction>(tx: T): T => {
     if (isCurrent && !isCurrent()) throw new Error("burner wallet was replaced");
-    if (tx instanceof VersionedTransaction) tx.sign([kp]);
-    else tx.partialSign(kp);
+    if (tx instanceof LegacyVersionedTransaction) tx.sign([legacyKp]);
+    else tx.partialSign(legacyKp);
     if (onSigned) {
-      const sigBytes = tx instanceof VersionedTransaction ? tx.signatures[0] : tx.signature;
+      const sigBytes = tx instanceof LegacyVersionedTransaction ? tx.signatures[0] : tx.signature;
       if (!sigBytes || !sigBytes.some((b) => b !== 0)) {
         throw new Error("signed transaction is missing a signature");
       }
       const blockhash =
-        tx instanceof VersionedTransaction
+        tx instanceof LegacyVersionedTransaction
           ? tx.message.recentBlockhash
           : (tx.recentBlockhash ?? null);
       onSigned({ signature: bs58.encode(sigBytes), blockhash });
@@ -433,11 +469,13 @@ export function keypairWallet(
     return tx;
   };
   return {
-    publicKey: kp.publicKey,
-    payer: kp,
-    signTransaction: async <T extends Transaction | VersionedTransaction>(tx: T) => sign(tx),
-    signAllTransactions: async <T extends Transaction | VersionedTransaction>(txs: T[]) =>
-      txs.map(sign),
+    publicKey: legacyKp.publicKey,
+    payer: legacyKp,
+    signTransaction: async <T extends LegacyTransaction | LegacyVersionedTransaction>(tx: T) =>
+      sign(tx),
+    signAllTransactions: async <T extends LegacyTransaction | LegacyVersionedTransaction>(
+      txs: T[],
+    ) => txs.map(sign),
   };
 }
 
@@ -448,8 +486,13 @@ export function createBurnerClient(
   isCurrent?: () => boolean,
   onSigned?: (info: SignedTransactionInfo) => void,
 ): PmAmmClient {
-  const provider = new AnchorProvider(connection, keypairWallet(kp, isCurrent, onSigned), {
+  const legacyRpc = legacyBrowserConnection(connection);
+  const provider = new AnchorProvider(legacyRpc, keypairWallet(kp, isCurrent, onSigned), {
     commitment: "confirmed",
   });
-  return PmAmmClient.fromProvider(provider, DEVNET.programId, DEVNET.usdcMint);
+  return PmAmmClient.fromProvider(
+    provider,
+    toLegacyPublicKey(DEVNET.programId),
+    toLegacyPublicKey(DEVNET.usdcMint),
+  );
 }

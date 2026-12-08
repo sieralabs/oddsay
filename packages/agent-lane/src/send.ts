@@ -23,6 +23,7 @@ import {
 import { PmAmmClient, PROTOCOL_DAO, randomU48, type Side, type SwapDirection } from "@pm-amm/sdk";
 
 import { sleep } from "./util";
+import { samePublicKey, toLegacyPublicKey, toV3Instruction, toV3PublicKey } from "./web3-v3";
 
 /** Compute budgets mirroring the sdk's send.* wrappers. */
 export const CU = { DEFAULT: 400_000, HEAVY: 1_400_000 } as const;
@@ -54,7 +55,7 @@ export async function confirmHttp(
     if (st?.err) throw new Error(`transaction failed: ${JSON.stringify(st.err)}`);
     if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") return;
     if (lastValidBlockHeight !== undefined) {
-      const height = await conn.getBlockHeight("confirmed").catch(() => 0);
+      const height = Number(await conn.getBlockHeight("confirmed").catch(() => 0));
       if (height > lastValidBlockHeight + 8) {
         // The height read and the status read are separate RPC calls: the
         // transaction may have landed between them. Expiry only proves no NEW
@@ -93,7 +94,7 @@ export async function sendIxsHttp(
   tx.feePayer = payer.publicKey;
   const latest = await conn.getLatestBlockhash("confirmed");
   tx.recentBlockhash = latest.blockhash;
-  tx.sign(payer);
+  await tx.sign(payer);
   // The signature is fixed the moment the transaction is signed — persist it
   // BEFORE broadcast, not after. A crash between broadcast and a post-hoc
   // callback would lose a live position with no recovery owner; a crash here
@@ -102,11 +103,11 @@ export async function sendIxsHttp(
   if (!tx.signature) throw new Error("transaction unsigned after sign()");
   const signature = bs58.encode(tx.signature);
   onSubmitted?.(signature);
-  const returned = await conn.sendRawTransaction(tx.serialize(), {
+  const returned = await conn.sendRawTransaction(await tx.serialize(), {
     preflightCommitment: "confirmed",
   });
   if (returned !== signature) throw new Error(`signature mismatch on broadcast: ${returned}`);
-  await confirmHttp(conn, signature, latest.lastValidBlockHeight);
+  await confirmHttp(conn, signature, Number(latest.lastValidBlockHeight));
   return signature;
 }
 
@@ -120,10 +121,25 @@ async function ensureAtaIxs(
 ): Promise<TransactionInstruction[]> {
   const out: TransactionInstruction[] = [];
   for (const mint of mints) {
-    const ata = getAssociatedTokenAddressSync(mint, owner, allowOwnerOffCurve);
+    const ata = toV3PublicKey(
+      getAssociatedTokenAddressSync(
+        toLegacyPublicKey(mint),
+        toLegacyPublicKey(owner),
+        allowOwnerOffCurve,
+      ),
+    );
     const existing = await conn.getAccountInfo(ata);
     if (!existing) {
-      out.push(createAssociatedTokenAccountInstruction(payer, ata, owner, mint));
+      out.push(
+        toV3Instruction(
+          createAssociatedTokenAccountInstruction(
+            toLegacyPublicKey(payer),
+            toLegacyPublicKey(ata),
+            toLegacyPublicKey(owner),
+            toLegacyPublicKey(mint),
+          ),
+        ),
+      );
     }
   }
   return out;
@@ -143,26 +159,31 @@ export async function swapHttp(
   onSubmitted?: (signature: string) => void,
 ): Promise<string> {
   const signer = payer.publicKey;
-  const m = await client.fetchMarket(market);
+  const marketLegacy = toLegacyPublicKey(market);
+  const m = await client.fetchMarket(marketLegacy);
   if (!m) throw new Error("swap: market not found");
-  const authority = m.authority;
-  const collateralMint = m.collateralMint;
+  const authority = toV3PublicKey(m.authority);
+  const collateralMint = toV3PublicKey(m.collateralMint);
   const pre = await ensureAtaIxs(conn, signer, signer, [
-    client.yesMint(market),
-    client.noMint(market),
+    toV3PublicKey(client.yesMint(marketLegacy)),
+    toV3PublicKey(client.noMint(marketLegacy)),
     collateralMint,
   ]);
-  pre.push(...(await ensureAtaIxs(conn, signer, PROTOCOL_DAO, [collateralMint], true)));
-  if (!authority.equals(signer)) {
+  pre.push(
+    ...(await ensureAtaIxs(conn, signer, toV3PublicKey(PROTOCOL_DAO), [collateralMint], true)),
+  );
+  if (!samePublicKey(authority, signer)) {
     pre.push(...(await ensureAtaIxs(conn, signer, authority, [collateralMint], true)));
   }
-  const ix = await client.ix.swap({
-    signer,
-    market,
-    direction,
-    amountIn: amountInMicro,
-    minOutput: minOutputMicro,
-  });
+  const ix = toV3Instruction(
+    await client.ix.swap({
+      signer: toLegacyPublicKey(signer),
+      market: marketLegacy,
+      direction,
+      amountIn: amountInMicro,
+      minOutput: minOutputMicro,
+    }),
+  );
   return sendIxsHttp(conn, payer, [computeBudgetIx(CU.HEAVY), ...pre, ix], onSubmitted);
 }
 
@@ -174,15 +195,22 @@ export async function claimWinningsHttp(
   market: PublicKey,
 ): Promise<string> {
   const signer = payer.publicKey;
-  const m = await client.fetchMarket(market);
+  const marketLegacy = toLegacyPublicKey(market);
+  const m = await client.fetchMarket(marketLegacy);
   if (!m) throw new Error("claimWinnings: market not found");
-  const mint = m.collateralMint;
+  const mint = toV3PublicKey(m.collateralMint);
   const pre = await ensureAtaIxs(conn, signer, signer, [
-    client.yesMint(market),
-    client.noMint(market),
+    toV3PublicKey(client.yesMint(marketLegacy)),
+    toV3PublicKey(client.noMint(marketLegacy)),
     mint,
   ]);
-  const ix = await client.ix.claimWinnings({ signer, market, collateralMint: mint });
+  const ix = toV3Instruction(
+    await client.ix.claimWinnings({
+      signer: toLegacyPublicKey(signer),
+      market: marketLegacy,
+      collateralMint: toLegacyPublicKey(mint),
+    }),
+  );
   return sendIxsHttp(conn, payer, [computeBudgetIx(CU.HEAVY), ...pre, ix]);
 }
 
@@ -194,7 +222,13 @@ export async function resolveMarketHttp(
   market: PublicKey,
   side: Side,
 ): Promise<string> {
-  const ix = await client.ix.resolveMarket({ signer: payer.publicKey, market, side });
+  const ix = toV3Instruction(
+    await client.ix.resolveMarket({
+      signer: toLegacyPublicKey(payer.publicKey),
+      market: toLegacyPublicKey(market),
+      side,
+    }),
+  );
   return sendIxsHttp(conn, payer, [computeBudgetIx(CU.DEFAULT), ix]);
 }
 
@@ -207,19 +241,21 @@ export async function createMarketHttp(
 ): Promise<{ marketId: number; marketPda: string; signature: string }> {
   const authority = payer.publicKey;
   const marketId = randomU48();
-  const market = client.marketPda(marketId);
+  const market = toV3PublicKey(client.marketPda(marketId));
   const endTs = Math.floor(Date.now() / 1000) + input.durationSecs;
-  const collateralMint = client.collateralMint;
+  const collateralMint = toV3PublicKey(client.collateralMint);
   const ixs: TransactionInstruction[] = [computeBudgetIx(CU.HEAVY)];
   ixs.push(
-    await client.ix.initializeMarket({
-      authority,
-      marketId,
-      endTs,
-      name: input.name,
-      initialPriceBps: input.initialPriceBps ?? 0,
-      collateralMint,
-    }),
+    toV3Instruction(
+      await client.ix.initializeMarket({
+        authority: toLegacyPublicKey(authority),
+        marketId,
+        endTs,
+        name: input.name,
+        initialPriceBps: input.initialPriceBps ?? 0,
+        collateralMint: toLegacyPublicKey(collateralMint),
+      }),
+    ),
   );
   if (input.depositUsdc && input.depositUsdc > 0) {
     const mintInfo = await conn.getAccountInfo(collateralMint);
@@ -228,12 +264,14 @@ export async function createMarketHttp(
     const decimals = 6;
     ixs.push(...(await ensureAtaIxs(conn, authority, authority, [collateralMint])));
     ixs.push(
-      await client.ix.depositLiquidity({
-        signer: authority,
-        market,
-        amount: toRaw(input.depositUsdc, decimals),
-        collateralMint,
-      }),
+      toV3Instruction(
+        await client.ix.depositLiquidity({
+          signer: toLegacyPublicKey(authority),
+          market: toLegacyPublicKey(market),
+          amount: toRaw(input.depositUsdc, decimals),
+          collateralMint: toLegacyPublicKey(collateralMint),
+        }),
+      ),
     );
   }
   const signature = await sendIxsHttp(conn, payer, ixs);

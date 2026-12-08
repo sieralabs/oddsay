@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { getHeliusRpcUrl, redactHeliusApiKey } from "@oddsay/rpc-config";
 
 const require = createRequire(import.meta.url);
-const { Connection, PublicKey } = require("@solana/web3.js");
+const { LegacyConnection: Connection, LegacyPublicKey: PublicKey } = require("@oddsay/web3-legacy");
 const { PmAmmClient } = require("@pm-amm/sdk");
 // bs58 v6 is ESM-only: require() returns a namespace object, so the API lives on .default.
 const base58 = require("bs58").default ?? require("bs58");

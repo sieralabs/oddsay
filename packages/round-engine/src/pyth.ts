@@ -160,7 +160,7 @@ function normalizeProofInstruction(ix: unknown) {
 
 function normalizeWriteProofTransaction(tx: ParsedTxLike): WriteProofTransaction {
   return {
-    slot: tx.slot,
+    slot: Number(tx.slot),
     meta: {
       err: tx.meta?.err,
       innerInstructions: (tx.meta?.innerInstructions ?? []).map((group) => ({
@@ -224,7 +224,7 @@ export class PythDevnetSource {
     }
     return {
       ...snap,
-      slot: context.slot,
+      slot: Number(context.slot),
       accountSha256: sha256(value.data),
       rawLen: value.data.length,
     };
@@ -269,7 +269,7 @@ export class PythDevnetSource {
     ): Promise<{ signature: string; slot: number } | "invalid" | "inconclusive"> => {
       const tx = await this.parsedTransaction(signature);
       if (!tx) return "inconclusive";
-      if (verifyPythWriteTransaction(tx, evidence).ok) return { signature, slot: tx.slot };
+      if (verifyPythWriteTransaction(tx, evidence).ok) return { signature, slot: Number(tx.slot) };
       return "invalid";
     };
     try {
@@ -292,12 +292,14 @@ export class PythDevnetSource {
           ...(before ? { before } : {}),
         });
         if (sigs.length === 0) break;
-        for (const candidate of sigs.filter((x) => x.slot === evidence.postedSlot && !x.err)) {
+        for (const candidate of sigs.filter(
+          (x) => Number(x.slot) === evidence.postedSlot && !x.err,
+        )) {
           const verified = await verifyTx(candidate.signature);
           if (typeof verified === "object") return { state: "verified", ...verified };
         }
         const oldest = sigs.at(-1);
-        if (!oldest || oldest.slot < evidence.postedSlot) break;
+        if (!oldest || Number(oldest.slot) < evidence.postedSlot) break;
         before = oldest.signature;
       }
     } catch {

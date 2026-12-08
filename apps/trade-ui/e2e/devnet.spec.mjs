@@ -26,13 +26,13 @@ const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
 
 const {
-  Connection,
-  Keypair,
-  PublicKey,
-  SystemProgram,
-  Transaction,
-  sendAndConfirmTransaction,
-} = require("@solana/web3.js");
+  LegacyConnection: Connection,
+  LegacyKeypair: Keypair,
+  LegacyPublicKey: PublicKey,
+  LegacySystemProgram: SystemProgram,
+  LegacyTransaction: Transaction,
+  legacySendAndConfirmTransaction: sendAndConfirmTransaction,
+} = require("@oddsay/web3-legacy");
 const { AnchorProvider, Wallet } = require("@anchor-lang/core");
 const { PmAmmClient } = require("@pm-amm/sdk");
 const { getAssociatedTokenAddressSync } = require("@solana/spl-token");

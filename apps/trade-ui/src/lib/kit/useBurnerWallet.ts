@@ -76,9 +76,9 @@ export function useBurnerWallet(
     refreshSeq.current += 1;
   }, [keypair]);
 
-  const syncFromStorage = useCallback(() => {
+  const syncFromStorage = useCallback(async () => {
     try {
-      const next = loadOrCreateBurner(storageKey);
+      const next = await loadOrCreateBurner(storageKey);
       setKeypair(next);
       setArchivedKeys(listArchivedBurners(storageKey));
       setError((prev) => (prev?.startsWith("Browser storage unavailable") ? null : prev));
@@ -95,7 +95,7 @@ export function useBurnerWallet(
 
   // localStorage only exists in the browser: create/load after mount (SSR-safe).
   useEffect(() => {
-    syncFromStorage();
+    void syncFromStorage();
   }, [syncFromStorage]);
 
   // Another tab replacing the burner or updating the archive must sync this tab too.
@@ -103,7 +103,7 @@ export function useBurnerWallet(
     const archiveKey = burnerArchiveKey(storageKey);
     const onStorage = (event: StorageEvent) => {
       if (event.key === storageKey || event.key === null) {
-        syncFromStorage();
+        void syncFromStorage();
       } else if (event.key === archiveKey) {
         setArchivedKeys(listArchivedBurners(storageKey));
       }
@@ -275,20 +275,20 @@ export function useBurnerWallet(
     /** Base58 secret, e.g. for a "copy my wallet" button. */
     exportKey: () => exportBurner(storageKey),
     /** Switch to an exported wallet (e.g. the same user on another device). */
-    importKey: (secret: string) => {
-      const next = importBurner(secret, storageKey);
+    importKey: async (secret: string) => {
+      const next = await importBurner(secret, storageKey);
       setKeypair(next);
       setArchivedKeys(listArchivedBurners(storageKey));
     },
     /** Archive the previous key and start over with a new, freshly funded one. */
-    reset: () => {
-      const next = replaceBurner(storageKey);
+    reset: async () => {
+      const next = await replaceBurner(storageKey);
       setKeypair(next);
       setArchivedKeys(listArchivedBurners(storageKey));
     },
     /** Restore a previously archived burner key in this browser. */
-    restoreArchived: (address: string) => {
-      const next = restoreArchivedBurner(address, storageKey);
+    restoreArchived: async (address: string) => {
+      const next = await restoreArchivedBurner(address, storageKey);
       setKeypair(next);
       setArchivedKeys(listArchivedBurners(storageKey));
     },

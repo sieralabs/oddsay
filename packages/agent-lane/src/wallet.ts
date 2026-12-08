@@ -11,6 +11,8 @@ import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.j
 import { AnchorProvider, Wallet } from "@anchor-lang/core";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PmAmmClient } from "@pm-amm/sdk";
+import { legacyConnection, legacyKeypair } from "@oddsay/web3-legacy";
+import { toLegacyPublicKey, toV3PublicKey } from "./web3-v3";
 import { confirmHttp } from "./send";
 
 export const RPC_URL = process.env.RPC_URL ?? "https://api.devnet.solana.com";
@@ -26,13 +28,13 @@ export interface AgentWallets {
   B: string;
 }
 
-export function loadWallet(dir: string, name: string): Keypair {
+export async function loadWallet(dir: string, name: string): Promise<Keypair> {
   mkdirSync(dir, { recursive: true });
   const file = `${dir}/${name}.json`;
   if (existsSync(file)) {
-    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(file, "utf8"))));
+    return await Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(file, "utf8"))));
   }
-  const kp = Keypair.generate();
+  const kp = await Keypair.generate();
   writeFileSync(file, JSON.stringify(Array.from(kp.secretKey)), { mode: 0o600 });
   return kp;
 }
@@ -43,8 +45,10 @@ export interface Balances {
 }
 
 export async function balances(conn: Connection, pk: PublicKey): Promise<Balances> {
-  const sol = (await conn.getBalance(pk)) / LAMPORTS_PER_SOL;
-  const ata = getAssociatedTokenAddressSync(USDC_MINT, pk);
+  const sol = Number(await conn.getBalance(pk)) / LAMPORTS_PER_SOL;
+  const ata = toV3PublicKey(
+    getAssociatedTokenAddressSync(toLegacyPublicKey(USDC_MINT), toLegacyPublicKey(pk)),
+  );
   try {
     const raw = await conn.getTokenAccountBalance(ata);
     return { sol, usdc: raw.value.uiAmount ?? 0 };
@@ -54,8 +58,15 @@ export async function balances(conn: Connection, pk: PublicKey): Promise<Balance
 }
 
 export function makeClient(conn: Connection, payer: Keypair): PmAmmClient {
-  const provider = new AnchorProvider(conn, new Wallet(payer), { commitment: "confirmed" });
-  return PmAmmClient.fromProvider(provider, PROGRAM_ID, USDC_MINT);
+  const legacyRpc = legacyConnection(conn.rpcEndpoint, { commitment: "confirmed" });
+  const provider = new AnchorProvider(legacyRpc, new Wallet(legacyKeypair(payer)), {
+    commitment: "confirmed",
+  });
+  return PmAmmClient.fromProvider(
+    provider,
+    toLegacyPublicKey(PROGRAM_ID),
+    toLegacyPublicKey(USDC_MINT),
+  );
 }
 
 export interface FaucetResult {

@@ -58,6 +58,10 @@ import {
   sleep,
 } from "./config";
 
+function sameKey(a: { toBase58(): string } | undefined, b: { toBase58(): string }): boolean {
+  return a?.toBase58() === b.toBase58();
+}
+
 class PendingManualTradeError extends Error {}
 
 class OracleWriteProofError extends Error {
@@ -616,16 +620,16 @@ export class Keeper {
   private validateOnchainMarket(
     rec: RoundRecord,
     m: {
-      authority?: PublicKey;
-      collateralMint?: PublicKey;
+      authority?: { toBase58(): string };
+      collateralMint?: { toBase58(): string };
       marketId?: { toString(): string };
       endTs?: { toString(): string } | number;
     },
   ): void {
-    if (!m.authority?.equals(this.ops.payerPubkey)) {
+    if (!sameKey(m.authority, this.ops.payerPubkey)) {
       throw new Error(`on-chain market authority mismatch for round ${rec.roundId}`);
     }
-    if (!m.collateralMint?.equals(COLLATERAL_MINT)) {
+    if (!sameKey(m.collateralMint, COLLATERAL_MINT)) {
       throw new Error(`on-chain collateral mint mismatch for round ${rec.roundId}`);
     }
     if (m.marketId?.toString() !== rec.marketId.toString()) {

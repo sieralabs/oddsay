@@ -14,7 +14,12 @@
  * connection, so the feature stays fully hidden instead of offering a flow
  * that is guaranteed to fail.
  */
-import { PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
+import {
+  LegacyTransaction as Transaction,
+  LegacyVersionedTransaction as VersionedTransaction,
+} from "@oddsay/web3-legacy";
+import { toLegacyPublicKey } from "../web3-v3";
 import bs58 from "bs58";
 import type { InjectedSolanaProvider } from "./solana-wallets";
 
@@ -170,15 +175,16 @@ function insertSignature<T extends Transaction | VersionedTransaction>(
   signer: PublicKey,
   signature: Uint8Array,
 ): T {
+  const legacySigner = toLegacyPublicKey(signer);
   if (tx instanceof VersionedTransaction) {
-    const idx = tx.message.staticAccountKeys.findIndex((k) => k.equals(signer));
+    const idx = tx.message.staticAccountKeys.findIndex((k) => k.equals(legacySigner));
     if (idx < 0 || idx >= tx.signatures.length) {
       throw new Error("signer is not a required signer of this transaction");
     }
     tx.signatures[idx] = signature;
     return tx;
   }
-  tx.addSignature(signer, Buffer.from(signature));
+  tx.addSignature(legacySigner, Buffer.from(signature));
   return tx;
 }
 
