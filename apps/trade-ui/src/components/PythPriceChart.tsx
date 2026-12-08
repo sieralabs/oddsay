@@ -71,7 +71,15 @@ function mergeTickIntoCandles(
     return next;
   }
   if (time > last.time) {
-    next.push({ time, open: price, high: price, low: price, close: price, ticks: 1 });
+    const open = last.close;
+    next.push({
+      time,
+      open,
+      high: Math.max(open, price),
+      low: Math.min(open, price),
+      close: price,
+      ticks: 1,
+    });
     return next.length > MAX_CANDLES_PER_SERIES
       ? next.slice(next.length - MAX_CANDLES_PER_SERIES)
       : next;
@@ -287,7 +295,7 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
   const chartMath = useMemo(() => {
     if (candles.length === 0) return null;
     // Show at most how many candles fit cleanly at >=12px per slot.
-    const maxSlots = Math.max(12, Math.floor(plotW / 14));
+    const maxSlots = Math.max(24, Math.floor(plotW / 9));
     const visible = candles.slice(-maxSlots);
 
     let min = Infinity;
@@ -318,8 +326,8 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
     const yFor = (price: number) => PAD_T + ((max - price) / span) * plotH;
 
     // Right-aligned slot geometry so candles never look stretched or sparse.
-    const slotW = Math.min(26, Math.max(12, plotW / Math.max(visible.length, 24)));
-    const candleW = Math.max(6, Math.min(15, slotW * 0.62));
+    const slotW = Math.min(9.5, Math.max(6, plotW / Math.max(visible.length, 64)));
+    const candleW = Math.max(4, Math.min(6.5, slotW * 0.74));
     const rightEdge = PAD_L + plotW - 10;
     const xFor = (idx: number) => rightEdge - (visible.length - 1 - idx) * slotW;
 
@@ -587,14 +595,14 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
                           y1={Math.min(yHigh, top)}
                           y2={Math.max(yLow, top + bodyH)}
                           stroke={color}
-                          strokeWidth="1.5"
+                          strokeWidth="1.1"
                         />
                         <rect
                           x={cx - chartMath.candleW / 2}
                           y={top}
                           width={chartMath.candleW}
                           height={bodyH}
-                          rx="1.5"
+                          rx="0.5"
                           fill={color}
                         />
                       </g>

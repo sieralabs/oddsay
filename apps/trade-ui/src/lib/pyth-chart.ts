@@ -125,7 +125,15 @@ function upsertCandle(
   }
 
   if (time > last.time) {
-    series.push({ time, open: price, high: price, low: price, close: price, ticks: 1 });
+    const open = last.close;
+    series.push({
+      time,
+      open,
+      high: Math.max(open, price),
+      low: Math.min(open, price),
+      close: price,
+      ticks: 1,
+    });
     store.metaByCandleKey.set(candleMetaKey(key, time), {
       openTime: publishTime,
       closeTime: publishTime,
