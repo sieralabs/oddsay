@@ -37,6 +37,7 @@ export interface LiveRoundProps {
   onBuy: (side: "UP" | "DOWN") => void;
   disabled: boolean;
   error: string | null;
+  fundingNotice?: string | null;
   updatedAt: number | null;
 }
 
@@ -57,6 +58,7 @@ export default function LiveRound({
   onBuy,
   disabled,
   error,
+  fundingNotice,
   updatedAt,
 }: LiveRoundProps) {
   const customMarket = round !== null && !round.oddsayRound;
@@ -400,7 +402,11 @@ export default function LiveRound({
             {busy === "DOWN" ? "Signing…" : round ? "Buy DOWN" : "Buy DOWN · Standby"}
           </button>
         </div>
-        {error && <div className="error-text">{error}</div>}
+        {error ? (
+          <div className="error-text">{error}</div>
+        ) : fundingNotice ? (
+          <div className="notice-inline warn">{fundingNotice}</div>
+        ) : null}
         <div className="cockpit-fine-dock">
           <p className="fine">
             Exact-input swap with a minimum-output guard: the transaction fails rather than fill

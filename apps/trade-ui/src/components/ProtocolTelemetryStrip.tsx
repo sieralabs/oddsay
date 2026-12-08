@@ -25,7 +25,7 @@ interface CompactStatsResponse {
   >;
 }
 
-const FEATURED_PAIRS: readonly SupportedPair[] = ["SOL/USD", "BTC/USD", "XAU/USD"];
+const FEATURED_PAIRS: readonly SupportedPair[] = ["SOL/USD", "BTC/USD", "ETH/USD", "XAU/USD"];
 
 function fmtInt(n: number | undefined): string {
   return typeof n === "number" ? n.toLocaleString("en-US") : "—";
@@ -43,6 +43,25 @@ export default function ProtocolTelemetryStrip({
   onSelectPair?: (pair: SupportedPair) => void;
 }) {
   const [data, setData] = useState<CompactStatsResponse | null>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem("oddsay.telemetry.expanded") === "1") {
+        setExpanded(true);
+      }
+    } catch {}
+  }, []);
+
+  const toggleExpanded = () => {
+    setExpanded((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("oddsay.telemetry.expanded", next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  };
 
   useEffect(() => {
     let active = true;
@@ -70,7 +89,7 @@ export default function ProtocolTelemetryStrip({
 
   return (
     <section
-      className="telemetry-strip"
+      className={`telemetry-strip${expanded ? "" : " telemetry-strip-collapsed"}`}
       id="telemetry-stats"
       aria-label="Live devnet protocol statistics"
     >
@@ -81,25 +100,26 @@ export default function ProtocolTelemetryStrip({
           <span className="badge net">PREDICT pm-AMM</span>
         </div>
         <div className="telemetry-pair-pills">
-          {FEATURED_PAIRS.map((pair) => {
-            const p = data?.pairs?.[pair];
-            return (
-              <button
-                key={pair}
-                type="button"
-                className="telemetry-pair-chip"
-                onClick={() => onSelectPair?.(pair)}
-                title={`Switch terminal to ${pair}`}
-              >
-                <span>{pair}</span>
-                {p && (
-                  <span className="mono muted-num">
-                    {p.rounds}r · {p.swaps}s
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          {expanded &&
+            FEATURED_PAIRS.map((pair) => {
+              const p = data?.pairs?.[pair];
+              return (
+                <button
+                  key={pair}
+                  type="button"
+                  className="telemetry-pair-chip"
+                  onClick={() => onSelectPair?.(pair)}
+                  title={`Switch terminal to ${pair}`}
+                >
+                  <span>{pair}</span>
+                  {p && (
+                    <span className="mono muted-num">
+                      {p.rounds}r · {p.swaps}s
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           <a
             className="telemetry-cta"
             href="https://oddsay-stats.sieralabs.com"
@@ -108,35 +128,45 @@ export default function ProtocolTelemetryStrip({
           >
             Explore full stats &amp; proofs ↗
           </a>
+          <button
+            type="button"
+            className="ghost telemetry-toggle-btn"
+            aria-expanded={expanded}
+            onClick={toggleExpanded}
+          >
+            {expanded ? "Hide ▴" : "Show ▾"}
+          </button>
         </div>
       </div>
 
-      <div className="telemetry-metrics">
-        <div className="telemetry-metric">
-          <div className="telemetry-label">On-Chain Rounds</div>
-          <div className="telemetry-value">{fmtInt(totals?.rounds)}</div>
+      {expanded && (
+        <div className="telemetry-metrics">
+          <div className="telemetry-metric">
+            <div className="telemetry-label">On-Chain Rounds</div>
+            <div className="telemetry-value">{fmtInt(totals?.rounds)}</div>
+          </div>
+          <div className="telemetry-metric">
+            <div className="telemetry-label">Settled &amp; Claimed</div>
+            <div className="telemetry-value mint">{fmtInt(settled)}</div>
+          </div>
+          <div className="telemetry-metric">
+            <div className="telemetry-label">Devnet Swaps</div>
+            <div className="telemetry-value">{fmtInt(totals?.swaps)}</div>
+          </div>
+          <div className="telemetry-metric">
+            <div className="telemetry-label">mUSDC Volume</div>
+            <div className="telemetry-value violet">{fmtMusdc(totals?.volumeMusdc)}</div>
+          </div>
+          <div className="telemetry-metric">
+            <div className="telemetry-label">Unique Wallets</div>
+            <div className="telemetry-value">{fmtInt(totals?.wallets)}</div>
+          </div>
+          <div className="telemetry-metric">
+            <div className="telemetry-label">Fees Collected</div>
+            <div className="telemetry-value">{fmtMusdc(totals?.feesMusdc)}</div>
+          </div>
         </div>
-        <div className="telemetry-metric">
-          <div className="telemetry-label">Settled &amp; Claimed</div>
-          <div className="telemetry-value mint">{fmtInt(settled)}</div>
-        </div>
-        <div className="telemetry-metric">
-          <div className="telemetry-label">Devnet Swaps</div>
-          <div className="telemetry-value">{fmtInt(totals?.swaps)}</div>
-        </div>
-        <div className="telemetry-metric">
-          <div className="telemetry-label">mUSDC Volume</div>
-          <div className="telemetry-value violet">{fmtMusdc(totals?.volumeMusdc)}</div>
-        </div>
-        <div className="telemetry-metric">
-          <div className="telemetry-label">Unique Wallets</div>
-          <div className="telemetry-value">{fmtInt(totals?.wallets)}</div>
-        </div>
-        <div className="telemetry-metric">
-          <div className="telemetry-label">Fees Collected</div>
-          <div className="telemetry-value">{fmtMusdc(totals?.feesMusdc)}</div>
-        </div>
-      </div>
+      )}
     </section>
   );
 }

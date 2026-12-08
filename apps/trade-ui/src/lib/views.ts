@@ -26,6 +26,8 @@ export interface TxReceipt {
   kind: "swap" | "claim";
   /** Market pair for the confirmed transaction. */
   pair?: SupportedPair | null;
+  /** Market PDA for the confirmed transaction. */
+  marketPda?: string;
   signature: string;
   /** Side traded (swap only). */
   side?: "UP" | "DOWN";

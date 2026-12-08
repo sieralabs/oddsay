@@ -746,7 +746,7 @@ input {
 }
 
 .cockpit-fine-dock {
-  min-height: 94px;
+  min-height: 108px;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -3897,4 +3897,313 @@ button.ghost.accent-pill:hover:not(:disabled) {
     color: #041214;
     box-shadow: 0 6px 20px -4px rgba(45, 212, 191, 0.55);
   }
+}
+
+/* ── Live Pyth Price Chart bar (between Active Market & cockpit) ─────────── */
+.pyth-chart-bar {
+  background: var(--bg-raised, #12161b);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  border-radius: var(--r-lg, 14px);
+  padding: 10px 14px;
+  margin-bottom: 14px;
+}
+
+.pyth-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pyth-chart-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+  color: var(--heading, #f1f5f9);
+}
+
+.pyth-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+}
+@keyframes pyth-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.pyth-dot.live {
+  background: var(--mint, #5eead4);
+  box-shadow: 0 0 8px rgba(94, 234, 212, 0.55);
+  animation: pyth-pulse 2s ease-in-out infinite;
+}
+.pyth-dot.paused {
+  background: var(--warn, #d8b878);
+}
+
+.pyth-source-tag {
+  font-size: 0.72rem;
+  color: var(--muted, #94a3b8);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.pyth-live-price {
+  font-family: var(--font-mono, monospace);
+  font-weight: 600;
+  color: var(--heading, #f1f5f9);
+}
+
+.pyth-strike-tag {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.76rem;
+  color: var(--warn, #d8b878);
+}
+
+.pyth-strike-tag .delta-up {
+  color: var(--mint, #5eead4);
+}
+.pyth-strike-tag .delta-down {
+  color: var(--err, #fb7185);
+}
+
+.pyth-chart-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pyth-seg {
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.pyth-seg button,
+.pyth-collapse-btn {
+  background: transparent;
+  border: 0;
+  color: var(--muted, #94a3b8);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.74rem;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.pyth-seg button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.pyth-seg button.active {
+  background: rgba(94, 234, 212, 0.14);
+  color: var(--mint, #5eead4);
+}
+
+.pyth-seg button:hover,
+.pyth-collapse-btn:hover {
+  color: var(--heading, #f1f5f9);
+}
+
+.pyth-collapse-btn {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 4px 10px;
+}
+
+.pyth-chart-body {
+  margin-top: 8px;
+}
+
+.pyth-chart-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 190px;
+}
+
+.pyth-chart-svg {
+  width: 100%;
+  height: 190px;
+  display: block;
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.pyth-chart-empty {
+  height: 92px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.82rem;
+  color: var(--muted, #94a3b8);
+  border: 1px dashed rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 12px;
+  text-align: center;
+}
+
+.pyth-stale-pill {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  z-index: 2;
+  font-size: 0.72rem;
+  color: var(--warn, #d8b878);
+  background: rgba(18, 22, 27, 0.88);
+  border: 1px solid rgba(216, 184, 120, 0.35);
+  border-radius: 6px;
+  padding: 2px 8px;
+  pointer-events: none;
+}
+
+.pyth-tooltip {
+  position: absolute;
+  top: 4px;
+  left: 10px;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.72rem;
+  color: var(--heading, #f1f5f9);
+  background: rgba(18, 22, 27, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  padding: 3px 8px;
+  pointer-events: none;
+}
+
+.telemetry-strip-collapsed {
+  padding: 10px 16px;
+}
+
+.telemetry-toggle-btn {
+  padding: 4px 10px;
+  font-size: 0.76rem;
+}
+
+/* ── Dedicated /market page (no landing/chrome/guide) ────────────────────── */
+.market-only-shell {
+  margin-top: 14px;
+  padding-bottom: 36px;
+}
+
+.market-only-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+#perp-shield .shield-table-wrap {
+  flex: 0 0 auto;
+  margin-top: auto;
+  height: 201px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  background: rgba(8, 10, 14, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: var(--r-md, 10px);
+  overflow-x: auto;
+}
+
+.shield-table {
+  width: 100%;
+  height: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.shield-table th,
+.shield-table td {
+  padding: 7px 10px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.shield-table th:first-child,
+.shield-table td:first-child {
+  text-align: left;
+  color: var(--heading, #f1f5f9);
+}
+
+.shield-table thead th {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--muted, #94a3b8);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.shield-table tbody tr + tr td {
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.shield-table td.pos {
+  color: var(--mint, #5eead4);
+}
+
+.shield-table td.neg {
+  color: var(--err, #fb7185);
+}
+
+.shield-table td.muted {
+  color: var(--muted, #94a3b8);
+}
+
+#perp-shield .cockpit-cta-dock {
+  margin-top: 0;
+  padding-top: 20px;
+}
+
+#perp-shield .shield-payoff-summary {
+  min-height: 37px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+@keyframes pyth-ring-pulse {
+  0% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.8);
+  }
+}
+
+.pyth-line-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pyth-ring-pulse 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
 }

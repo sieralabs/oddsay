@@ -173,7 +173,7 @@ const WORKFLOW_STEPS = [
   {
     num: "01",
     title: "Auto-funded devnet burner",
-    body: "Opening the desk generates a browser keypair stored locally and requests 1,000 mUSDC plus devnet SOL from the faucet — zero wallet install or mainnet risk.",
+    body: "Opening the desk generates a browser keypair stored locally and requests devnet mUSDC plus devnet SOL from the faucet — zero wallet install or mainnet risk.",
   },
   {
     num: "02",

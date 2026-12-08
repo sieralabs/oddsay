@@ -19,6 +19,13 @@ const { BN } = anchor;
 
 const { currentRoundWindow, formatCountdown, isOddsayRound, roundIdAt, roundWindowLabel } =
   await import(join(root, "src/lib/rounds.ts"));
+const {
+  recordPythTick,
+  getChartSeries,
+  seedFromRoundsData,
+  resetChartStoreForTest,
+  MAX_CANDLES_PER_SERIES,
+} = await import(join(root, "src/lib/pyth-chart.ts"));
 const { marketIdForRound, pairForMarketId, roundIdForMarketId, pairConfig, TRADE_PAIRS } =
   await import(join(root, "src/lib/pairs.ts"));
 const { quoteSwap, minOutput, marketState } = await import(
@@ -1014,4 +1021,76 @@ test("unknown confirmation timeout stays uncertain and formats clearly", async (
     effectiveSig: "5xSigTimeoutExample",
   });
   assert.match(msg, /outcome is unknown and trading stays locked/);
+});
+
+test("pyth-chart aggregates OHLC candles, deduplicates ticks, and caps ring buffer", () => {
+  resetChartStoreForTest();
+  assert.equal(recordPythTick("SOL/USD", 60.0, 1_700_000_010, { skipDisk: true }), true);
+  assert.equal(recordPythTick("SOL/USD", 60.0, 1_700_000_010, { skipDisk: true }), false);
+  assert.equal(recordPythTick("SOL/USD", 61.5, 1_700_000_014, { skipDisk: true }), true);
+  assert.equal(recordPythTick("SOL/USD", 59.2, 1_700_000_018, { skipDisk: true }), true);
+  assert.equal(recordPythTick("SOL/USD", 60.8, 1_700_000_022, { skipDisk: true }), true);
+
+  const s15m = getChartSeries("SOL/USD", "15m");
+  assert.equal(s15m.candles.length, 1);
+  assert.deepEqual(s15m.candles[0], {
+    time: Math.floor(1_700_000_010 / 900) * 900,
+    open: 60.0,
+    high: 61.5,
+    low: 59.2,
+    close: 60.8,
+    ticks: 4,
+  });
+
+  // Ring buffer cap at MAX_CANDLES_PER_SERIES (240)
+  for (let i = 1; i <= 260; i++) {
+    recordPythTick("BTC/USD", 60_000 + i, 1_700_000_000 + i * 900, { skipDisk: true });
+  }
+  const btc15m = getChartSeries("BTC/USD", "15m");
+  assert.equal(btc15m.candles.length, MAX_CANDLES_PER_SERIES);
+  assert.equal(btc15m.candles[btc15m.candles.length - 1].close, 60_260);
+});
+
+test("pyth-chart seeds candles chronologically from rounds data", () => {
+  resetChartStoreForTest();
+  const count = seedFromRoundsData([
+    {
+      pair: "ETH/USD",
+      open: { price: "2400.5", publishTime: 1_700_001_000 },
+      close: { price: "2410.0", publishTime: 1_700_001_900 },
+    },
+    {
+      pair: "ETH/USD",
+      open: { price: "2390.0", publishTime: 1_700_000_100 },
+    },
+  ]);
+  assert.equal(count, 3);
+  const eth15m = getChartSeries("ETH/USD", "15m");
+  assert.equal(eth15m.seeded, true);
+  assert.equal(eth15m.candles.length, 3);
+  assert.equal(eth15m.candles[0].open, 2390.0);
+  assert.equal(eth15m.candles[2].close, 2410.0);
+});
+
+test("pyth-chart isolates new bucket OHLC from prior close and preserves newer closes", () => {
+  resetChartStoreForTest();
+  const baseBucket = Math.floor(1_700_000_000 / 3600) * 3600;
+  recordPythTick("SOL/USD", 100, baseBucket + 60, { skipDisk: true });
+  recordPythTick("SOL/USD", 103, baseBucket + 3660, { skipDisk: true });
+  const s1h = getChartSeries("SOL/USD", "1h");
+  assert.equal(s1h.candles.length, 2);
+  assert.deepEqual(s1h.candles[1], {
+    time: baseBucket + 3600,
+    open: 103,
+    high: 103,
+    low: 103,
+    close: 103,
+    ticks: 1,
+  });
+
+  // Newer close at +3500 inside bucket 1 must not be overwritten by older +2700 observation
+  recordPythTick("SOL/USD", 104, baseBucket + 3500, { skipDisk: true });
+  recordPythTick("SOL/USD", 102, baseBucket + 2700, { skipDisk: true });
+  const updated = getChartSeries("SOL/USD", "1h");
+  assert.equal(updated.candles[0].close, 104);
 });

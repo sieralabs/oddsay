@@ -21,6 +21,7 @@ export interface ClaimPanelProps {
   busyPda: string | null;
   disabled?: boolean;
   error: string | null;
+  notice?: string | null;
   receipts: TxReceipt[];
   onClaim: (p: ClaimablePosition) => void;
 }
@@ -40,6 +41,7 @@ export default function ClaimPanel({
   busyPda,
   disabled = false,
   error,
+  notice,
   receipts,
   onClaim,
 }: ClaimPanelProps) {
@@ -150,6 +152,7 @@ export default function ClaimPanel({
           )}
         </div>
       )}
+      {notice && <div className="notice-inline ok">{notice}</div>}
       {error && <div className="error-text">{error}</div>}
       {claimReceipts.map((r) => (
         <a

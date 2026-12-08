@@ -6,6 +6,7 @@
  */
 import { NextResponse } from "next/server";
 import { PUBLIC_DEVNET_RPC, serverRpcTarget } from "@/lib/server-rpc";
+import { ensureSeededFromRoundsFile, recordPythTick } from "@/lib/pyth-chart";
 import {
   DEFAULT_PAIR,
   isSupportedPair,
@@ -174,6 +175,7 @@ async function fetchSpot(
   options: { fresh?: boolean } = {},
 ): Promise<SpotResponse> {
   if (!cfg.available) throw new Error(`${cfg.pair} oracle unavailable on devnet`);
+  void ensureSeededFromRoundsFile();
   const now = Date.now();
   const hit = cachedSpot.get(cfg.pair);
   if (!options.fresh && hit && hit.expiresAt > now) return hit.data;
@@ -196,6 +198,9 @@ async function fetchSpot(
         const data = decodePythAccount(encoded, runtimePairConfig(cfg));
         spotFailureAt.delete(cfg.pair);
         cachedSpot.set(cfg.pair, { expiresAt: Date.now() + CACHE_MS, data });
+        if (data.status === "live") {
+          recordPythTick(data.pair, data.price, data.publishTime);
+        }
         return data;
       })
       .catch((e) => {
@@ -265,6 +270,9 @@ async function fetchAllSpots(): Promise<SpotMap> {
             if (!encoded) throw new Error("Pyth account empty");
             const decoded = decodePythAccount(encoded, cfg);
             entries.set(cfg.pair, decoded);
+            if (decoded.status === "live") {
+              recordPythTick(decoded.pair, decoded.price, decoded.publishTime);
+            }
           } catch {
             entries.set(cfg.pair, spotError(cfg.pair));
           }
