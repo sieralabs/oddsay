@@ -1,0 +1,21 @@
+{
+  "name": "@oddsay/web3-legacy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Isolated web3.js v1 interoperability boundary for dependencies that do not support web3.js v3.",
+  "main": "./index.cjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs",
+      "require": "./index.cjs"
+    }
+  },
+  "dependencies": {
+    "@solana/web3.js": "1.98.4"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

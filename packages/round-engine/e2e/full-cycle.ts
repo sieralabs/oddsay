@@ -17,6 +17,7 @@ import { MarketOps, decodeWinningSide } from "../src/market";
 import { PythDevnetSource } from "../src/pyth";
 import { RoundStore } from "../src/store";
 import { RoundRecord } from "../src/rounds";
+import { toLegacyPublicKey, toV3PublicKey } from "../src/web3-v3";
 import {
   CLOSE_WINDOW_SECS,
   LAB_ALIGN_SECS,
@@ -48,7 +49,7 @@ async function tokenBalanceRaw(
 ): Promise<bigint> {
   const accounts = await connection.getTokenAccountsByOwner(owner, { mint });
   return accounts.value.reduce(
-    (total, account) => total + account.account.data.readBigUInt64LE(64),
+    (total, account) => total + Buffer.from(account.account.data).readBigUInt64LE(64),
     0n,
   );
 }
@@ -70,7 +71,7 @@ function stageTimings(rec: RoundRecord) {
 
 async function main() {
   const startedAt = Date.now();
-  const payer = loadKeypair(KEYPAIR_PATH);
+  const payer = await loadKeypair(KEYPAIR_PATH);
   const connection = new Connection(RPC_URL, "confirmed");
   const now = Math.floor(Date.now() / 1000);
 
@@ -155,13 +156,15 @@ async function main() {
   );
 
   const [yesBalance, noBalance] = await Promise.all([
-    tokenBalanceRaw(connection, payer.publicKey, onchain.yesMint),
-    tokenBalanceRaw(connection, payer.publicKey, onchain.noMint),
+    tokenBalanceRaw(connection, payer.publicKey, toV3PublicKey(onchain.yesMint)),
+    tokenBalanceRaw(connection, payer.publicKey, toV3PublicKey(onchain.noMint)),
   ]);
   assert.equal(yesBalance, 0n, "YES tokens must be burned/closed after claim");
   assert.equal(noBalance, 0n, "NO tokens must be burned/closed after claim");
 
-  const lp = await ops.signing().fetchLpPosition(market, payer.publicKey);
+  const lp = await ops
+    .signing()
+    .fetchLpPosition(toLegacyPublicKey(market), toLegacyPublicKey(payer.publicKey));
   assert.ok(lp, "LP position must exist after seeding");
   assert.equal(
     lp.yesPerShareCheckpoint.toString(),

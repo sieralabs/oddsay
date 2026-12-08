@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  type Blockhash,
   type Connection,
   type ParsedInstruction,
   type ParsedTransactionWithMeta,
@@ -59,6 +60,8 @@ import {
   type SupportedPair,
 } from "@/lib/pairs";
 import { receiptFromWalletDeltas, transactionTokenDeltas } from "@/lib/receipt";
+import { toLegacyPublicKey, toV3PublicKey } from "@/lib/web3-v3";
+import { legacyConnection } from "@oddsay/web3-legacy";
 import type { ClaimablePosition, HeldPosition, PythSpot, RoundView, TxReceipt } from "@/lib/views";
 import type { ShieldPrefill } from "@/components/PerpShieldPanel";
 import WalletBar from "@/components/WalletBar";
@@ -241,11 +244,11 @@ async function rpcCoversSubmissionWindow(
       return true;
     }
   }
-  const firstSlot = await connection.getFirstAvailableBlock();
+  const firstSlot = Number(await connection.getFirstAvailableBlock());
   if (firstSlot === 0) return true;
-  const firstBlockTime = await connection.getBlockTime(firstSlot);
+  const firstBlockTime = await connection.getBlockTime(BigInt(firstSlot));
   if (firstBlockTime === null) return false;
-  return firstBlockTime * 1000 <= intent.at - BLOCK_TIME_SKEW_MS;
+  return Number(firstBlockTime) * 1000 <= intent.at - BLOCK_TIME_SKEW_MS;
 }
 
 async function scanWalletHistoryForIntent(
@@ -274,7 +277,7 @@ async function scanWalletHistoryForIntent(
       if (
         !intent.baselineSignature &&
         entry.blockTime != null &&
-        entry.blockTime * 1000 < intent.at - BLOCK_TIME_SKEW_MS
+        Number(entry.blockTime) * 1000 < intent.at - BLOCK_TIME_SKEW_MS
       ) {
         reachedBoundary = true;
         break;
@@ -325,7 +328,7 @@ async function fetchWalletPositions(
   heldForDebug: Array<[string, number]>;
 }> {
   const res = await connection.getParsedTokenAccountsByOwner(owner, {
-    programId: TOKEN_PROGRAM_ID,
+    programId: toV3PublicKey(TOKEN_PROGRAM_ID),
   });
   const byAccountUi = new Map<string, number>();
   const byMintUi = new Map<string, number>();
@@ -355,16 +358,22 @@ async function fetchWalletPositions(
   const heldPositions: HeldPosition[] = [];
   for (const v of rounds) {
     const pda = new PublicKey(v.pda);
-    const yesMint58 = readClient.yesMint(pda).toBase58();
-    const noMint58 = readClient.noMint(pda).toBase58();
+    const yesMint58 = readClient.yesMint(toLegacyPublicKey(pda)).toBase58();
+    const noMint58 = readClient.noMint(toLegacyPublicKey(pda)).toBase58();
     if (v.state.resolved && v.state.winner) {
       const winner = v.state.winner as "yes" | "no";
-      const winningMint = winner === "yes" ? readClient.yesMint(pda) : readClient.noMint(pda);
+      const winningMint =
+        winner === "yes"
+          ? readClient.yesMint(toLegacyPublicKey(pda))
+          : readClient.noMint(toLegacyPublicKey(pda));
       const winningMint58 = winningMint.toBase58();
       const losingMint58 = winner === "yes" ? noMint58 : yesMint58;
       verifiedPositionMints.add(winningMint58);
       knownLosingMints.add(losingMint58);
-      const winningAta = getAssociatedTokenAddressSync(winningMint, owner).toBase58();
+      const winningAta = getAssociatedTokenAddressSync(
+        winningMint,
+        toLegacyPublicKey(owner),
+      ).toBase58();
       const tickets = byAccountUi.get(winningAta) ?? 0;
       if (tickets > 0) {
         positions.push({
@@ -386,8 +395,14 @@ async function fetchWalletPositions(
     } else {
       verifiedPositionMints.add(yesMint58);
       verifiedPositionMints.add(noMint58);
-      const yesAta = getAssociatedTokenAddressSync(readClient.yesMint(pda), owner).toBase58();
-      const noAta = getAssociatedTokenAddressSync(readClient.noMint(pda), owner).toBase58();
+      const yesAta = getAssociatedTokenAddressSync(
+        readClient.yesMint(toLegacyPublicKey(pda)),
+        toLegacyPublicKey(owner),
+      ).toBase58();
+      const noAta = getAssociatedTokenAddressSync(
+        readClient.noMint(toLegacyPublicKey(pda)),
+        toLegacyPublicKey(owner),
+      ).toBase58();
       const upTickets = byAccountUi.get(yesAta) ?? 0;
       const downTickets = byAccountUi.get(noAta) ?? 0;
       if (upTickets > 0) {
@@ -707,7 +722,12 @@ export default function TradeApp() {
   } = session;
 
   const readClient = useMemo(
-    () => PmAmmClient.readOnly(connection, PROGRAM_ID, MUSDC_MINT),
+    () =>
+      PmAmmClient.readOnly(
+        legacyConnection(connection.rpcEndpoint, { commitment: "confirmed" }),
+        toLegacyPublicKey(PROGRAM_ID),
+        toLegacyPublicKey(MUSDC_MINT),
+      ),
     [connection],
   );
 
@@ -1016,7 +1036,9 @@ export default function TradeApp() {
       const ids: number[] = [];
       for (let i = ROUND_LOOKBACK; i >= 0; i--) ids.push(roundId - i);
       const gridPdas = ids.flatMap((id) =>
-        TRADE_PAIRS.map((cfg) => readClient.marketPda(marketIdForRound(cfg.pair, id))),
+        TRADE_PAIRS.map((cfg) =>
+          toV3PublicKey(readClient.marketPda(marketIdForRound(cfg.pair, id))),
+        ),
       );
       const extra = [...loadTraded(), ...(override ? [override.toBase58()] : [])].filter(
         (p, i, a) => a.indexOf(p) === i,
@@ -1457,7 +1479,10 @@ export default function TradeApp() {
       const pda = new PublicKey(activeRound.pda);
       const walletAtStart = publicKey;
       const isCurrentWallet = () => publicKeyRef.current?.equals(walletAtStart) === true;
-      const ticketMint = side === "UP" ? readClient.yesMint(pda) : readClient.noMint(pda);
+      const ticketMint =
+        side === "UP"
+          ? readClient.yesMint(toLegacyPublicKey(pda))
+          : readClient.noMint(toLegacyPublicKey(pda));
       walletMutationBusy.current = true;
       setBuyOraclePair(oraclePair);
       let releaseSubmissionLock: () => void;
@@ -1477,7 +1502,7 @@ export default function TradeApp() {
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const guardForBuy = activeGuard;
       try {
-        if (!isCurrentWallet() || !session.isSubmissionValid(walletAtStart.toBase58())) {
+        if (!isCurrentWallet() || !(await session.isSubmissionValid(walletAtStart.toBase58()))) {
           setActionError("Active wallet changed before submission; retry with the active wallet.");
           return;
         }
@@ -1546,7 +1571,12 @@ export default function TradeApp() {
         activeIntentSignedRef.current = false;
         setUncertainTx(uncertainIntent);
 
-        signature = await walletClient.send.swap(pda, direction, amountIn, minOut);
+        signature = await walletClient.send.swap(
+          toLegacyPublicKey(pda),
+          direction,
+          amountIn,
+          minOut,
+        );
         sendReturned = true;
         const signedUncertain: UncertainTransaction = {
           ...(activeIntentRef.current ?? uncertainIntent),
@@ -1556,7 +1586,7 @@ export default function TradeApp() {
         setUncertainTx(signedUncertain);
         const deltas = await transactionTokenDeltas(connection, signature, walletAtStart, [
           MUSDC_MINT,
-          ticketMint,
+          toV3PublicKey(ticketMint),
         ]);
         const usdcDelta = deltas.get(MUSDC_MINT.toBase58()) ?? 0n;
         const ticketDelta = deltas.get(ticketMint.toBase58()) ?? 0n;
@@ -1704,7 +1734,7 @@ export default function TradeApp() {
       let persistedIntent: UncertainTransaction | null = null;
       const recoveryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
-        if (!isCurrentWallet() || !session.isSubmissionValid(walletAtStart.toBase58())) {
+        if (!isCurrentWallet() || !(await session.isSubmissionValid(walletAtStart.toBase58()))) {
           setClaimError("Active wallet changed before claim; retry with the active wallet.");
           return;
         }
@@ -1752,7 +1782,7 @@ export default function TradeApp() {
         activeIntentSignedRef.current = false;
         setUncertainTx(uncertainIntent);
 
-        signature = await walletClient.send.claimWinnings(new PublicKey(p.pda));
+        signature = await walletClient.send.claimWinnings(toLegacyPublicKey(new PublicKey(p.pda)));
         sendReturned = true;
         const signedUncertain: UncertainTransaction = {
           ...(activeIntentRef.current ?? uncertainIntent),
@@ -1915,7 +1945,7 @@ export default function TradeApp() {
               return;
             }
             if (current.blockhash) {
-              const validity = await connection.isBlockhashValid(current.blockhash, {
+              const validity = await connection.isBlockhashValid(current.blockhash as Blockhash, {
                 commitment: "confirmed",
               });
               if (validity.value) {
@@ -1981,7 +2011,7 @@ export default function TradeApp() {
             return;
           }
           if (current.preBlockhash) {
-            const validity = await connection.isBlockhashValid(current.preBlockhash, {
+            const validity = await connection.isBlockhashValid(current.preBlockhash as Blockhash, {
               commitment: "confirmed",
             });
             if (validity.value) {
@@ -2038,7 +2068,7 @@ export default function TradeApp() {
   const runLockedWalletSwitch = useCallback(
     async (
       actionLabel: string,
-      applySwitch: () => void,
+      applySwitch: () => void | Promise<void>,
       options?: { allowPositions?: boolean },
     ): Promise<boolean> => {
       const allowPositions = options?.allowPositions === true;
@@ -2071,7 +2101,10 @@ export default function TradeApp() {
         return false;
       }
       try {
-        if (!isCurrentWallet() || !isWalletStored(walletAtStart.toBase58(), "oddsay-burner")) {
+        if (
+          !isCurrentWallet() ||
+          !(await isWalletStored(walletAtStart.toBase58(), "oddsay-burner"))
+        ) {
           setResetError("Wallet changed in another tab; retry on the active wallet.");
           return false;
         }
@@ -2094,7 +2127,7 @@ export default function TradeApp() {
           setResetError(`Cannot ${actionLabel} while active or claimable positions remain.`);
           return false;
         }
-        applySwitch();
+        await applySwitch();
         return true;
       } catch (e) {
         setResetError(`Could not ${actionLabel}: ${e instanceof Error ? e.message : String(e)}`);
@@ -2121,9 +2154,9 @@ export default function TradeApp() {
 
   const resetWallet = useCallback(
     () =>
-      runLockedWalletSwitch("replace the wallet", () => {
+      runLockedWalletSwitch("replace the wallet", async () => {
         switchToBurner();
-        resetBurnerWallet();
+        await resetBurnerWallet();
       }),
     [runLockedWalletSwitch, switchToBurner, resetBurnerWallet],
   );
@@ -2132,9 +2165,9 @@ export default function TradeApp() {
     (address: string) =>
       runLockedWalletSwitch(
         "switch wallets",
-        () => {
+        async () => {
           switchToBurner();
-          restoreBurnerArchived(address);
+          await restoreBurnerArchived(address);
         },
         {
           allowPositions: true,
@@ -2147,9 +2180,9 @@ export default function TradeApp() {
     (secret: string) =>
       runLockedWalletSwitch(
         "import wallet",
-        () => {
+        async () => {
           switchToBurner();
-          importBurnerKey(secret);
+          await importBurnerKey(secret);
         },
         {
           allowPositions: true,

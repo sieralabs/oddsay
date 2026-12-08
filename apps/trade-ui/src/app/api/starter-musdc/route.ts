@@ -12,6 +12,12 @@ import {
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
 import bs58 from "bs58";
+import {
+  stringifyRpcValue,
+  toLegacyPublicKey,
+  toV3Instruction,
+  toV3PublicKey,
+} from "@/lib/web3-v3";
 import { readFileSync } from "node:fs";
 import { redactSecrets, serverRpcTarget } from "@/lib/server-rpc";
 
@@ -34,16 +40,16 @@ const walletGrants = new Map<string, number>();
 const ipGrants = new Map<string, number[]>();
 const dailySpent = new Map<string, number>();
 
-function loadSponsorKeypair(): Keypair | null {
+async function loadSponsorKeypair(): Promise<Keypair | null> {
   try {
     const inline = process.env.ODDSAY_STARTER_SOL_KEYPAIR?.trim();
     const path = process.env.ODDSAY_STARTER_SOL_KEYPAIR_PATH?.trim();
     const material = inline || (path ? readFileSync(path, "utf8").trim() : "");
     if (!material) return null;
     if (material.startsWith("[")) {
-      return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(material) as number[]));
+      return await Keypair.fromSecretKey(Uint8Array.from(JSON.parse(material) as number[]));
     }
-    return Keypair.fromSecretKey(bs58.decode(material));
+    return await Keypair.fromSecretKey(bs58.decode(material));
   } catch {
     return null;
   }
@@ -55,7 +61,7 @@ function clientIp(req: Request): string {
 }
 
 export async function POST(req: Request) {
-  const sponsor = loadSponsorKeypair();
+  const sponsor = await loadSponsorKeypair();
   if (!sponsor) {
     return NextResponse.json({ error: "starter mUSDC sponsor not configured" }, { status: 503 });
   }
@@ -103,12 +109,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "starter mUSDC only runs on devnet" }, { status: 503 });
     }
 
-    const dstAta = getAssociatedTokenAddressSync(
-      MUSDC_MINT,
-      target,
-      false,
-      TOKEN_PROGRAM_ID,
-      ASSOCIATED_TOKEN_PROGRAM_ID,
+    const dstAta = toV3PublicKey(
+      getAssociatedTokenAddressSync(
+        toLegacyPublicKey(MUSDC_MINT),
+        toLegacyPublicKey(target),
+        false,
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID,
+      ),
     );
     const existing = await connection.getTokenAccountBalance(dstAta).catch(() => null);
     if (existing && Number(existing.value.uiAmount ?? 0) >= SUFFICIENT_MUSDC) {
@@ -120,36 +128,42 @@ export async function POST(req: Request) {
     ipGrants.set(ip, recent);
     dailySpent.set(day, (dailySpent.get(day) ?? 0) + STARTER_MUSDC);
 
-    const srcAta = getAssociatedTokenAddressSync(
-      MUSDC_MINT,
-      sponsor.publicKey,
-      false,
-      TOKEN_PROGRAM_ID,
-      ASSOCIATED_TOKEN_PROGRAM_ID,
-    );
-    const tx = new Transaction().add(
-      createAssociatedTokenAccountIdempotentInstruction(
-        sponsor.publicKey,
-        dstAta,
-        target,
-        MUSDC_MINT,
+    const srcAta = toV3PublicKey(
+      getAssociatedTokenAddressSync(
+        toLegacyPublicKey(MUSDC_MINT),
+        toLegacyPublicKey(sponsor.publicKey),
+        false,
         TOKEN_PROGRAM_ID,
         ASSOCIATED_TOKEN_PROGRAM_ID,
       ),
-      createTransferInstruction(
-        srcAta,
-        dstAta,
-        sponsor.publicKey,
-        STARTER_UNITS,
-        [],
-        TOKEN_PROGRAM_ID,
+    );
+    const tx = new Transaction().add(
+      toV3Instruction(
+        createAssociatedTokenAccountIdempotentInstruction(
+          toLegacyPublicKey(sponsor.publicKey),
+          toLegacyPublicKey(dstAta),
+          toLegacyPublicKey(target),
+          toLegacyPublicKey(MUSDC_MINT),
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID,
+        ),
+      ),
+      toV3Instruction(
+        createTransferInstruction(
+          toLegacyPublicKey(srcAta),
+          toLegacyPublicKey(dstAta),
+          toLegacyPublicKey(sponsor.publicKey),
+          STARTER_UNITS,
+          [],
+          TOKEN_PROGRAM_ID,
+        ),
       ),
     );
     const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
     tx.recentBlockhash = blockhash;
     tx.feePayer = sponsor.publicKey;
-    tx.sign(sponsor);
-    const signature = await connection.sendRawTransaction(tx.serialize(), {
+    await tx.sign(sponsor);
+    const signature = await connection.sendRawTransaction(await tx.serialize(), {
       preflightCommitment: "confirmed",
     });
 
@@ -157,13 +171,13 @@ export async function POST(req: Request) {
     let confirmed = false;
     while (Date.now() < deadline) {
       const st = (await connection.getSignatureStatuses([signature])).value[0];
-      if (st?.err) throw new Error("transfer failed: " + JSON.stringify(st.err));
+      if (st?.err) throw new Error("transfer failed: " + stringifyRpcValue(st.err));
       if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") {
         confirmed = true;
         break;
       }
-      const h = await connection.getBlockHeight("confirmed").catch(() => 0);
-      if (h > lastValidBlockHeight) break;
+      const h = Number(await connection.getBlockHeight("confirmed").catch(() => 0));
+      if (h > Number(lastValidBlockHeight)) break;
       await new Promise((r) => setTimeout(r, 700));
     }
     if (!confirmed) throw new Error("transfer confirmation timed out: " + signature);

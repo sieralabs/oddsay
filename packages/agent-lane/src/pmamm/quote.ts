@@ -1,5 +1,7 @@
 import { capitalPhi, i80f48ToNumber, phi, type MarketAccount, type PmAmmClient } from "@pm-amm/sdk";
 import type { PublicKey } from "@solana/web3.js";
+import type { LegacyPublicKey } from "@oddsay/web3-legacy";
+import { toLegacyPublicKey } from "../web3-v3";
 
 /**
  * Port of the pm-AMM curve math used by the program's swap instruction,
@@ -186,7 +188,7 @@ export async function fetchMarkets(
   pdas: PublicKey[],
 ): Promise<(MarketAccount | null)[]> {
   const ns = client.program.account as unknown as {
-    market: { fetchMultiple(a: PublicKey[]): Promise<(MarketAccount | null)[]> };
+    market: { fetchMultiple(a: LegacyPublicKey[]): Promise<(MarketAccount | null)[]> };
   };
-  return ns.market.fetchMultiple(pdas);
+  return ns.market.fetchMultiple(pdas.map((pda) => toLegacyPublicKey(pda)));
 }

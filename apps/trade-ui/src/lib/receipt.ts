@@ -8,6 +8,7 @@ import type { Connection, PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { receiptFromDeltas, type ShieldReceipt } from "@oddsay/perp-shield";
 import { MUSDC_MINT } from "./config";
+import { toLegacyPublicKey, toV3PublicKey } from "./web3-v3";
 
 /** Balance snapshot in raw 6-dp micros; 0 when the token account is absent. */
 export interface WalletSnapshot {
@@ -29,8 +30,12 @@ export async function snapshotWallet(
   owner: PublicKey,
   ticketMint: PublicKey,
 ): Promise<WalletSnapshot> {
-  const usdcAta = getAssociatedTokenAddressSync(MUSDC_MINT, owner);
-  const ticketAta = getAssociatedTokenAddressSync(ticketMint, owner);
+  const usdcAta = toV3PublicKey(
+    getAssociatedTokenAddressSync(toLegacyPublicKey(MUSDC_MINT), toLegacyPublicKey(owner)),
+  );
+  const ticketAta = toV3PublicKey(
+    getAssociatedTokenAddressSync(toLegacyPublicKey(ticketMint), toLegacyPublicKey(owner)),
+  );
   const [usdc, tickets] = await Promise.all([
     tokenBalanceMicros(connection, usdcAta),
     tokenBalanceMicros(connection, ticketAta),

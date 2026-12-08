@@ -26,13 +26,13 @@ const require = createRequire(import.meta.url);
 const here = dirname(fileURLToPath(import.meta.url));
 
 const {
-  Connection,
-  Keypair,
-  PublicKey,
-  SystemProgram,
-  Transaction,
-  sendAndConfirmTransaction,
-} = require("@solana/web3.js");
+  LegacyConnection: Connection,
+  LegacyKeypair: Keypair,
+  LegacyPublicKey: PublicKey,
+  LegacySystemProgram: SystemProgram,
+  LegacyTransaction: Transaction,
+  legacySendAndConfirmTransaction: sendAndConfirmTransaction,
+} = require("@oddsay/web3-legacy");
 const { AnchorProvider, Wallet } = require("@anchor-lang/core");
 const { PmAmmClient } = require("@pm-amm/sdk");
 const { getAssociatedTokenAddressSync } = require("@solana/spl-token");
@@ -70,7 +70,7 @@ test.beforeAll(async () => {
 
   const sol = (await conn.getBalance(kp.publicKey)) / 1e9;
   console.log(`[e2e] authority ${kp.publicKey.toBase58()} (${sol.toFixed(3)} SOL)`);
-  test.skip(sol < 0.1, "authority wallet has no devnet SOL for the e2e market");
+  test.skip(sol < 0.04, "authority wallet has no devnet SOL for the e2e market");
 
   const name = `ODDSAY e2e market ${new Date().toISOString().slice(0, 16)}`;
   const created = await ctx.client.send.createMarket({
@@ -91,7 +91,7 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
 
   // 1. Open the built app on the e2e market's direct link.
   await page.goto(`/?market=${marketPda}`);
-  await expect(page.getByRole("heading", { name: /ODDSAY/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /ODDSAY/ }).first()).toBeVisible();
 
   // 2. A burner wallet is created and funded by the faucet (no wallet install).
   const walletLine = page.locator(".wallet-status .mono").first();
@@ -118,11 +118,17 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
       SystemProgram.transfer({
         fromPubkey: ctx.wallet.publicKey,
         toPubkey: burnerPk,
-        lamports: Math.round(0.05 * 1e9),
+        lamports: Math.round(0.007 * 1e9),
       }),
     );
     const topUpSig = await sendAndConfirmTransaction(ctx.conn, topUp, [ctx.wallet]);
     console.log(`[e2e] burner SOL top-up from the authority: ${topUpSig}`);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: /ODDSAY/ }).first()).toBeVisible();
+    await expect(walletLine).toBeVisible({ timeout: 60_000 });
+    await expect(page.locator(".wallet-status .muted")).toContainText(/SOL/, {
+      timeout: 60_000,
+    });
   }
 
   // 3. The live round view shows the e2e market with an exact quote.
@@ -188,7 +194,7 @@ test("judge flow: burner → quote → buy UP → Solscan → resolve → claim"
   await expect(page.locator(".wallet-status .mono").first()).toBeVisible();
   const claimButton = page.getByRole("button", { name: /^Claim$/ });
   await expect(claimButton).toBeVisible({ timeout: 90_000 });
-  await expect(page.locator(".claim-row .value")).toContainText(/UP won/);
+  await expect(page.locator(".claim-row .value")).toContainText(/UP .*won/);
   const claimRowPayout = Number(
     (await page.locator(".claim-row .muted").textContent()).match(/payout ([\d.]+) mUSDC/)?.[1] ??
       "0",

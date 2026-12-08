@@ -399,10 +399,10 @@ export default function WalletBar({
           <button
             type="button"
             className="ghost"
-            onClick={() => {
+            onClick={async () => {
               if (!address) return;
               const key = exportKey();
-              if (!key || addressFromSecret(key) !== address) {
+              if (!key || (await addressFromSecret(key)) !== address) {
                 setActionErr(
                   "Stored wallet changed in another tab — wait for the displayed address to update, then retry.",
                 );
@@ -425,9 +425,9 @@ export default function WalletBar({
             <button
               type="button"
               className="ghost"
-              onClick={() => {
+              onClick={async () => {
                 const key = exportKey();
-                if (!key || addressFromSecret(key) !== address) {
+                if (!key || (await addressFromSecret(key)) !== address) {
                   setActionErr(
                     "Stored wallet changed in another tab — wait for the displayed address to update, then retry.",
                   );
@@ -522,10 +522,10 @@ export default function WalletBar({
       {importOpen && onImportKey && (
         <form
           className="wallet-confirm-bar"
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             const trimmed = importInput.trim();
-            const derived = addressFromSecret(trimmed);
+            const derived = await addressFromSecret(trimmed);
             if (!derived) {
               setActionErr("Invalid base58 secret key — paste an exported Solana secret key.");
               return;

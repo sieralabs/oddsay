@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as crypto from "node:crypto";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { executeManualTrade, parseCommandArgs, reconcileManualTrades } from "../src/cli";
 import { Keeper, keeperLoopDelayMs } from "../src/keeper";
@@ -18,7 +19,21 @@ import {
   parseSeedRaw,
 } from "../src/config";
 import { signEvidence } from "../src/evidence-attestation";
+import type { LegacyConnection } from "@oddsay/web3-legacy";
+import { stringifyRpcValue, toLegacyPublicKey } from "../src/web3-v3";
 import { ORACLE_PROOF_TTL_SECS } from "../src/oracle-retry";
+
+function testKeypair(): Keypair {
+  const generated = crypto.generateKeyPairSync("ed25519");
+  const spki = generated.publicKey.export({ format: "der", type: "spki" });
+  const pkcs8 = generated.privateKey.export({ format: "der", type: "pkcs8" });
+  const publicBytes = spki.subarray(spki.length - 32);
+  const seed = pkcs8.subarray(pkcs8.length - 32);
+  return {
+    publicKey: new PublicKey(publicBytes),
+    secretKey: Buffer.concat([seed, publicBytes]),
+  } as unknown as Keypair;
+}
 
 function ev(priceRaw: string, publishTime: number): PriceEvidence {
   return {
@@ -104,10 +119,10 @@ class FakePyth {
 
 class FakeOps {
   market = PublicKey.default;
-  payer = Keypair.generate();
+  payer = testKeypair();
   payerPubkey = this.payer.publicKey;
-  yesMint = Keypair.generate().publicKey;
-  noMint = Keypair.generate().publicKey;
+  yesMint = testKeypair().publicKey;
+  noMint = testKeypair().publicKey;
   onchain: {
     resolved: boolean;
     winningSide: number;
@@ -1099,7 +1114,7 @@ test("a mismatched on-chain authority is never adopted or resolved", async () =>
     r.close = ev("15100000000", r.endTs + 1);
     store.save(r);
     ops.setOnchain(r.marketId, r.endTs);
-    ops.onchain!.authority = Keypair.generate().publicKey;
+    ops.onchain!.authority = testKeypair().publicKey;
 
     await keeper.pass(r.endTs + 2);
     const saved = store.get(r.roundId)!;
@@ -1815,10 +1830,17 @@ test("resolve rejects non-integer publish timestamps restored from state", async
   }
 });
 
+test("RPC error serialization preserves nested bigint instruction fields", () => {
+  assert.equal(
+    stringifyRpcValue({ InstructionError: [1n, { Custom: 6007n }] }),
+    '{"InstructionError":[1,{"Custom":6007}]}',
+  );
+});
+
 test("MarketOps recovers create and seed evidence only from exact program instructions", async () => {
-  const payer = Keypair.generate();
-  const market = Keypair.generate().publicKey;
-  const lp = Keypair.generate().publicKey;
+  const payer = testKeypair();
+  const market = testKeypair().publicKey;
+  const lp = testKeypair().publicKey;
   const program = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
   const keys = [program, payer.publicKey, market, COLLATERAL_MINT, lp];
   const initData = Buffer.concat([
@@ -1856,7 +1878,7 @@ test("MarketOps recovers create and seed evidence only from exact program instru
   };
   const ops = new MarketOps(payer, fakeConnection as unknown as Connection);
   const originalLp = ops.signing().lpPosition;
-  ops.signing().lpPosition = () => lp;
+  ops.signing().lpPosition = () => toLegacyPublicKey(lp);
   try {
     const evidence = await ops.recoverCreateSeedEvidence(market, 123, 1_800_000_900);
     assert.deepEqual(evidence, { signature: "sig-create", slot: 777, seedRaw: "10000000" });
@@ -1864,6 +1886,18 @@ test("MarketOps recovers create and seed evidence only from exact program instru
   } finally {
     ops.signing().lpPosition = originalLp;
   }
+});
+
+test("MarketOps uses an explicitly paired legacy connection at the SDK boundary", () => {
+  const legacyRpc = { marker: "paired-legacy-connection" };
+  const fakeConnection = { rpcEndpoint: "https://example.invalid" };
+  const ops = new MarketOps(
+    testKeypair(),
+    fakeConnection as unknown as Connection,
+    legacyRpc as unknown as LegacyConnection,
+  );
+  const hidden = ops as unknown as { legacyConnection(): unknown };
+  assert.equal(hidden.legacyConnection(), legacyRpc);
 });
 
 test("MarketOps.signatureSlot ignores processed/error statuses and tokenBalanceAt rejects lagging slots", async () => {
@@ -1887,7 +1921,7 @@ test("MarketOps.signatureSlot ignores processed/error statuses and tokenBalanceA
   };
   let lastConfig: unknown;
   let currentSlot = 101;
-  const ops = new MarketOps(Keypair.generate(), fakeConnection as unknown as Connection);
+  const ops = new MarketOps(testKeypair(), fakeConnection as unknown as Connection);
 
   assert.equal(await ops.signatureSlot("processed"), undefined);
   assert.equal(await ops.signatureSlot("failed"), undefined);
@@ -1915,7 +1949,7 @@ test("slot-floored market reads reject RPC views behind the accrual slot", async
       return { value: null };
     },
   };
-  const ops = new MarketOps(Keypair.generate(), fakeConnection as unknown as Connection);
+  const ops = new MarketOps(testKeypair(), fakeConnection as unknown as Connection);
   const client = { accounts: { market: { coder: { accounts: { decode: () => null } } } } };
   const hidden = ops as unknown as {
     signing(): unknown;

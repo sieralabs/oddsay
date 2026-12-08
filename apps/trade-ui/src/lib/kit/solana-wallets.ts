@@ -1,8 +1,10 @@
 import { AnchorProvider } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
-import { Connection, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
+import { Connection, PublicKey } from "@solana/web3.js";
+import { type LegacyTransaction, LegacyVersionedTransaction } from "@oddsay/web3-legacy";
+import { toLegacyPublicKey } from "../web3-v3";
 import bs58 from "bs58";
-import { DEVNET, type SignedTransactionInfo } from "./burner";
+import { DEVNET, legacyBrowserConnection, type SignedTransactionInfo } from "./burner";
 
 export type SolanaWalletId =
   "solflare" | "phantom" | "backpack" | "okx" | "solana" | "walletconnect";
@@ -16,8 +18,10 @@ export interface InjectedSolanaProvider {
   publicKey?: { toBase58(): string } | string | null;
   connect(options?: { onlyIfTrusted?: boolean }): Promise<{ publicKey?: unknown } | void>;
   disconnect(): Promise<void>;
-  signTransaction<T extends Transaction | VersionedTransaction>(tx: T): Promise<T>;
-  signAllTransactions?<T extends Transaction | VersionedTransaction>(txs: T[]): Promise<T[]>;
+  signTransaction<T extends LegacyTransaction | LegacyVersionedTransaction>(tx: T): Promise<T>;
+  signAllTransactions?<T extends LegacyTransaction | LegacyVersionedTransaction>(
+    txs: T[],
+  ): Promise<T[]>;
   on?(
     event: "connect" | "disconnect" | "accountChanged",
     handler: (...args: unknown[]) => void,
@@ -179,16 +183,18 @@ export async function disconnectInjectedSolanaWallet(
 }
 
 function notifySigned(
-  tx: Transaction | VersionedTransaction,
+  tx: LegacyTransaction | LegacyVersionedTransaction,
   onSigned?: (info: SignedTransactionInfo) => void,
 ) {
   if (!onSigned) return;
-  const sigBytes = tx instanceof VersionedTransaction ? tx.signatures[0] : tx.signature;
+  const sigBytes = tx instanceof LegacyVersionedTransaction ? tx.signatures[0] : tx.signature;
   if (!sigBytes || !sigBytes.some((b) => b !== 0)) {
     throw new Error("signed transaction is missing a signature");
   }
   const blockhash =
-    tx instanceof VersionedTransaction ? tx.message.recentBlockhash : (tx.recentBlockhash ?? null);
+    tx instanceof LegacyVersionedTransaction
+      ? tx.message.recentBlockhash
+      : (tx.recentBlockhash ?? null);
   onSigned({ signature: bs58.encode(sigBytes), blockhash });
 }
 
@@ -201,8 +207,10 @@ export function createExternalWalletClient(
   onSigned?: (info: SignedTransactionInfo) => void,
 ): PmAmmClient {
   const walletAdapter = {
-    publicKey,
-    signTransaction: async <T extends Transaction | VersionedTransaction>(tx: T): Promise<T> => {
+    publicKey: toLegacyPublicKey(publicKey),
+    signTransaction: async <T extends LegacyTransaction | LegacyVersionedTransaction>(
+      tx: T,
+    ): Promise<T> => {
       if (isCurrent && !isCurrent()) {
         throw new Error("active wallet changed before signing; aborted");
       }
@@ -213,7 +221,7 @@ export function createExternalWalletClient(
       notifySigned(signed, onSigned);
       return signed;
     },
-    signAllTransactions: async <T extends Transaction | VersionedTransaction>(
+    signAllTransactions: async <T extends LegacyTransaction | LegacyVersionedTransaction>(
       txs: T[],
     ): Promise<T[]> => {
       if (isCurrent && !isCurrent()) {
@@ -230,8 +238,13 @@ export function createExternalWalletClient(
     },
   };
 
-  const anchorProvider = new AnchorProvider(connection, walletAdapter as never, {
+  const legacyRpc = legacyBrowserConnection(connection);
+  const anchorProvider = new AnchorProvider(legacyRpc, walletAdapter as never, {
     commitment: "confirmed",
   });
-  return PmAmmClient.fromProvider(anchorProvider, DEVNET.programId, DEVNET.usdcMint);
+  return PmAmmClient.fromProvider(
+    anchorProvider,
+    toLegacyPublicKey(DEVNET.programId),
+    toLegacyPublicKey(DEVNET.usdcMint),
+  );
 }

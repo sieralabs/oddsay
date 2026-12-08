@@ -33,11 +33,16 @@ import {
   loadKeypair,
   enabledPairs,
 } from "./config";
+import { stringifyRpcValue } from "./web3-v3";
 
-function readOnlyOps(): MarketOps {
+async function readOnlyOps(): Promise<MarketOps> {
   // A random key is never used to sign; it only satisfies the MarketOps shape
   // while readOnlyClient performs public RPC reads.
-  return new MarketOps(Keypair.generate(), createConnection());
+  return new MarketOps(await Keypair.generate());
+}
+
+function sameKey(a: { toBase58(): string } | undefined, b: { toBase58(): string }): boolean {
+  return a?.toBase58() === b.toBase58();
 }
 
 const VALUE_FLAGS = new Set(["--state", "--keypair", "--request-id"]);
@@ -173,7 +178,7 @@ async function reconcileManualTradesOnce(
       recoveredConfirmed.push(intent);
     } else if (tx.state === "failed") {
       intent.status = "failed";
-      store.log(rec, "manual-trade-failed", JSON.stringify(tx.err), intent.signature);
+      store.log(rec, "manual-trade-failed", stringifyRpcValue(tx.err), intent.signature);
     } else {
       intent.status = "expired";
       store.log(
@@ -543,7 +548,7 @@ async function main(): Promise<void> {
         );
         return;
       }
-      const ops = readOnlyOps();
+      const ops = await readOnlyOps();
       const expectedMarket = ops.marketPda(rec.marketId);
       if (rec.market !== expectedMarket.toBase58()) {
         console.error(`stored market mismatch for round ${roundId}`);
@@ -571,7 +576,7 @@ async function main(): Promise<void> {
       if (
         market.marketId?.toString() !== rec.marketId.toString() ||
         Number(market.endTs?.toString()) !== rec.endTs ||
-        !market.collateralMint?.equals(COLLATERAL_MINT)
+        !sameKey(market.collateralMint, COLLATERAL_MINT)
       ) {
         console.error(`on-chain market binding mismatch for round ${roundId}`);
         process.exitCode = 2;
@@ -644,8 +649,7 @@ async function main(): Promise<void> {
   }
 
   const ops = new MarketOps(
-    loadKeypair(flagValue(invocation.flags, "--keypair") ?? KEYPAIR_PATH),
-    createConnection(),
+    await loadKeypair(flagValue(invocation.flags, "--keypair") ?? KEYPAIR_PATH),
   );
   if (cmd === "balances") {
     await ops.assertSixDecimalCollateral();
@@ -788,8 +792,8 @@ async function main(): Promise<void> {
     const onchain = await ops.fetchMarket(expectedMarket);
     if (
       !onchain ||
-      !onchain.authority?.equals(ops.payerPubkey) ||
-      !onchain.collateralMint?.equals(COLLATERAL_MINT) ||
+      !sameKey(onchain.authority, ops.payerPubkey) ||
+      !sameKey(onchain.collateralMint, COLLATERAL_MINT) ||
       onchain.marketId?.toString() !== rec.marketId.toString() ||
       Number(onchain.endTs?.toString()) !== rec.endTs
     ) {
@@ -915,7 +919,7 @@ async function status(store: RoundStore): Promise<void> {
     console.log("no rounds in store");
     return;
   }
-  const ops = readOnlyOps();
+  const ops = await readOnlyOps();
   const latestByTime = [...rounds].sort((a, b) => a.T - b.T || a.roundId - b.roundId).slice(-20);
   for (const r of latestByTime) {
     let onchain = "";

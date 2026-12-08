@@ -9,6 +9,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { legacyConnection, type LegacyConnection } from "@oddsay/web3-legacy";
 import { labRoundIdFor } from "./rounds";
 
 function envNumber(name: string, fallback: number, min = 0, integer = false): number {
@@ -250,33 +251,65 @@ export function createRoutedRpcFetch(options: RoutedRpcFetchOptions): typeof fet
  * route to OrbitFlare first while archival/block methods go straight to Helius,
  * with mutual fallback on 429/5xx/network failures.
  */
-export function createConnection(options: { fetchImpl?: typeof fetch } = {}): Connection {
+type SharedConnectionConfig = {
+  commitment: "confirmed";
+  confirmTransactionInitialTimeout: number;
+  httpHeaders: Record<string, string>;
+  fetch: typeof fetch;
+};
+
+function connectionArgs(
+  options: { fetchImpl?: typeof fetch } = {},
+): [string, SharedConnectionConfig] {
   const fetchImpl = options.fetchImpl ?? fetch;
   const override = explicitRpcOverride();
   if (override) {
-    return new Connection(override, {
-      commitment: "confirmed",
-      confirmTransactionInitialTimeout: RPC_TIMEOUT_MS,
-      httpHeaders: {},
-      fetch: timeoutFetch(RPC_TIMEOUT_MS, fetchImpl),
-    });
+    return [
+      override,
+      {
+        commitment: "confirmed",
+        confirmTransactionInitialTimeout: RPC_TIMEOUT_MS,
+        httpHeaders: {},
+        fetch: timeoutFetch(RPC_TIMEOUT_MS, fetchImpl),
+      },
+    ];
   }
 
   const heliusUrl = heliusRpcUrl();
   const orbitKey = orbitflareApiKey();
-  return new Connection(heliusUrl, {
-    commitment: "confirmed",
-    confirmTransactionInitialTimeout: RPC_TIMEOUT_MS,
-    httpHeaders: {},
-    fetch: orbitKey
-      ? createRoutedRpcFetch({
-          heliusUrl,
-          orbitflareUrl: ORBITFLARE_DEVNET_RPC,
-          orbitflareHeaders: { "x-api-key": orbitKey },
-          fetchImpl,
-        })
-      : timeoutFetch(RPC_TIMEOUT_MS, fetchImpl),
-  });
+  return [
+    heliusUrl,
+    {
+      commitment: "confirmed",
+      confirmTransactionInitialTimeout: RPC_TIMEOUT_MS,
+      httpHeaders: {},
+      fetch: orbitKey
+        ? createRoutedRpcFetch({
+            heliusUrl,
+            orbitflareUrl: ORBITFLARE_DEVNET_RPC,
+            orbitflareHeaders: { "x-api-key": orbitKey },
+            fetchImpl,
+          })
+        : timeoutFetch(RPC_TIMEOUT_MS, fetchImpl),
+    },
+  ];
+}
+
+export function createConnection(options: { fetchImpl?: typeof fetch } = {}): Connection {
+  const [endpoint, config] = connectionArgs(options);
+  return new Connection(endpoint, config);
+}
+
+/**
+ * Dependency boundary for Anchor/pm-AMM/SPL Token, whose latest releases still
+ * consume the web3.js v1 Connection shape. It intentionally shares the same
+ * endpoint, timeout, headers, and failover fetch policy as createConnection().
+ */
+export function createLegacyConnection(
+  options: { fetchImpl?: typeof fetch } = {},
+): LegacyConnection {
+  const [endpoint, config] = connectionArgs(options);
+  return legacyConnection(endpoint, config);
 }
 export const PROGRAM_ID = new PublicKey(
   process.env.ODDSAY_PROGRAM_ID ?? "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y",
@@ -564,7 +597,7 @@ export const CLOSE_WINDOW_SECS = envNumber("ODDSAY_CLOSE_WINDOW_SECS", 60);
 export const STATE_DIR = process.env.ODDSAY_STATE_DIR ?? path.join(__dirname, "..", "..", "state");
 
 /** Load a Solana keypair from a JSON file (solana-cli format). */
-export function loadKeypair(p = KEYPAIR_PATH): Keypair {
+export async function loadKeypair(p = KEYPAIR_PATH): Promise<Keypair> {
   const raw = fs.readFileSync(p, "utf8");
   const bytes = Uint8Array.from(JSON.parse(raw) as number[]);
   return Keypair.fromSecretKey(bytes);

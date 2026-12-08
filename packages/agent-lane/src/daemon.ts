@@ -22,6 +22,7 @@ import {
 import { join } from "node:path";
 import { Connection, PublicKey } from "@solana/web3.js";
 import type { PmAmmClient } from "@pm-amm/sdk";
+import { stringifyRpcValue, toLegacyPublicKey } from "./web3-v3";
 
 import { sha256Hex, canonicalJson, writeCanonical } from "./canonical";
 import { featuresAt, buildSamples, lastClosedIndex, MIN_CANDLES } from "./model/features";
@@ -204,8 +205,8 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
     (r) => (r.status === "claimed" || r.status === "resolved") && r.winner,
   );
 
-  const walletA = loadWallet(cfg.keysDir, "A");
-  const walletB = loadWallet(cfg.keysDir, "B");
+  const walletA = await loadWallet(cfg.keysDir, "A");
+  const walletB = await loadWallet(cfg.keysDir, "B");
   const walletFor = (agent: AgentId) => (agent === "A" ? walletA : walletB);
   const clients: Record<AgentId, PmAmmClient> = {
     A: makeClient(conn, walletA),
@@ -266,7 +267,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
           log(`${st.agent} round ${st.roundId}: submitted swap reconciled as TRADED`);
         } else if (status?.err) {
           st.decision = "skipped";
-          st.reason = `reconciled: transaction failed ${JSON.stringify(status.err).slice(0, 80)}`;
+          st.reason = `reconciled: transaction failed ${stringifyRpcValue(status.err).slice(0, 80)}`;
           writeFileAtomic(join(cfg.stateDir, file), JSON.stringify(st, null, 2));
           continue;
         } else {
@@ -391,7 +392,7 @@ export async function daemonTick(cfg: DaemonConfig): Promise<void> {
         }
         const client = clients[agent];
         const marketPk = new PublicKey(round.market);
-        const market = await client.fetchMarket(marketPk);
+        const market = await client.fetchMarket(toLegacyPublicKey(marketPk));
         if (!market) throw new Error("market account not found on-chain");
         const pool = marketState(market, nowSec());
         if (pool.secondsLeft < 60) {

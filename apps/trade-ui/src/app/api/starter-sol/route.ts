@@ -22,6 +22,7 @@ import {
 import bs58 from "bs58";
 import { readFileSync } from "node:fs";
 import { redactSecrets, serverRpcTarget } from "@/lib/server-rpc";
+import { stringifyRpcValue } from "@/lib/web3-v3";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -59,7 +60,7 @@ function msUntilNextUtcDay(now: number): number {
   return Math.max(1_000, next - now);
 }
 
-function loadSponsorKeypair(): Keypair | null {
+async function loadSponsorKeypair(): Promise<Keypair | null> {
   try {
     const inline = process.env.ODDSAY_STARTER_SOL_KEYPAIR?.trim();
     const path = process.env.ODDSAY_STARTER_SOL_KEYPAIR_PATH?.trim();
@@ -68,9 +69,9 @@ function loadSponsorKeypair(): Keypair | null {
     const material = inline || (path ? readFileSync(path, "utf8").trim() : "");
     if (!material) return null;
     if (material.startsWith("[")) {
-      return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(material) as number[]));
+      return await Keypair.fromSecretKey(Uint8Array.from(JSON.parse(material) as number[]));
     }
-    return Keypair.fromSecretKey(bs58.decode(material));
+    return await Keypair.fromSecretKey(bs58.decode(material));
   } catch {
     // An unreadable keypair file or malformed material must never crash the
     // route; it simply means no sponsor is configured.
@@ -188,7 +189,7 @@ async function isDevnetCluster(connection: Connection): Promise<boolean> {
 
 export async function POST(req: Request) {
   const { url, headers, secrets } = serverRpcTarget();
-  const sponsor = loadSponsorKeypair();
+  const sponsor = await loadSponsorKeypair();
   if (!sponsor) {
     return NextResponse.json({ error: "starter sol sponsor not configured" }, { status: 503 });
   }
@@ -250,7 +251,7 @@ export async function POST(req: Request) {
 
       // Every check that can fail before any transfer is sent runs before the
       // quota reservation, so a failed pre-check never consumes a grant.
-      const sponsorBalance = await connection.getBalance(sponsor.publicKey);
+      const sponsorBalance = Number(await connection.getBalance(sponsor.publicKey));
       if (sponsorBalance < STARTER_LAMPORTS + 10_000) {
         return NextResponse.json(
           { error: "starter sol sponsor is out of funds" },
@@ -258,7 +259,7 @@ export async function POST(req: Request) {
         );
       }
 
-      balance = await connection.getBalance(target);
+      balance = Number(await connection.getBalance(target));
     } catch (rpcError) {
       const detail = redactSecrets(
         rpcError instanceof Error ? rpcError.message : String(rpcError),
@@ -297,8 +298,8 @@ export async function POST(req: Request) {
     const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
     tx.recentBlockhash = blockhash;
     tx.feePayer = sponsor.publicKey;
-    tx.sign(sponsor);
-    const signature = await connection.sendRawTransaction(tx.serialize(), {
+    await tx.sign(sponsor);
+    const signature = await connection.sendRawTransaction(await tx.serialize(), {
       preflightCommitment: "confirmed",
     });
 
@@ -310,14 +311,14 @@ export async function POST(req: Request) {
       const statuses = await connection.getSignatureStatuses([signature]);
       const st = statuses.value[0];
       if (st?.err) {
-        throw new Error(`transfer failed: ${JSON.stringify(st.err)}`);
+        throw new Error(`transfer failed: ${stringifyRpcValue(st.err)}`);
       }
       if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") {
         confirmed = true;
         break;
       }
-      const height = await connection.getBlockHeight("confirmed").catch(() => 0);
-      if (height > lastValidBlockHeight) break;
+      const height = Number(await connection.getBlockHeight("confirmed").catch(() => 0));
+      if (height > Number(lastValidBlockHeight)) break;
       await new Promise((r) => setTimeout(r, 700));
     }
     if (!confirmed) {

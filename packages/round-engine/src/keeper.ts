@@ -57,6 +57,11 @@ import {
   nextBoundary,
   sleep,
 } from "./config";
+import { stringifyRpcValue } from "./web3-v3";
+
+function sameKey(a: { toBase58(): string } | undefined, b: { toBase58(): string }): boolean {
+  return a?.toBase58() === b.toBase58();
+}
 
 class PendingManualTradeError extends Error {}
 
@@ -370,7 +375,7 @@ export class Keeper {
         );
       } else if (tx.state === "failed") {
         intent.status = "failed";
-        this.store.log(rec, "manual-trade-failed", JSON.stringify(tx.err), intent.signature);
+        this.store.log(rec, "manual-trade-failed", stringifyRpcValue(tx.err), intent.signature);
       } else {
         intent.status = "expired";
         this.store.log(
@@ -616,16 +621,16 @@ export class Keeper {
   private validateOnchainMarket(
     rec: RoundRecord,
     m: {
-      authority?: PublicKey;
-      collateralMint?: PublicKey;
+      authority?: { toBase58(): string };
+      collateralMint?: { toBase58(): string };
       marketId?: { toString(): string };
       endTs?: { toString(): string } | number;
     },
   ): void {
-    if (!m.authority?.equals(this.ops.payerPubkey)) {
+    if (!sameKey(m.authority, this.ops.payerPubkey)) {
       throw new Error(`on-chain market authority mismatch for round ${rec.roundId}`);
     }
-    if (!m.collateralMint?.equals(COLLATERAL_MINT)) {
+    if (!sameKey(m.collateralMint, COLLATERAL_MINT)) {
       throw new Error(`on-chain collateral mint mismatch for round ${rec.roundId}`);
     }
     if (m.marketId?.toString() !== rec.marketId.toString()) {
@@ -997,7 +1002,7 @@ export class Keeper {
         signature,
       );
     } else if (tx.state === "failed") {
-      this.store.log(rec, "void-redemption-failed", JSON.stringify(tx.err), signature);
+      this.store.log(rec, "void-redemption-failed", stringifyRpcValue(tx.err), signature);
     } else {
       this.store.log(
         rec,
@@ -1283,7 +1288,7 @@ export class Keeper {
         signature,
       );
     } else if (tx.state === "failed") {
-      this.store.log(rec, "residual-claim-failed", JSON.stringify(tx.err), signature);
+      this.store.log(rec, "residual-claim-failed", stringifyRpcValue(tx.err), signature);
     } else {
       this.store.log(
         rec,
@@ -1317,7 +1322,7 @@ export class Keeper {
         : "recovered confirmed claim after restart";
       this.store.log(rec, "winnings-claimed", rec.claimNote, signature);
     } else if (tx.state === "failed") {
-      this.store.log(rec, "claim-failed", JSON.stringify(tx.err), signature);
+      this.store.log(rec, "claim-failed", stringifyRpcValue(tx.err), signature);
     } else {
       this.store.log(
         rec,

@@ -15,6 +15,8 @@
  */
 import type { PublicKey } from "@solana/web3.js";
 import type { MarketAccount, PmAmmClient, SwapDirection } from "@pm-amm/sdk";
+import { toLegacyPublicKey } from "../web3-v3";
+import type { LegacyPublicKey } from "@oddsay/web3-legacy";
 import { capitalPhi, i80f48ToNumber, phi } from "@pm-amm/sdk/math";
 
 const FEE_BPS = 200; // 2% on the USDC leg; YES<->NO is free
@@ -149,7 +151,7 @@ export async function fetchMarkets(
 ): Promise<(MarketAccount | null)[]> {
   // The typed AccountFetcher doesn't expose fetchMultiple; the Anchor one does.
   const ns = client.program.account as unknown as {
-    market: { fetchMultiple(a: PublicKey[]): Promise<(MarketAccount | null)[]> };
+    market: { fetchMultiple(a: LegacyPublicKey[]): Promise<(MarketAccount | null)[]> };
   };
-  return ns.market.fetchMultiple(pdas);
+  return ns.market.fetchMultiple(pdas.map((pda) => toLegacyPublicKey(pda)));
 }
