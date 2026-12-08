@@ -806,6 +806,7 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
   const [resetBusy, setResetBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
+  const [claimNotice, setClaimNotice] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
   const [recoveryNotice, setRecoveryNotice] = useState<{
     message: string;
@@ -1707,6 +1708,9 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
       oracleLiveNow,
       recheckOracleAdmission,
       selectedPair,
+      session.balances,
+      session.mode,
+      session.airdropSol,
     ],
   );
 
@@ -1749,6 +1753,7 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
         }
         setClaimBusy(p.pda);
         setClaimError(null);
+        setClaimNotice(null);
         setRecoveryNotice(null);
 
         let baselineSignature: string | null = null;
@@ -1814,6 +1819,11 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
         );
         if (!isCurrentWallet()) return;
         setReceipts(storedReceipt.receipts);
+        setClaimNotice(
+          received > 0n
+            ? `Your claim has succeeded — ${(Number(received) / 1e6).toFixed(6)} mUSDC received.`
+            : "Your claim has succeeded.",
+        );
         if (!storedReceipt.persisted) {
           setRecoveryNotice(receiptPersistenceOutcome(signature as string));
         }
@@ -1863,17 +1873,27 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
           }
         }
         if (!isCurrentWallet()) return;
-        setClaimError(
-          formatFailedSubmission({
-            err: displayErr,
-            mapped,
-            fallbackLabel: "claim failed",
-            postBalanceMsg: "but the post-claim balance lookup failed.",
-            sendReturned,
-            needsRecovery,
-            effectiveSig,
-          }),
-        );
+        const msg = formatFailedSubmission({
+          err: displayErr,
+          mapped,
+          fallbackLabel: "claim failed",
+          postBalanceMsg: "but the post-claim balance lookup failed.",
+          sendReturned,
+          needsRecovery,
+          effectiveSig,
+        });
+        const alreadyClaimed =
+          /InsufficientBalance|Insufficient user token balance/i.test(msg) &&
+          receiptsRef.current.some(
+            (r) => r.kind === "claim" && (r.pair ?? selectedPair) === (p.pair ?? selectedPair),
+          );
+        if (alreadyClaimed) {
+          setClaimError(null);
+          setClaimNotice("Your claim has already succeeded.");
+          void refreshAll();
+        } else {
+          setClaimError(msg);
+        }
         if (persistedIntent && needsRecovery) {
           walletRefreshNeeded.current = true;
           setReconciliationPending(true);
@@ -2726,6 +2746,7 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
                   uncertainTx !== null
                 }
                 error={claimError}
+                notice={claimNotice}
                 receipts={receipts}
                 onClaim={claim}
               />

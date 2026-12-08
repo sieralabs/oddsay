@@ -136,8 +136,9 @@ export function PythPriceChart({
     publishTime: number;
     price: number;
   } | null>(null);
+  const tickSeqRef = useRef(0);
   const pendingTicksRef = useRef<
-    Array<{ pair: SupportedPair; publishTime: number; price: number }>
+    Array<{ seq: number; pair: SupportedPair; publishTime: number; price: number }>
   >([]);
 
   // Measure actual container width for 1:1 crisp SVG coordinates (zero stretching).
@@ -262,7 +263,7 @@ export function PythPriceChart({
     let cancelled = false;
     const loadSeries = async (initial: boolean) => {
       if (initial) setLoading(true);
-      const reqIdx = pendingTicksRef.current.length;
+      const reqSeq = tickSeqRef.current;
       try {
         const res = await fetch(
           `/api/chart?pair=${encodeURIComponent(pair)}&tf=${encodeURIComponent(tf)}`,
@@ -273,7 +274,7 @@ export function PythPriceChart({
         if (cancelled || body.pair !== pair || body.tf !== tf) return;
         let nextCandles = Array.isArray(body.candles) ? body.candles : [];
         const livePending = pendingTicksRef.current
-          .slice(reqIdx)
+          .filter((t) => t.seq > reqSeq)
           .filter(
             (t) =>
               t.pair === pair && (!body.lastTick || t.publishTime >= body.lastTick.publishTime),
@@ -332,7 +333,7 @@ export function PythPriceChart({
       if (spotPublishTime < prev.publishTime) return;
       if (spotPublishTime === prev.publishTime && prev.price === spot) return;
     }
-    const nextTick = { pair, publishTime: spotPublishTime, price: spot };
+    const nextTick = { seq: ++tickSeqRef.current, pair, publishTime: spotPublishTime, price: spot };
     lastSeenTickRef.current = nextTick;
     pendingTicksRef.current.push(nextTick);
     if (pendingTicksRef.current.length > 64) pendingTicksRef.current.shift();
@@ -371,7 +372,12 @@ export function PythPriceChart({
           if (data.publishTime < prev.publishTime) return;
           if (data.publishTime === prev.publishTime && prev.price === data.price) return;
         }
-        const nextTick = { pair, publishTime: data.publishTime, price: data.price };
+        const nextTick = {
+          seq: ++tickSeqRef.current,
+          pair,
+          publishTime: data.publishTime,
+          price: data.price,
+        };
         lastSeenTickRef.current = nextTick;
         pendingTicksRef.current.push(nextTick);
         if (pendingTicksRef.current.length > 64) pendingTicksRef.current.shift();

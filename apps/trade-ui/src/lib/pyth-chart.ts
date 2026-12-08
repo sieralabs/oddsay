@@ -35,6 +35,7 @@ interface ChartStore {
   candlesByKey: Map<string, PythCandle[]>;
   metaByCandleKey: Map<string, CandleTimeMeta>;
   lastTickByPair: Map<SupportedPair, PythLastTick>;
+  lastTickBySeriesKey: Map<string, PythLastTick>;
   lastRoundsMtimeMs: number;
   seededRounds: boolean;
   diskLoaded: boolean;
@@ -49,6 +50,7 @@ function getStore(): ChartStore {
   const existing = g[STORE_KEY] as ChartStore | undefined;
   if (existing) {
     if (!existing.metaByCandleKey) existing.metaByCandleKey = new Map();
+    if (!existing.lastTickBySeriesKey) existing.lastTickBySeriesKey = new Map();
     if (typeof existing.lastRoundsMtimeMs !== "number") existing.lastRoundsMtimeMs = 0;
     return existing;
   }
@@ -56,6 +58,7 @@ function getStore(): ChartStore {
     candlesByKey: new Map(),
     metaByCandleKey: new Map(),
     lastTickByPair: new Map(),
+    lastTickBySeriesKey: new Map(),
     lastRoundsMtimeMs: 0,
     seededRounds: false,
     diskLoaded: false,
@@ -207,14 +210,10 @@ export function recordPythTick(
   const store = getStore();
   const prev = store.lastTickByPair.get(pair);
   const targetTfs = options.timeframes ?? CHART_TIMEFRAMES;
-  const isPairDup = Boolean(prev && prev.publishTime === publishTime && prev.price === price);
-  const missingTfs = isPairDup
-    ? targetTfs.filter((tf) => {
-        const arr = store.candlesByKey.get(seriesKey(pair, tf));
-        const bucket = bucketStart(publishTime, tf);
-        return !arr || !arr.some((c) => c.time === bucket);
-      })
-    : targetTfs;
+  const missingTfs = targetTfs.filter((tf) => {
+    const tfPrev = store.lastTickBySeriesKey.get(seriesKey(pair, tf));
+    return !(tfPrev && tfPrev.publishTime === publishTime && tfPrev.price === price);
+  });
   if (missingTfs.length === 0) {
     return false;
   }
@@ -225,6 +224,10 @@ export function recordPythTick(
 
   for (const tf of missingTfs) {
     const key = seriesKey(pair, tf);
+    const tfPrev = store.lastTickBySeriesKey.get(key);
+    if (!tfPrev || publishTime >= tfPrev.publishTime) {
+      store.lastTickBySeriesKey.set(key, { price, publishTime });
+    }
     let arr = store.candlesByKey.get(key);
     if (!arr) {
       arr = [];
@@ -498,6 +501,7 @@ export function resetChartStoreForTest(): void {
   store.candlesByKey.clear();
   store.metaByCandleKey.clear();
   store.lastTickByPair.clear();
+  store.lastTickBySeriesKey.clear();
   store.lastRoundsMtimeMs = 0;
   store.seededRounds = false;
   store.diskLoaded = false;
