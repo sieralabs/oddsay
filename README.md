@@ -88,7 +88,7 @@ ODDSAY integrates these components directly in production code:
 - **Pyth Network — Settlement Oracle:** Shard-0 Pyth Receiver accounts provide verifiable on-chain `PriceUpdateV2` snapshots with strict freshness windows and write-proof verification.
 - **Phoenix — Secondary Price Reference (`@oddsay/phoenix-price`):** Independent SOL/USDC market reference; never substitutes for Pyth settlement evidence.
 - **Solflare & Wallet Standard — Execution Signing:** First-class **Solflare**, **Phantom**, **Backpack**, **OKX**, and **WalletConnect (Reown)** support alongside a local devnet burner wallet.
-- **OrbitFlare & Helius — Split-Role RPC & Failover:** Every RPC path across `apps/trade-ui`, `packages/round-engine`, `apps/stats`, and `packages/rpc-config` routes **live reads & submissions** to **OrbitFlare first** (preserving archival credits) and **history & block lookups** (`getSignaturesForAddress`, `getTransaction`, `getBlock`, historical `getSignatureStatuses`) to **Helius first** (because OrbitFlare devnet returns `-32011` on archival history), with mutual automatic failover on HTTP `429` / `5xx` / timeout and public devnet RPC as last resort.
+- **OrbitFlare & Helius — Split-Role RPC & Failover:** `packages/round-engine` routes live reads & submissions to **OrbitFlare first** and archival history/block lookups (`getSignaturesForAddress`, `getTransaction`, `getBlock`, historical `getSignatureStatuses`) to **Helius first**, with automatic failover between them on HTTP `429` / `5xx` / timeout. In `apps/trade-ui` (`/api/rpc`), `serverRpcChain` uses one-directional chains: live calls fail over `OrbitFlare → Helius → public devnet`, while history calls skip OrbitFlare (`-32011`) and use `Helius → public devnet`. Separately, `apps/stats` uses `ODDSAY_RPC_URL` or Helius directly and retries the same URL with exponential backoff on HTTP `429` before returning an error, never failing over to OrbitFlare or public devnet.
 
 ---
 
@@ -96,7 +96,7 @@ ODDSAY integrates these components directly in production code:
 
 1. **Zero-Friction Wallet Setup:** Connect **Solflare**, **Phantom**, **Backpack**, **OKX**, or **WalletConnect** (QR / Mobile) — or trade immediately with the auto-created devnet browser burner (`1,000 mUSDC` via the upstream pm-AMM devnet faucet with a rate-limited **`50 mUSDC`** server sponsor fallback via `POST /api/starter-musdc`, plus **`0.015 devSOL`** starter gas via `POST /api/starter-sol`).
 2. **Size & Buy Protection:** Pick `SOL/USD`, `BTC/USD`, `ETH/USD`, or `XAU/USD` (or compute a delta-hedge stake in **Perp Shield**), review expected tokens, `1%` default slippage guard, and `2%` upfront fee, then sign **Buy UP** or **Buy DOWN**.
-3. **Fail-Closed 15-Minute Settlement:** At `endTs`, `packages/round-engine` resolves the round on-chain using the verified close-time Pyth Receiver write proof (`UP` wins if `close >= open`, else `DOWN`). Rounds missing a valid open or close inside their tolerance window are explicitly left pending and **voided** — never resolved from a fabricated or late price.
+3. **Fail-Closed 15-Minute Settlement:** At `endTs`, `packages/round-engine` resolves the round on-chain using the verified close-time Pyth Receiver write proof (`UP` wins if `close >= open`, else `DOWN`). Rounds missing a valid open print skip market creation; rounds missing close evidence inside the close window are voided **locally** rather than on-chain (the on-chain market remains unresolved, claims reject so ticket holders cannot redeem, and the keeper only attempts best-effort recovery of its own collateral) — never resolved from a fabricated or late price.
 4. **Claim (`0%` Fee) & Verify:** Winning tickets redeem for `1.000000 mUSDC` directly from the pm-AMM vault. Each settled round links Solscan signatures, Pyth open/close evidence, and SHA-256 Decision Proof commitments in **Replay** and [oddsay-stats.sieralabs.com](https://oddsay-stats.sieralabs.com).
 
 ### Core Capabilities in This Build
@@ -114,7 +114,7 @@ ODDSAY integrates these components directly in production code:
 ```mermaid
 flowchart LR
     U["User Wallet (Solflare / Phantom / WC / Burner)"] --> UI["apps/trade-ui (Next.js 16.5) / · /demo · /stats · /docs"]
-    UI -->|"/api/rpc (Live: OrbitFlare->Helius / History: Helius->OrbitFlare)"| AMM["PREDICT pm-AMM Program (Solana Devnet)"]
+    UI -->|"/api/rpc (Live: OrbitFlare->Helius->Public / History: Helius->Public)"| AMM["PREDICT pm-AMM Program (Solana Devnet)"]
     UI -->|"/api/starter-sol · /api/starter-musdc"| SP["Sponsor Gas & mUSDC Fallback"]
     K["packages/round-engine (900s Keeper)"] --> AMM
     K --> PY["Pyth Receiver + Hermes (Open/Close Write Proofs)"]
@@ -142,7 +142,7 @@ flowchart LR
 | `packages/round-engine`    | Multi-asset 900s keeper (`create`, `seed`, `resolve`, `void`) & Pyth `PriceUpdateV2` write-proof verification      |
 | `packages/perp-shield`     | Delta-hedge ticket sizing & bounded-loss payoff / receipt math                                                     |
 | `packages/decision-proof`  | Canonical SHA-256 forecast commitments, schema validation, and replay service                                      |
-| `packages/agent-lane`      | Autonomous agent runner, daemon, and CLI (`npm run lane -w packages/agent-lane -- run \| report \| verify`)        |
+| `packages/agent-lane`      | Autonomous agent runner, daemon, and CLI (`npm run lane -w packages/agent-lane -- run \| report \| verify <dir>`)  |
 | `packages/phoenix-price`   | Secondary Phoenix SOL/USDC reference price adapter                                                                 |
 | `packages/rpc-config`      | OrbitFlare live RPC + Helius archival history URL helpers and secret redaction                                     |
 | `packages/solflare-wallet` | Solflare & Wallet Standard connection helpers                                                                      |
@@ -182,16 +182,16 @@ flowchart LR
 <details>
 <summary>Trade UI REST Endpoints (<code>apps/trade-ui/src/app/api/*</code>)</summary>
 
-| Method     | Endpoint             | Purpose                                                                                                    |
-| :--------- | :------------------- | :--------------------------------------------------------------------------------------------------------- |
-| `GET`      | `/api/rounds`        | Normalized recent rounds & Pyth evidence from `ODDSAY_ROUNDS_FILE` / `ODDSAY_ROUNDS_URL` / fixture         |
-| `GET`      | `/api/spot`          | Live Pyth Receiver `PriceUpdateV2` prices, publish timestamps & staleness flags                            |
-| `GET`      | `/api/stats`         | Proxies compact on-chain telemetry (`ODDSAY_STATS_INTERNAL_URL` → `oddsay-stats.sieralabs.com`, `15s` TTL) |
-| `GET`      | `/api/summary`       | Grounded AI Market Brief digest (`75s` TTL; deterministic fallback when `META_MODEL_API_KEY` is unset)     |
-| `GET/HEAD` | `/api/demo-video`    | Streams `public/demo/oddsay-demo-en.mp4` with `HTTP 206 Partial Content` & `Accept-Ranges: bytes`          |
-| `POST`     | `/api/starter-sol`   | Rate-limited `0.015 devSOL` sponsor gas drip for fresh burner wallets                                      |
-| `POST`     | `/api/starter-musdc` | Rate-limited `50 mUSDC` sponsor fallback when the external faucet hits `429`                               |
-| `POST`     | `/api/rpc`           | Same-origin JSON-RPC proxy (live: OrbitFlare → Helius; history: Helius → OrbitFlare; public fallback)      |
+| Method     | Endpoint             | Purpose                                                                                                                     |
+| :--------- | :------------------- | :-------------------------------------------------------------------------------------------------------------------------- |
+| `GET`      | `/api/rounds`        | Normalized recent rounds & Pyth evidence from `ODDSAY_ROUNDS_FILE` / `ODDSAY_ROUNDS_URL` / fixture                          |
+| `GET`      | `/api/spot`          | Live Pyth Receiver `PriceUpdateV2` prices, publish timestamps & staleness flags                                             |
+| `GET`      | `/api/stats`         | Proxies compact on-chain telemetry (`ODDSAY_STATS_INTERNAL_URL` → `oddsay-stats.sieralabs.com`, `15s` TTL)                  |
+| `GET`      | `/api/summary`       | Grounded AI Market Brief digest (`75s` TTL; deterministic fallback when `META_MODEL_API_KEY` is unset)                      |
+| `GET/HEAD` | `/api/demo-video`    | Streams `public/demo/oddsay-demo-en.mp4` with `HTTP 206 Partial Content` & `Accept-Ranges: bytes`                           |
+| `POST`     | `/api/starter-sol`   | Rate-limited `0.015 devSOL` sponsor gas drip for fresh burner wallets                                                       |
+| `POST`     | `/api/starter-musdc` | Rate-limited `50 mUSDC` sponsor fallback when the external faucet hits `429`                                                |
+| `POST`     | `/api/rpc`           | Same-origin JSON-RPC proxy (`serverRpcChain`: live `OrbitFlare → Helius → public devnet`; history `Helius → public devnet`) |
 
 </details>
 
