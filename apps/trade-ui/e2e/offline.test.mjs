@@ -161,9 +161,9 @@ test("round classification matches the selected pair namespace strictly", () => 
 
 test("canonical Pyth Receiver accounts and feed ids mirror the round-engine registry", () => {
   assert.equal(pairConfig("SOL/USD").pythAccount, "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
-  assert.equal(pairConfig("BTC/USD").pythAccount, "3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N");
+  assert.equal(pairConfig("BTC/USD").pythAccount, "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo");
   assert.equal(pairConfig("ETH/USD").pythAccount, "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC");
-  assert.equal(pairConfig("XAU/USD").pythAccount, "5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6");
+  assert.equal(pairConfig("XAU/USD").pythAccount, "2uPQGpm8X4ZkxMHxrAW1QuhXcse1AHEgPih6Xp9NuEWW");
   assert.equal(pairConfig("EUR/USD").pythAccount, "11111111111111111111111111111111");
   for (const cfg of TRADE_PAIRS) assert.match(cfg.feedId, /^[0-9a-f]{64}$/);
   assert.equal(pairConfig("EUR/USD").available, false, "EUR has no devnet Receiver account");
@@ -861,4 +861,68 @@ test("summary self-fetch falls back to the IPv4 loopback listener when request o
   assert.equal(body.sources.rounds, "live");
   assert.equal(body.sources.spot, "live");
   assert.equal(body.mode, "deterministic-fallback");
+});
+
+const {
+  formatFailedSubmission,
+  formatTransactionErrorMessage,
+  isConfirmedOnChainFailure,
+  isPreflightRejection,
+  mapTransactionAnchorError,
+} = await import(join(root, "src/lib/tx-error.ts"));
+
+test("raw InstructionError from web3 confirmTransaction maps to Anchor error without locking trading", () => {
+  const err = { InstructionError: [3, { Custom: 6007 }] };
+  const mapped = mapTransactionAnchorError(err);
+  assert.equal(mapped?.name, "SlippageExceeded");
+  assert.equal(isConfirmedOnChainFailure(err), true);
+  assert.equal(isPreflightRejection(err, mapped), false);
+  const needsRecovery =
+    false || (!isPreflightRejection(err, mapped) && !isConfirmedOnChainFailure(err));
+  assert.equal(needsRecovery, false);
+  const msg = formatFailedSubmission({
+    err,
+    mapped,
+    fallbackLabel: "swap failed",
+    postBalanceMsg: "but the post-swap balance snapshot failed.",
+    sendReturned: false,
+    needsRecovery,
+    effectiveSig:
+      "4d2cpywCHTb3juWJyTTH6FGTHPfq9wh53WcGPcoPy5YJBBkMbipztojzbXM2yBEhBwPEux1dpU9RdbKWLtXQEcWB",
+  });
+  assert.equal(msg.includes("[object Object]"), false);
+  assert.equal(msg.includes("outcome is unknown"), false);
+  assert.match(msg, /SlippageExceeded/);
+});
+
+test("Anchor SendTransactionError with Unknown action undefined and logs decodes SlippageExceeded cleanly", () => {
+  const err = Object.assign(new Error("Unknown action 'undefined'"), {
+    transactionLogs: [
+      "Program GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y invoke [1]",
+      "Program log: AnchorError thrown in programs/pm_amm/src/instructions/swap.rs:171. Error Code: SlippageExceeded. Error Number: 6007. Error Message: Slippage tolerance exceeded.",
+      "Program GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y failed: custom program error: 0x1777",
+    ],
+  });
+  const mapped = mapTransactionAnchorError(err);
+  assert.equal(mapped?.name, "SlippageExceeded");
+  assert.equal(isConfirmedOnChainFailure(err), true);
+  assert.match(formatTransactionErrorMessage(err), /SlippageExceeded/);
+});
+
+test("unknown confirmation timeout stays uncertain and formats clearly", () => {
+  const err = new Error("Transaction was not confirmed in 60.00 seconds");
+  const mapped = mapTransactionAnchorError(err);
+  assert.equal(mapped, null);
+  assert.equal(isConfirmedOnChainFailure(err), false);
+  assert.equal(isPreflightRejection(err, mapped), false);
+  const msg = formatFailedSubmission({
+    err,
+    mapped,
+    fallbackLabel: "swap failed",
+    postBalanceMsg: "but the post-swap balance snapshot failed.",
+    sendReturned: false,
+    needsRecovery: true,
+    effectiveSig: "5xSigTimeoutExample",
+  });
+  assert.match(msg, /outcome is unknown and trading stays locked/);
 });

@@ -375,7 +375,7 @@ export const ASSETS: AssetFeed[] = [
     pairSlot: 1,
     pythAccount: feedAccount(
       "ODDSAY_PYTH_BTC_USD_ACCOUNT",
-      "3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N",
+      "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
     ),
     feedId: "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
     pythAccountEnv: "ODDSAY_PYTH_BTC_USD_ACCOUNT",
@@ -399,7 +399,7 @@ export const ASSETS: AssetFeed[] = [
     pairSlot: 3,
     pythAccount: feedAccount(
       "ODDSAY_PYTH_XAU_USD_ACCOUNT",
-      "5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6",
+      "2uPQGpm8X4ZkxMHxrAW1QuhXcse1AHEgPih6Xp9NuEWW",
     ),
     feedId: "765d2ba906dbc32ca17cc11f5310a89e9ee1f6420508c63861f2f8ba4ee34bb2",
     pythAccountEnv: "ODDSAY_PYTH_XAU_USD_ACCOUNT",

@@ -686,7 +686,7 @@ export default function DocsClient() {
                     </td>
                     <td>Crypto</td>
                     <td>
-                      <code>3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N</code>
+                      <code>4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo</code>
                     </td>
                     <td>
                       <code>300s</code>
@@ -718,7 +718,7 @@ export default function DocsClient() {
                     </td>
                     <td>Metal</td>
                     <td>
-                      <code>5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6</code>
+                      <code>2uPQGpm8X4ZkxMHxrAW1QuhXcse1AHEgPih6Xp9NuEWW</code>
                     </td>
                     <td>
                       <code>2,700s</code>
