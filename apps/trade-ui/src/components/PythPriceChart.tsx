@@ -26,7 +26,7 @@ type ChartMode = "line" | "candle";
 const MODE_KEY = "oddsay.chart.mode.v2";
 const TF_KEY = "oddsay.chart.tf.v3";
 const COLLAPSED_KEY = "oddsay.chart.collapsed";
-const SPOT_POLL_MS = 5_000;
+const SPOT_POLL_MS = 3_000;
 const SERIES_RESYNC_MS = 30_000;
 
 function formatPrice(value: number, pair: SupportedPair): string {
@@ -98,6 +98,7 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
   const [candles, setCandles] = useState<PythCandle[]>([]);
   const [loading, setLoading] = useState(true);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [lastAgeSecs, setLastAgeSecs] = useState<number | null>(null);
   const lastSeenTickRef = useRef<{
     pair: SupportedPair;
     publishTime: number;
@@ -166,6 +167,7 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
   useEffect(() => {
     setCandles([]);
     setHoverIdx(null);
+    setLastAgeSecs(null);
     if (collapsed || !cfg.available) {
       setLoading(false);
       return;
@@ -229,7 +231,11 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
           status?: string;
           price?: number;
           publishTime?: number;
+          ageSecs?: number;
         };
+        if (!cancelled && typeof data.ageSecs === "number") {
+          setLastAgeSecs(data.ageSecs);
+        }
         if (
           cancelled ||
           data.status !== "live" ||
@@ -267,8 +273,9 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
 
   const latestPrice = useMemo(() => {
     if (!cfg.available || spotStatus === "unavailable") return null;
+    if (candles.length > 0) return candles[candles.length - 1].close;
     if (typeof spot === "number" && Number.isFinite(spot) && spot > 0) return spot;
-    return candles.length > 0 ? candles[candles.length - 1].close : null;
+    return null;
   }, [cfg.available, spotStatus, spot, candles]);
 
   const strikeDeltaPct = useMemo(() => {
@@ -412,7 +419,9 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
             className={`pyth-dot ${cfg.available && spotStatus !== "stale" ? "live" : "paused"}`}
           />
           <strong>{pair}</strong>
-          <span className="pyth-source-tag">Pyth Receiver</span>
+          <span className="pyth-source-tag">
+            Pyth Receiver{lastAgeSecs !== null ? ` · ${lastAgeSecs}s` : ""}
+          </span>
           {latestPrice !== null && (
             <span className="pyth-live-price">{formatPrice(latestPrice, pair)}</span>
           )}
@@ -579,6 +588,13 @@ export function PythPriceChart({ pair, spot, strike, spotStatus }: PythPriceChar
                         />
                       </>
                     )}
+                    <circle
+                      className="pyth-line-pulse"
+                      cx={chartMath.xFor(chartMath.visible.length - 1)}
+                      cy={chartMath.lastY}
+                      r="4"
+                      fill="#5eead4"
+                    />
                     <circle
                       cx={chartMath.xFor(chartMath.visible.length - 1)}
                       cy={chartMath.lastY}

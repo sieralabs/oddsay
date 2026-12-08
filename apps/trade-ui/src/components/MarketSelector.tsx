@@ -63,6 +63,7 @@ export const MARKET_CATALOG: readonly MarketCatalogItem[] = [
 function availabilityFor(
   pair: string,
   availability: Partial<Record<SupportedPair, PairAvailability>>,
+  loading = false,
 ): { label: string; className: string; live: boolean } {
   if (!isSupportedPair(pair)) return { label: "LISTING", className: "soon", live: false };
   const state = availability[pair];
@@ -71,6 +72,13 @@ function availabilityFor(
     return { label: traditional ? "OFF-HOURS" : "PENDING", className: "soon", live: false };
   }
   if (state?.activeRoundId) return { label: "LIVE", className: "live", live: true };
+  if (
+    loading &&
+    pairConfig(pair).available &&
+    (!state?.spotStatus || state.spotStatus === "unknown")
+  ) {
+    return { label: "SYNCING", className: "live", live: false };
+  }
   return { label: "PENDING", className: "soon", live: false };
 }
 
@@ -78,10 +86,12 @@ export default function MarketSelector({
   selectedPair,
   onSelectPair,
   availability = {},
+  loading = false,
 }: {
   selectedPair: SupportedPair;
   onSelectPair: (pair: SupportedPair) => void;
   availability?: Partial<Record<SupportedPair, PairAvailability>>;
+  loading?: boolean;
 }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [filter, setFilter] = useState<FilterTab>("featured");
@@ -94,7 +104,7 @@ export default function MarketSelector({
   }, [filter]);
 
   const selectedCatalog = MARKET_CATALOG.find((m) => m.pair === selectedPair) ?? null;
-  const selectedState = availabilityFor(selectedPair, availability);
+  const selectedState = availabilityFor(selectedPair, availability, loading);
   const selectedHasActiveRound = Boolean(availability[selectedPair]?.activeRoundId);
 
   return (
@@ -177,7 +187,7 @@ export default function MarketSelector({
           <div className="market-grid">
             {visible.map((m) => {
               const isSelected = selectedPair === m.pair;
-              const state = availabilityFor(m.pair, availability);
+              const state = availabilityFor(m.pair, availability, loading);
               const selectable = isSupportedPair(m.pair);
               return (
                 <button
@@ -209,7 +219,7 @@ export default function MarketSelector({
         </>
       )}
 
-      {!selectedHasActiveRound && (
+      {!loading && !selectedHasActiveRound && (
         <div className="market-preview-note">
           <span>
             {availability[selectedPair]?.spotStatus === "unavailable" ? (

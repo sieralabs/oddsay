@@ -15,7 +15,7 @@ export default function MobileTabBar() {
   }, [pathname]);
 
   useEffect(() => {
-    if (pathname !== "/" || typeof window === "undefined") return;
+    if ((pathname !== "/" && pathname !== "/market") || typeof window === "undefined") return;
     const hash = window.location.hash.replace(/^#/, "");
     if (!hash) return;
     const align = () => {
@@ -44,8 +44,13 @@ export default function MobileTabBar() {
   const jumpTo = (id: string, tab: "home" | "shield" | "trade" | "stats") => {
     setMoreOpen(false);
     setActiveTab(tab);
-    if (pathname !== "/") {
-      window.location.href = id === "top" ? "/" : `/#${id}`;
+    if (id === "top") {
+      if (pathname !== "/") {
+        window.location.href = "/";
+        return;
+      }
+    } else if (pathname !== "/market") {
+      window.location.href = `/market#${id}`;
       return;
     }
     window.requestAnimationFrame(() => {
@@ -148,7 +153,7 @@ export default function MobileTabBar() {
             <button
               type="button"
               onClick={() => jumpTo("perp-shield", "shield")}
-              className={`mobile-tab-btn ${pathname === "/" && activeTab === "shield" ? "active" : ""}`}
+              className={`mobile-tab-btn ${pathname === "/market" && activeTab === "shield" ? "active" : ""}`}
             >
               <svg
                 viewBox="0 0 24 24"
@@ -168,8 +173,16 @@ export default function MobileTabBar() {
           <li className="mobile-tab-cell">
             <button
               type="button"
-              onClick={() => jumpTo("live-round", "trade")}
-              className={`mobile-tab-btn ${pathname === "/" && activeTab === "trade" ? "active" : ""}`}
+              onClick={() => {
+                setMoreOpen(false);
+                setActiveTab("trade");
+                if (pathname !== "/market") {
+                  window.location.href = "/market";
+                  return;
+                }
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className={`mobile-tab-btn ${pathname === "/market" && activeTab !== "shield" ? "active" : ""}`}
             >
               <span className="mobile-tab-pill">
                 <svg

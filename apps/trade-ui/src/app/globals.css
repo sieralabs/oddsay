@@ -3931,9 +3931,22 @@ button.ghost.accent-pill:hover:not(:disabled) {
   border-radius: 999px;
   display: inline-block;
 }
+@keyframes pyth-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
 .pyth-dot.live {
   background: var(--mint, #5eead4);
   box-shadow: 0 0 8px rgba(94, 234, 212, 0.55);
+  animation: pyth-pulse 2s ease-in-out infinite;
 }
 .pyth-dot.paused {
   background: var(--warn, #d8b878);
@@ -4168,4 +4181,23 @@ button.ghost.accent-pill:hover:not(:disabled) {
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+@keyframes pyth-ring-pulse {
+  0% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.8);
+  }
+}
+
+.pyth-line-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pyth-ring-pulse 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
 }

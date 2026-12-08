@@ -2230,7 +2230,6 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
             <Link href="/market" aria-current={marketOnly ? "page" : undefined}>
               Market
             </Link>
-            <Link href={marketOnly ? "/#live-desk" : "#live-desk"}>Terminal</Link>
             <Link href="/docs#pillars">Architecture</Link>
             <Link href="/docs#how-it-works">Workflow</Link>
             <Link href="/demo">Demo</Link>
@@ -2242,7 +2241,10 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
 
           <div className="topbar-meta">
             <span className="clock-pill" title="Next 15-minute UTC round boundary">
-              <span className={`live-dot ${activeRound ? "" : "warn"}`} aria-hidden="true" />
+              <span
+                className={`live-dot ${activeRound || (updatedAt === null && pollError === null) ? "" : "warn"}`}
+                aria-hidden="true"
+              />
               {formatCountdown(nextRoundHint)}
             </span>
             <ConnectWalletMenu
@@ -2554,6 +2556,7 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
                 selectedPair={selectedPair}
                 onSelectPair={selectPair}
                 availability={pairAvailability}
+                loading={updatedAt === null && pollError === null}
               />
             </div>
 
@@ -2564,9 +2567,9 @@ export default function TradeApp({ marketOnly = false }: { marketOnly?: boolean 
               spotStatus={
                 spotStatusByPair[selectedPair] === "unavailable"
                   ? "unavailable"
-                  : oracleLive
-                    ? "live"
-                    : "stale"
+                  : spotStatusByPair[selectedPair] === "stale" || (spot !== null && !oracleLive)
+                    ? "stale"
+                    : "live"
               }
               roundWindow={
                 activeRound
