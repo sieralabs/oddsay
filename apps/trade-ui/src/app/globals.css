@@ -4097,7 +4097,9 @@ button.ghost.accent-pill:hover:not(:disabled) {
 }
 
 #perp-shield .shield-table-wrap {
-  flex: 1;
+  flex: 0 0 auto;
+  margin-top: auto;
+  height: 201px;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -4155,6 +4157,7 @@ button.ghost.accent-pill:hover:not(:disabled) {
 }
 
 #perp-shield .cockpit-cta-dock {
+  margin-top: 0;
   padding-top: 20px;
 }
 
