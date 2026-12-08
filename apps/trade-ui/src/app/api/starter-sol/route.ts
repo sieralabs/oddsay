@@ -20,7 +20,7 @@ import {
   Transaction,
 } from "@solana/web3.js";
 import bs58 from "bs58";
-import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { redactSecrets, serverRpcTarget } from "@/lib/server-rpc";
 import { stringifyRpcValue } from "@/lib/web3-v3";
 
@@ -66,15 +66,21 @@ async function loadSponsorKeypair(): Promise<Keypair | null> {
     const path = process.env.ODDSAY_STARTER_SOL_KEYPAIR_PATH?.trim();
     // Empty or whitespace-only inline material counts as absent, so a
     // configured keypair file still loads.
-    const material = inline || (path ? readFileSync(path, "utf8").trim() : "");
+    const material = inline || (path ? (await readFile(path, "utf8")).trim() : "");
     if (!material) return null;
     if (material.startsWith("[")) {
       return await Keypair.fromSecretKey(Uint8Array.from(JSON.parse(material) as number[]));
     }
     return await Keypair.fromSecretKey(bs58.decode(material));
-  } catch {
+  } catch (error) {
     // An unreadable keypair file or malformed material must never crash the
     // route; it simply means no sponsor is configured.
+    // Never log the error message itself: Node quotes the malformed input in
+    // parse errors, which would leak sponsor key bytes into the logs.
+    console.error(
+      "starter sol sponsor keypair load failed:",
+      error instanceof Error ? ((error as NodeJS.ErrnoException).code ?? error.name) : typeof error,
+    );
     return null;
   }
 }
