@@ -168,9 +168,9 @@ flowchart LR
 `SOL/USD` (slot 0) uses `marketId = roundId`; slots 1–4 derive `slot * 100_000_000 + roundId`:
 
 - `SOL/USD` (slot 0): `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`
-- `BTC/USD` (slot 1): `3YS63W2VRk5WhNfjmDd2j1bzPCVcBTXWJs5AFvcN1G4N`
+- `BTC/USD` (slot 1): `4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo`
 - `ETH/USD` (slot 2): `42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC`
-- `XAU/USD` (slot 3): `5eDvQZX64pBywK1UcT2fiWHvrrB1P93MT64i8ZhgQvS6`
+- `XAU/USD` (slot 3): `2uPQGpm8X4ZkxMHxrAW1QuhXcse1AHEgPih6Xp9NuEWW`
 - `EUR/USD` (slot 4): `11111111111111111111111111111111` (explicit disabled sentinel; UI and keeper refuse to fabricate FX prices)
 
 </details>
