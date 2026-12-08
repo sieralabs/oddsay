@@ -1630,13 +1630,11 @@ export default function TradeApp() {
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
-              // Persistence for the originating wallet stays, but only update
-              // component recovery state while that wallet is still active;
-              // otherwise a wallet switch mid-lookup would lock the new
-              // wallet with the old wallet's uncertain transaction.
-              if (isCurrentWallet()) {
-                setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
-              }
+              // ID-scoped clear: only removes the record with this
+              // recoveryId, so the new wallet's distinct record is
+              // preserved. Keep it unguarded so a stale record from the
+              // previous wallet is always cleaned up after a switch.
+              setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
           } else {
             const uncertain: UncertainTransaction = {
@@ -1839,13 +1837,11 @@ export default function TradeApp() {
         if (persistedIntent) {
           if (!needsRecovery) {
             if (clearUncertainTx(recoveryId, walletAtStart.toBase58())) {
-              // Persistence for the originating wallet stays, but only update
-              // component recovery state while that wallet is still active;
-              // otherwise a wallet switch mid-lookup would lock the new
-              // wallet with the old wallet's uncertain transaction.
-              if (isCurrentWallet()) {
-                setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
-              }
+              // ID-scoped clear: only removes the record with this
+              // recoveryId, so the new wallet's distinct record is
+              // preserved. Keep it unguarded so a stale record from the
+              // previous wallet is always cleaned up after a switch.
+              setUncertainTx((cur) => (cur?.id === recoveryId ? null : cur));
             }
           } else {
             const uncertain: UncertainTransaction = {
