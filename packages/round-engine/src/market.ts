@@ -322,10 +322,17 @@ export class MarketOps {
   private legacyRpc: LegacyConnection | null = null;
   private legacyPayer: LegacyKeypair | null = null;
 
-  constructor(payer: Keypair, connection?: Connection) {
+  /**
+   * A caller that injects a custom v3 Connection should also inject its paired
+   * v1 connection. web3.js v3 does not expose custom fetch/middleware after
+   * construction, so the legacy boundary cannot reconstruct that transport
+   * from the v3 object alone.
+   */
+  constructor(payer: Keypair, connection?: Connection, legacyRpc?: LegacyConnection) {
     this.payer = payer;
     this.connection = connection ?? createConnection();
     this.defaultConnection = connection === undefined;
+    this.legacyRpc = legacyRpc ?? null;
   }
 
   private legacyConnection(): LegacyConnection {

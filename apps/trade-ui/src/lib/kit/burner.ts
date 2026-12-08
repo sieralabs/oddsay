@@ -58,6 +58,37 @@ export function burnerArchiveKey(storageKey = DEFAULT_KEY): string {
 
 // ---- storage -------------------------------------------------------------
 
+const burnerStorageLocks = new Map<string, Promise<unknown>>();
+
+/** Serialize async burner storage mutations inside this tab. */
+async function withBurnerStorageLock<T>(
+  storageKey: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const previous = burnerStorageLocks.get(storageKey) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(operation);
+  burnerStorageLocks.set(storageKey, run);
+  try {
+    return await run;
+  } finally {
+    if (burnerStorageLocks.get(storageKey) === run) burnerStorageLocks.delete(storageKey);
+  }
+}
+
+/** Archive whichever valid key is active immediately before replacing it. */
+async function archiveActiveBurnerExcept(storageKey: string, keepAddress: string): Promise<void> {
+  const active = localStorage.getItem(storageKey);
+  if (!active) return;
+  let kp: LegacyKeypair;
+  try {
+    kp = await LegacyKeypair.fromSecretKey(bs58.decode(active));
+  } catch {
+    // Corrupted active keys have no recoverable secret material to archive.
+    return;
+  }
+  if (kp.publicKey.toBase58() !== keepAddress) await archiveBurnerSecret(active, storageKey);
+}
+
 export function listArchivedBurners(storageKey = DEFAULT_KEY): ArchivedBurner[] {
   try {
     const raw = localStorage.getItem(burnerArchiveKey(storageKey));
@@ -108,17 +139,27 @@ export async function isWalletStored(address: string, storageKey = DEFAULT_KEY):
 
 /** The saved burner, or a new one (saved immediately). Browser only. */
 export async function loadOrCreateBurner(storageKey = DEFAULT_KEY): Promise<LegacyKeypair> {
-  const saved = localStorage.getItem(storageKey);
-  if (saved) {
-    try {
-      return await LegacyKeypair.fromSecretKey(bs58.decode(saved));
-    } catch {
-      // corrupted entry: fall through and replace it
+  return withBurnerStorageLock(storageKey, async () => {
+    const saved = localStorage.getItem(storageKey);
+    if (saved) {
+      try {
+        return await LegacyKeypair.fromSecretKey(bs58.decode(saved));
+      } catch {
+        // corrupted entry: fall through and replace it
+      }
     }
-  }
-  const kp = await LegacyKeypair.generate();
-  localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
-  return kp;
+    const kp = await LegacyKeypair.generate();
+    const raced = localStorage.getItem(storageKey);
+    if (raced) {
+      try {
+        return await LegacyKeypair.fromSecretKey(bs58.decode(raced));
+      } catch {
+        // corrupted concurrent entry: replace it below
+      }
+    }
+    localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
+    return kp;
+  });
 }
 
 /** Derive the public base58 address from a secret key string, or return null if invalid. */
@@ -146,41 +187,22 @@ export async function importBurner(
   secretBase58: string,
   storageKey = DEFAULT_KEY,
 ): Promise<LegacyKeypair> {
-  const kp = await LegacyKeypair.fromSecretKey(bs58.decode(secretBase58.trim()));
-  const previous = localStorage.getItem(storageKey);
-  if (previous) {
-    let prevAddress: string | null = null;
-    try {
-      prevAddress = (await LegacyKeypair.fromSecretKey(bs58.decode(previous))).publicKey.toBase58();
-    } catch {
-      prevAddress = null;
-    }
-    if (prevAddress && prevAddress !== kp.publicKey.toBase58()) {
-      await archiveBurnerSecret(previous, storageKey);
-    }
-  }
-  localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
-  return kp;
+  return withBurnerStorageLock(storageKey, async () => {
+    const kp = await LegacyKeypair.fromSecretKey(bs58.decode(secretBase58.trim()));
+    await archiveActiveBurnerExcept(storageKey, kp.publicKey.toBase58());
+    localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
+    return kp;
+  });
 }
 
 /** Archive the previous keypair durably, then replace the burner with a fresh key. */
 export async function replaceBurner(storageKey = DEFAULT_KEY): Promise<LegacyKeypair> {
-  const previous = localStorage.getItem(storageKey);
-  if (previous) {
-    let validPrevious = false;
-    try {
-      await LegacyKeypair.fromSecretKey(bs58.decode(previous));
-      validPrevious = true;
-    } catch {
-      validPrevious = false;
-    }
-    if (validPrevious) {
-      await archiveBurnerSecret(previous, storageKey);
-    }
-  }
-  const kp = await LegacyKeypair.generate();
-  localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
-  return kp;
+  return withBurnerStorageLock(storageKey, async () => {
+    const kp = await LegacyKeypair.generate();
+    await archiveActiveBurnerExcept(storageKey, kp.publicKey.toBase58());
+    localStorage.setItem(storageKey, bs58.encode(kp.secretKey));
+    return kp;
+  });
 }
 
 /** Restore a previously archived burner key, archiving the active key first if valid and different. */
@@ -188,25 +210,16 @@ export async function restoreArchivedBurner(
   address: string,
   storageKey = DEFAULT_KEY,
 ): Promise<LegacyKeypair> {
-  const entry = listArchivedBurners(storageKey).find((item) => item.address === address);
-  if (!entry) {
-    throw new Error(`archived burner key for ${address} was not found`);
-  }
-  const target = await LegacyKeypair.fromSecretKey(bs58.decode(entry.secretKey));
-  const previous = localStorage.getItem(storageKey);
-  if (previous) {
-    let prevAddress: string | null = null;
-    try {
-      prevAddress = (await LegacyKeypair.fromSecretKey(bs58.decode(previous))).publicKey.toBase58();
-    } catch {
-      prevAddress = null;
+  return withBurnerStorageLock(storageKey, async () => {
+    const entry = listArchivedBurners(storageKey).find((item) => item.address === address);
+    if (!entry) {
+      throw new Error(`archived burner key for ${address} was not found`);
     }
-    if (prevAddress && prevAddress !== target.publicKey.toBase58()) {
-      await archiveBurnerSecret(previous, storageKey);
-    }
-  }
-  localStorage.setItem(storageKey, bs58.encode(target.secretKey));
-  return target;
+    const target = await LegacyKeypair.fromSecretKey(bs58.decode(entry.secretKey));
+    await archiveActiveBurnerExcept(storageKey, target.publicKey.toBase58());
+    localStorage.setItem(storageKey, bs58.encode(target.secretKey));
+    return target;
+  });
 }
 
 /** Forget the burner (a fresh one is created on the next load). */

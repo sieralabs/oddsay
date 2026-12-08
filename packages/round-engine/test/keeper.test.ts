@@ -19,6 +19,7 @@ import {
   parseSeedRaw,
 } from "../src/config";
 import { signEvidence } from "../src/evidence-attestation";
+import type { LegacyConnection } from "@oddsay/web3-legacy";
 import { stringifyRpcValue, toLegacyPublicKey } from "../src/web3-v3";
 import { ORACLE_PROOF_TTL_SECS } from "../src/oracle-retry";
 
@@ -1885,6 +1886,18 @@ test("MarketOps recovers create and seed evidence only from exact program instru
   } finally {
     ops.signing().lpPosition = originalLp;
   }
+});
+
+test("MarketOps uses an explicitly paired legacy connection at the SDK boundary", () => {
+  const legacyRpc = { marker: "paired-legacy-connection" };
+  const fakeConnection = { rpcEndpoint: "https://example.invalid" };
+  const ops = new MarketOps(
+    testKeypair(),
+    fakeConnection as unknown as Connection,
+    legacyRpc as unknown as LegacyConnection,
+  );
+  const hidden = ops as unknown as { legacyConnection(): unknown };
+  assert.equal(hidden.legacyConnection(), legacyRpc);
 });
 
 test("MarketOps.signatureSlot ignores processed/error statuses and tokenBalanceAt rejects lagging slots", async () => {
